@@ -1,0 +1,40 @@
+3 Figures
+Figure 1: Colored circles to check dark-mode rendering.
+Donec vel nibh ut felis consectetuer laoreet. Donec pede. Sed id quam id wisi laoreet suscipit.
+Nulla lectus dolor, aliquam ac, fringilla eget, mollis ut, orci. In pellentesque justo in ligula. Mae-
+cenas turpis. Donec eleifend leo at felis tincidunt consequat. Aenean turpis metus, malesuada sed,
+condimentum sit amet, auctor a, wisi. Pellentesque sapien elit, bibendum ac, posuere et, congue
+eu, felis. Vestibulum mattis libero quis metus scelerisque ultrices. Sed purus.
+Donec molestie, magna ut luctus ultrices, tellus arcu nonummy velit, sit amet pulvinar elit justo
+et mauris. In pede. Maecenas euismod elit eu erat. Aliquam augue wisi, facilisis congue, suscipit
+in, adipiscing et, ante. In justo. Cras lobortis neque ac ipsum. Nunc fermentum massa at ante.
+Donec orci tortor, egestas sit amet, ultrices eget, venenatis eget, mi. Maecenas vehicula leo semper
+est. Mauris vel metus. Aliquam erat volutpat. In rhoncus sapien ac tellus. Pellentesque ligula.
+Cras dapibus, augue quis scelerisque ultricies, felis dolor placerat sem, id porta velit odio eu elit.
+Aenean interdum nibh sed wisi. Praesent sollicitudin vulputate dui. Praesent iaculis viverra augue.
+Quisque in libero. Aenean gravida lorem vitae sem ullamcorper cursus. Nunc adipiscing rutrum
+ante. Nunc ipsum massa, faucibus sit amet, viverra vel, elementum semper, orci. Cras eros sem,
+vulputate et, tincidunt id, ultrices eget, magna. Nulla varius ornare odio. Donec accumsan mauris
+sit amet augue. Sed ligula lacus, laoreet non, aliquam sit amet, iaculis tempor, lorem. Suspendisse
+eros. Nam porta, leo sed congue tempor, felis est ultrices eros, id mattis velit felis non metus.
+Curabitur vitae elit non mauris varius pretium. Aenean lacus sem, tincidunt ut, consequat quis,
+porta vitae, turpis. Nullam laoreet fermentum urna. Proin iaculis lectus.
+Sed mattis, erat sit amet gravida malesuada, elit augue egestas diam, tempus scelerisque nunc
+nisl vitae libero. Sed consequat feugiat massa. Nunc porta, eros in eleifend varius, erat leo rutrum
+dui, non convallis lectus orci ut nibh. Sed lorem massa, nonummy quis, egestas id, condimentum at,
+nisl. Maecenas at nibh. Aliquam et augue at nunc pellentesque ullamcorper. Duis nisl nibh, laoreet
+suscipit, convallis ut, rutrum id, enim. Phasellus odio. Nulla nulla elit, molestie non, scelerisque
+at, vestibulum eu, nulla. Ut odio nisl, facilisis id, mollis et, scelerisque nec, enim. Aenean sem leo,
+pellentesque sit amet, scelerisque sit amet, vehicula pellentesque, sapien.
+Sed consequat tellus et tortor. Ut tempor laoreet quam. Nullam id wisi a libero tristique
+semper. Nullam nisl massa, rutrum ut, egestas semper, mollis id, leo. Nulla ac massa eu risus
+blandit mattis. Mauris ut nunc. In hac habitasse platea dictumst. Aliquam eget tortor. Quisque
+dapibus pede in erat. Nunc enim. In dui nulla, commodo at, consectetuer nec, malesuada nec,
+elit. Aliquam ornare tellus eu urna. Sed nec metus. Cum sociis natoque penatibus et magnis dis
+parturient montes, nascetur ridiculus mus. Pellentesque habitant morbi tristique senectus et netus
+et malesuada fames ac turpis egestas.
+Phasellus id magna. Duis malesuada interdum arcu. Integer metus. Morbi pulvinar pellentesque
+mi. Suspendisse sed est eu magna molestie egestas. Quisque mi lorem, pulvinar eget, egestas quis,
+luctus at, ante. Proin auctor vehicula purus. Fusce ac nisl aliquam ante hendrerit pellentesque.
+Class aptent taciti sociosqu ad litora torquent per conubia nostra, per inceptos hymenaeos. Morbi
+6

@@ -16,7 +16,9 @@ final class AppStoreScreenshots: XCTestCase {
                           "Run with scripts/take-screenshots.sh")
         continueAfterFailure = false
         app = XCUIApplication()
+        // UI_ARGS from the scripts (e.g. "-hayroView YES") arrive as NIGHTPDF_EXTRA_ARGS.
         app.launchArguments = ["-resetState"]
+            + (ProcessInfo.processInfo.environment["NIGHTPDF_EXTRA_ARGS"] ?? "").split(separator: " ").map(String.init)
         app.launch()
     }
 

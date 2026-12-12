@@ -6,7 +6,16 @@
       "options": {}
     }
   ],
-  "defaultOptions": {},
+  "defaultOptions": {
+    "commandLineArgumentEntries": [
+      {
+        "argument": "-ApplePersistenceIgnoreState"
+      },
+      {
+        "argument": "YES"
+      }
+    ]
+  },
   "testTargets": [
     {
       "target": {

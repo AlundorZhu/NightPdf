@@ -13,3 +13,4 @@ AppStore/*.log
 AppStore/*.out
 AppStore/*.toc
 AppStore/screenshots/
+rust/target/

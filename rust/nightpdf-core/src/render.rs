@@ -1,0 +1,72 @@
+//! One tile of one page into a caller-owned RGBA8 buffer.
+
+use hayro::hayro_interpret::util::TransformExt;
+use hayro::hayro_interpret::{InterpreterSettings, RenderContent};
+use hayro::kurbo::Affine;
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::vello_cpu::{PixmapMut, RasterizerSettings, TargetInit};
+use hayro::{RenderSettings, render_into};
+
+use crate::ffi::{NPC_ERR_ARGUMENT, NPC_ERR_PAGE_RANGE, NPC_OK, NPC_RENDER_NIGHT, NPC_RENDER_NO_ANNOTATIONS, npc_tile};
+use crate::night;
+use crate::worker::Worker;
+
+pub const MAX_SIDE: u32 = 8192;
+pub const MAX_PIXELS: u64 = 64 << 20;
+pub const MAX_SCALE: f64 = 64.0;
+
+/// The byte count of the tile's buffer, if the tile is within the limits.
+pub fn checked_len(tile: &npc_tile) -> Option<usize> {
+    let sides_ok = (1..=MAX_SIDE).contains(&tile.width) && (1..=MAX_SIDE).contains(&tile.height);
+    let pixels = tile.width as u64 * tile.height as u64;
+    let scale_ok = tile.scale.is_finite() && tile.scale > 0.0 && tile.scale <= MAX_SCALE;
+    let origin_ok = tile.origin_x.is_finite() && tile.origin_y.is_finite();
+    (sides_ok && pixels <= MAX_PIXELS && scale_ok && origin_ok).then_some(pixels as usize * 4)
+}
+
+/// Opaque white, or night paper (25) when the tile asked for night: what the buffer holds on error.
+pub fn fill_paper(out: &mut [u8], flags: u32) {
+    let v = if flags & NPC_RENDER_NIGHT != 0 { night::gray_lut()[255] } else { 255 };
+    for p in out.chunks_mut(4) {
+        for (i, c) in p.iter_mut().enumerate() {
+            *c = if i == 3 { 255 } else { v };
+        }
+    }
+}
+
+/// `out` is exactly the tile's `checked_len` bytes.
+pub fn render(worker: &mut Worker, tile: &npc_tile, out: &mut [u8]) -> i32 {
+    if tile.page >= worker.doc.page_count() {
+        return NPC_ERR_PAGE_RANGE;
+    }
+    let (w, h) = (tile.width as u16, tile.height as u16);
+    let (cell, ctx, resources) = worker.prepare(Some(tile.scale));
+    let mut content = RenderContent::PAGE;
+    if tile.flags & NPC_RENDER_NO_ANNOTATIONS == 0 {
+        content |= RenderContent::ANNOTATIONS;
+    }
+    let settings = InterpreterSettings { render_content: content, ..Default::default() };
+    let drawn = cell.with_dependent(|pdf, caches| {
+        let Some(page) = pdf.pages().get(tile.page as usize) else { return false };
+        ctx.reset_and_resize(w, h);
+        let transform = Affine::translate((-tile.origin_x, -tile.origin_y))
+            * Affine::scale(tile.scale)
+            * page.initial_transform(true).to_kurbo();
+        render_into(page, &caches.render, &settings, &RenderSettings::default(), ctx, transform);
+        ctx.flush();
+        let Some(target) = PixmapMut::new(w, h, out) else { return false };
+        ctx.render_with(
+            target,
+            resources,
+            RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..Default::default() },
+        );
+        true
+    });
+    if !drawn {
+        return NPC_ERR_ARGUMENT;
+    }
+    if tile.flags & NPC_RENDER_NIGHT != 0 {
+        night::apply_hybrid(out);
+    }
+    NPC_OK
+}

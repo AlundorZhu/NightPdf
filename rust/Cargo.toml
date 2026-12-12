@@ -1,0 +1,19 @@
+[workspace]
+members = ["nightpdf-core"]
+resolver = "3"
+
+# Xcode Release (and archives): smallest, fastest code.
+[profile.release]
+opt-level = 3
+panic = "unwind"
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"
+
+# Xcode Debug and SwiftUI previews: still optimized (hayro is very slow at
+# opt-level 0) but quick to rebuild after a change to our own crate.
+[profile.xcode-debug]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

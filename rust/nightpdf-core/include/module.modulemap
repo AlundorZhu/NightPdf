@@ -1,0 +1,4 @@
+module NightPdfCore {
+    header "nightpdf_core.h"
+    export *
+}
