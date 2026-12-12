@@ -6,7 +6,8 @@
 //!
 //! The rules (line grouping, spaces, ligatures, RTL, whitespace collapse, dropping unmapped
 //! glyphs) were tuned until `string` equalled PDFKit's `page.string` on sample.pdf and all of
-//! large.pdf (tests/text.rs keeps that true).
+//! large.pdf (tests/text.rs keeps that true). On top of that, whitespace at either end of a line
+//! is dropped, so search can read each line break as one space.
 
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::{BfString, WritingMode};
@@ -218,12 +219,16 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
         } else {
             0.0
         };
-        if i > 0 {
+        let broke = if let Some(last) = items.last() {
             // Line break: a zero-width box at the end of the previous line.
-            let q = glyphs[i - 1].quad;
+            let q = last.quad;
             items.push(Item { ch: '\n', quad: [q[1], q[1], q[2], q[2]], line, flags: NPC_ITEM_NEWLINE as u16 });
             line += 1;
-        }
+            true
+        } else {
+            false
+        };
+        let line_start = items.len();
         for k in i..j {
             let g = &glyphs[k];
             let flags = if g.invisible { NPC_ITEM_INVISIBLE as u16 } else { 0 };
@@ -265,6 +270,17 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
                     items.push(Item { ch: c, quad, line, flags });
                 }
             }
+        }
+        // No whitespace at either end of a line, so reading "\n" as a space never doubles one;
+        // a line of nothing but whitespace disappears with its line break.
+        while items.len() > line_start && items.last().is_some_and(|it| it.ch == ' ') {
+            items.pop();
+        }
+        let leading = items[line_start..].iter().take_while(|it| it.ch == ' ').count();
+        items.drain(line_start..line_start + leading);
+        if items.len() == line_start && broke {
+            items.pop();
+            line -= 1;
         }
         i = j;
     }

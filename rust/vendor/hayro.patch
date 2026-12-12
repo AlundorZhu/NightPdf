@@ -1,0 +1,375 @@
+rust/vendor/hayro = hayro 0.10.0 from crates.io plus this patch: optional emboldening of filled
+outline glyphs (RenderSettings::embolden, src/embolden.rs), used by nightpdf-core's
+NPC_RENDER_EMBOLDEN on the Mac. Apply to a pristine hayro-0.10.0 with `patch -p1`.
+
+diff --git a/Cargo.toml b/Cargo.toml
+index be20a65..cc5775e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -25,7 +25,6 @@ description = "A rasterizer for PDF files."
+ readme = "README.md"
+ license = "Apache-2.0 OR MIT"
+ repository = "https://github.com/LaurenzV/hayro"
+-resolver = "2"
+ 
+ [features]
+ default = [
+diff --git b/src/embolden.rs b/src/embolden.rs
+new file mode 100644
+index 0000000..e76bbe8
+--- /dev/null
++++ b/src/embolden.rs
+@@ -0,0 +1,183 @@
++//! Glyph emboldening: grows a filled outline outward by a fixed device-space distance, the
++//! way FreeType's `FT_Outline_EmboldenXY` does (every on-curve and control point moves along
++//! the bisector of its two edge normals).
++
++use kurbo::{Affine, BezPath, PathEl, Point, Vec2};
++
++/// Emboldening of solid-filled outline glyphs. A glyph of `ppem` device pixels per em grows
++/// outward by `per_ppem × ppem` device pixels, clamped to `min..=max`. The default is off.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++pub struct Embolden {
++    /// Outward offset per device pixel of em size.
++    pub per_ppem: f32,
++    /// Smallest offset, in device pixels.
++    pub min: f32,
++    /// Largest offset, in device pixels.
++    pub max: f32,
++}
++
++impl Embolden {
++    /// The outward offset in device pixels for a glyph drawn with `transform` (glyph space,
++    /// 1000 units per em, to device space); 0 when off.
++    pub(crate) fn strength(&self, transform: Affine) -> f32 {
++        if self.per_ppem <= 0.0 && self.max <= 0.0 {
++            return 0.0;
++        }
++        let [a, b, c, d, _, _] = transform.as_coeffs();
++        let ppem = (a * d - b * c).abs().sqrt() * 1000.0;
++        let s = (f64::from(self.per_ppem) * ppem)
++            .max(f64::from(self.min))
++            .min(f64::from(self.max)) as f32;
++        if s.is_finite() && s > 0.0 { s } else { 0.0 }
++    }
++}
++
++/// `path` (device space, filled with the nonzero rule) grown outward by `strength` pixels.
++pub(crate) fn embolden(path: &BezPath, strength: f64) -> BezPath {
++    let elements = path.elements();
++    let mut points: Vec<Point> = Vec::with_capacity(elements.len() * 3);
++    // (first point index, end) of each contour in `points`.
++    let mut contours: Vec<(usize, usize)> = Vec::new();
++    for el in elements {
++        if let PathEl::MoveTo(_) = el {
++            if let Some(last) = contours.last_mut() {
++                last.1 = points.len();
++            }
++            contours.push((points.len(), points.len()));
++        }
++        match *el {
++            PathEl::MoveTo(p) | PathEl::LineTo(p) => points.push(p),
++            PathEl::QuadTo(p1, p2) => points.extend([p1, p2]),
++            PathEl::CurveTo(p1, p2, p3) => points.extend([p1, p2, p3]),
++            PathEl::ClosePath => {}
++        }
++    }
++    if let Some(last) = contours.last_mut() {
++        last.1 = points.len();
++    }
++
++    // Outer contours and holes wind in opposite directions; the total area's sign says which
++    // side of the travel direction is outside.
++    let area: f64 = contours
++        .iter()
++        .map(|&(start, end)| {
++            let ring = &points[start..end];
++            (0..ring.len())
++                .map(|i| {
++                    let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
++                    p.x * q.y - q.x * p.y
++                })
++                .sum::<f64>()
++        })
++        .sum();
++    if area == 0.0 || !area.is_finite() {
++        return path.clone();
++    }
++    let side = area.signum();
++
++    let mut shifted = points.clone();
++    for &(start, end) in &contours {
++        let ring = &points[start..end];
++        let n = ring.len();
++        for i in 0..n {
++            let Some((prev, next)) = distinct_neighbours(ring, i) else {
++                continue;
++            };
++            let (din, dout) = (ring[i] - ring[prev], ring[next] - ring[i]);
++            let (lin, lout) = (din.hypot(), dout.hypot());
++            let (vin, vout) = (din / lin, dout / lout);
++            let d = 1.0 + vin.dot(vout);
++            // Hairpin turns (over ~160°) stay put, as in FreeType.
++            if d <= 0.0625 {
++                continue;
++            }
++            let bisector = Vec2::new(vin.y + vout.y, -(vin.x + vout.x)) * side;
++            // Keep a reflex corner from moving past its shorter edge.
++            let q = (vout.x * vin.y - vout.y * vin.x) * side;
++            let l = lin.min(lout);
++            let shift = if strength * q <= l * d { bisector * (strength / d) } else { bisector * (l / q) };
++            shifted[start + i] = ring[i] + shift;
++        }
++    }
++
++    let mut next = shifted.into_iter();
++    let mut take = || next.next().unwrap_or_default();
++    let mut out = BezPath::new();
++    for el in elements {
++        match *el {
++            PathEl::MoveTo(_) => out.move_to(take()),
++            PathEl::LineTo(_) => out.line_to(take()),
++            PathEl::QuadTo(..) => out.quad_to(take(), take()),
++            PathEl::CurveTo(..) => out.curve_to(take(), take(), take()),
++            PathEl::ClosePath => out.close_path(),
++        }
++    }
++    out
++}
++
++/// The nearest points before and after `i` (cyclically) that differ from it.
++fn distinct_neighbours(ring: &[Point], i: usize) -> Option<(usize, usize)> {
++    let n = ring.len();
++    let p = ring[i];
++    let prev = (1..n).map(|k| (i + n - k) % n).find(|&j| ring[j] != p)?;
++    let next = (1..n).map(|k| (i + k) % n).find(|&j| ring[j] != p)?;
++    Some((prev, next))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use kurbo::Shape;
++
++    fn square(clockwise: bool) -> BezPath {
++        let mut p = BezPath::new();
++        p.move_to((0.0, 0.0));
++        if clockwise {
++            p.line_to((0.0, 10.0));
++            p.line_to((10.0, 10.0));
++            p.line_to((10.0, 0.0));
++        } else {
++            p.line_to((10.0, 0.0));
++            p.line_to((10.0, 10.0));
++            p.line_to((0.0, 10.0));
++        }
++        p.close_path();
++        p
++    }
++
++    #[test]
++    fn squares_grow_outward_whatever_their_winding() {
++        for clockwise in [false, true] {
++            let grown = embolden(&square(clockwise), 0.5);
++            let bbox = grown.bounding_box();
++            assert!((bbox.x0 + 0.5).abs() < 1e-9 && (bbox.x1 - 10.5).abs() < 1e-9, "{bbox:?}");
++            assert!((bbox.y0 + 0.5).abs() < 1e-9 && (bbox.y1 - 10.5).abs() < 1e-9, "{bbox:?}");
++        }
++    }
++
++    #[test]
++    fn holes_shrink() {
++        let mut ring = square(false);
++        // A hole winds the other way.
++        ring.move_to((3.0, 3.0));
++        ring.line_to((3.0, 7.0));
++        ring.line_to((7.0, 7.0));
++        ring.line_to((7.0, 3.0));
++        ring.close_path();
++        let grown = embolden(&ring, 0.5);
++        let hole: Vec<Point> = grown.elements()[5..9]
++            .iter()
++            .filter_map(|el| el.end_point())
++            .collect();
++        assert_eq!(hole, vec![Point::new(3.5, 3.5), Point::new(3.5, 6.5), Point::new(6.5, 6.5), Point::new(6.5, 3.5)]);
++    }
++
++    #[test]
++    fn strength_follows_ppem_within_its_bounds() {
++        let e = Embolden { per_ppem: 0.01, min: 0.1, max: 0.5 };
++        assert_eq!(Embolden::default().strength(Affine::scale(0.02)), 0.0);
++        assert!((e.strength(Affine::scale(0.02)) - 0.2).abs() < 1e-6);
++        assert!((e.strength(Affine::scale(0.001)) - 0.1).abs() < 1e-6);
++        assert!((e.strength(Affine::scale(1.0)) - 0.5).abs() < 1e-6);
++    }
++}
+diff --git a/src/glyph.rs b/src/glyph.rs
+index 6fac40f..5d776d6 100644
+--- a/src/glyph.rs
++++ b/src/glyph.rs
+@@ -1,3 +1,4 @@
++use crate::embolden::embolden;
+ use crate::{Renderer, convert_fill_rule};
+ use hayro_interpret::font::{Glyph, GlyphRun, OutlineGlyph};
+ use hayro_interpret::hayro_cmap::WritingMode;
+@@ -22,9 +23,19 @@ impl Renderer<'_> {
+                 let id = glyph.identifier().glyph_key();
+                 let (outline, transform, _) =
+                     self.fill_outline(glyph, id, props.transform * transform, hint);
+-                let props = DrawProps { transform, ..props };
++                let strength = match props.paint {
++                    Paint::Color(_) => self.global.embolden.strength(transform),
++                    Paint::Pattern(_) => 0.0,
++                };
+ 
+-                self.fill_path(outline.as_ref(), props, FillRule::NonZero);
++                if strength > 0.0 {
++                    let outline = embolden(&(transform * outline.as_ref().clone()), strength.into());
++                    let props = DrawProps { transform: Affine::IDENTITY, ..props };
++                    self.fill_path(&outline, props, FillRule::NonZero);
++                } else {
++                    let props = DrawProps { transform, ..props };
++                    self.fill_path(outline.as_ref(), props, FillRule::NonZero);
++                }
+             }
+             Glyph::Type3(glyph) => {
+                 self.in_type3_glyph = true;
+@@ -224,10 +235,21 @@ impl Renderer<'_> {
+                     let (path, transform, hinted) =
+                         self.fill_outline(outline, id, props.transform * glyph.transform(), hint);
+ 
+-                    if !use_cache || !self.fill_cached_glyph(id, hinted, &path, transform, color) {
++                    let strength = self.global.embolden.strength(transform);
++                    if !use_cache
++                        || !self.fill_cached_glyph(id, hinted, &path, transform, color, strength)
++                    {
+                         self.ctx.set_paint(color);
+-                        self.ctx.set_transform(transform);
+-                        self.ctx.fill_path(path.as_ref());
++                        if strength > 0.0 {
++                            self.ctx.set_transform(Affine::IDENTITY);
++                            self.ctx.fill_path(&embolden(
++                                &(transform * path.as_ref().clone()),
++                                strength.into(),
++                            ));
++                        } else {
++                            self.ctx.set_transform(transform);
++                            self.ctx.fill_path(path.as_ref());
++                        }
+                     }
+                 }
+                 self.finish_run(clip_path);
+diff --git a/src/glyph_cache.rs b/src/glyph_cache.rs
+index 0912d9c..5aa5d45 100644
+--- a/src/glyph_cache.rs
++++ b/src/glyph_cache.rs
+@@ -1,4 +1,5 @@
+ use crate::Renderer;
++use crate::embolden::embolden;
+ use ab_glyph_rasterizer::{Rasterizer, point};
+ use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape};
+ use rustc_hash::FxHashMap;
+@@ -19,6 +20,7 @@ pub(crate) struct GlyphKey {
+     hinted: bool,
+     linear: [u64; 4],
+     subpixel: u8,
++    embolden: u32,
+ }
+ 
+ pub(crate) struct CachedGlyph {
+@@ -35,6 +37,7 @@ impl Renderer<'_> {
+         outline: &BezPath,
+         transform: Affine,
+         color: AlphaColor<Srgb>,
++        strength: f32,
+     ) -> bool {
+         let [a, b, c, d, e, f] = transform.as_coeffs();
+         let steps = (e * SUBPIXEL_STEPS).round() as i64;
+@@ -46,6 +49,7 @@ impl Renderer<'_> {
+             hinted,
+             linear: [a.to_bits(), b.to_bits(), c.to_bits(), d.to_bits()],
+             subpixel,
++            embolden: strength.to_bits(),
+         };
+ 
+         let cached = self.global.glyph_cache.borrow().get(&key).cloned();
+@@ -53,7 +57,7 @@ impl Renderer<'_> {
+             Some(cached) => cached,
+             None => {
+                 let offset = f64::from(subpixel) / SUBPIXEL_STEPS;
+-                let Some(rasterized) = rasterize(outline, Affine::new([a, b, c, d, offset, 0.0]))
++                let Some(rasterized) = rasterize(outline, Affine::new([a, b, c, d, offset, 0.0]), strength)
+                 else {
+                     return false;
+                 };
+@@ -102,8 +106,15 @@ impl Renderer<'_> {
+     }
+ }
+ 
+-fn rasterize(outline: &BezPath, transform: Affine) -> Option<Option<CachedGlyph>> {
+-    let path = transform * outline.clone();
++fn rasterize(
++    outline: &BezPath,
++    transform: Affine,
++    strength: f32,
++) -> Option<Option<CachedGlyph>> {
++    let mut path = transform * outline.clone();
++    if strength > 0.0 {
++        path = embolden(&path, strength.into());
++    }
+     let bbox = path.bounding_box();
+ 
+     if bbox.width() > MAX_CACHED_SIZE || bbox.height() > MAX_CACHED_SIZE {
+diff --git a/src/lib.rs b/src/lib.rs
+index f0ddb31..2d0b850 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -50,6 +50,7 @@ use std::cell::RefCell;
+ use std::ops::RangeInclusive;
+ use std::rc::Rc;
+ 
++pub use embolden::Embolden;
+ pub use hayro_interpret;
+ pub use hayro_interpret::hayro_syntax;
+ pub use kurbo;
+@@ -61,6 +62,7 @@ use vello_cpu::peniko::{Compose, Fill, Mix};
+ use vello_cpu::{Mask, Pixmap, RenderContext, peniko};
+ 
+ mod clip;
++mod embolden;
+ mod glyph;
+ mod glyph_cache;
+ mod image;
+@@ -81,6 +83,7 @@ pub(crate) struct GlobalState {
+     aliasing_threshold: Option<u8>,
+     hinting: bool,
+     glyph_caching: bool,
++    embolden: Embolden,
+ }
+ 
+ impl GlobalState {
+@@ -95,6 +98,7 @@ impl GlobalState {
+             aliasing_threshold: settings.aliasing_threshold,
+             hinting: settings.hinting,
+             glyph_caching: settings.glyph_caching,
++            embolden: settings.embolden,
+         }
+     }
+ }
+@@ -228,6 +232,8 @@ pub struct RenderSettings {
+     pub hinting: bool,
+     /// Whether rasterized glyphs should be cached and reused.
+     pub glyph_caching: bool,
++    /// Emboldening of solid-filled outline glyphs (off by default).
++    pub embolden: Embolden,
+ }
+ 
+ impl Default for RenderSettings {
+@@ -237,6 +243,7 @@ impl Default for RenderSettings {
+             aliasing_threshold: None,
+             hinting: true,
+             glyph_caching: true,
++            embolden: Embolden::default(),
+         }
+     }
+ }

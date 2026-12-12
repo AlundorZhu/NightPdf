@@ -56,6 +56,7 @@ pub const NPC_NAMED_LAST: u8 = 4;
 
 pub const NPC_RENDER_NIGHT: u32 = 1;
 pub const NPC_RENDER_NO_ANNOTATIONS: u32 = 2;
+pub const NPC_RENDER_EMBOLDEN: u32 = 4;
 
 pub const NPC_ITEM_SYNTHETIC: u32 = 1;
 pub const NPC_ITEM_NEWLINE: u32 = 2;

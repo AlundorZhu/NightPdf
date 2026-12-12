@@ -143,6 +143,7 @@ void npc_worker_trim(npc_worker *_Nonnull worker);
 // ---------------------------------------------------------------- rendering (worker thread)
 #define NPC_RENDER_NIGHT          1u   // night post-process (ink 230/255) over the whole buffer
 #define NPC_RENDER_NO_ANNOTATIONS 2u   // page content only
+#define NPC_RENDER_EMBOLDEN       4u   // thicken filled text to match macOS font smoothing (the Mac sets it)
 typedef struct {
     uint32_t page;
     uint32_t flags;          // NPC_RENDER_*

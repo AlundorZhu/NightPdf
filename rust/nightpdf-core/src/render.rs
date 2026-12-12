@@ -5,15 +5,22 @@ use hayro::hayro_interpret::{InterpreterSettings, RenderContent};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{PixmapMut, RasterizerSettings, TargetInit};
-use hayro::{RenderSettings, render_into};
+use hayro::{Embolden, RenderSettings, render_into};
 
-use crate::ffi::{NPC_ERR_ARGUMENT, NPC_ERR_PAGE_RANGE, NPC_OK, NPC_RENDER_NIGHT, NPC_RENDER_NO_ANNOTATIONS, npc_tile};
-use crate::night;
+use crate::ffi::{
+    NPC_ERR_ARGUMENT, NPC_ERR_PAGE_RANGE, NPC_OK, NPC_RENDER_EMBOLDEN, NPC_RENDER_NIGHT, NPC_RENDER_NO_ANNOTATIONS, npc_tile,
+};
+use crate::{annots, night};
 use crate::worker::Worker;
 
 pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 64 << 20;
 pub const MAX_SCALE: f64 = 64.0;
+
+/// `NPC_RENDER_EMBOLDEN`: grows filled glyphs to the weight macOS font smoothing gives
+/// CoreGraphics text, whose dilation is proportional to the em size up to about 50 px/em (+28 %
+/// ink on sample.pdf at 1–3×, +17 % at 8×). Tuned on sample.pdf, tests/weight.rs.
+pub const MAC_EMBOLDEN: Embolden = Embolden { per_ppem: 0.0065, min: 0.0, max: 0.35 };
 
 /// The byte count of the tile's buffer, if the tile is within the limits.
 pub fn checked_len(tile: &npc_tile) -> Option<usize> {
@@ -46,13 +53,20 @@ pub fn render(worker: &mut Worker, tile: &npc_tile, out: &mut [u8]) -> i32 {
         content |= RenderContent::ANNOTATIONS;
     }
     let settings = InterpreterSettings { render_content: content, ..Default::default() };
+    let mut render_settings = RenderSettings::default();
+    if tile.flags & NPC_RENDER_EMBOLDEN != 0 {
+        render_settings.embolden = MAC_EMBOLDEN;
+    }
     let drawn = cell.with_dependent(|pdf, caches| {
         let Some(page) = pdf.pages().get(tile.page as usize) else { return false };
         ctx.reset_and_resize(w, h);
         let transform = Affine::translate((-tile.origin_x, -tile.origin_y))
             * Affine::scale(tile.scale)
             * page.initial_transform(true).to_kurbo();
-        render_into(page, &caches.render, &settings, &RenderSettings::default(), ctx, transform);
+        render_into(page, &caches.render, &settings, &render_settings, ctx, transform);
+        if content.contains(RenderContent::ANNOTATIONS) {
+            annots::paint_fallbacks(page, ctx, transform);
+        }
         ctx.flush();
         let Some(target) = PixmapMut::new(w, h, out) else { return false };
         ctx.render_with(

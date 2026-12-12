@@ -28,12 +28,15 @@ fn peak_rss() -> u64 {
 #[test]
 fn many_scales_do_not_grow_the_glyph_cache_without_bound() {
     let doc = open(sample()).unwrap();
-    let w = doc.worker();
-    // Unbounded, one cache over these 400 scales peaked at 868 MB (02 §4).
-    for k in 0..400 {
-        let scale = 1.0 + 0.037 * k as f64;
-        let (rc, _) = w.render(tile(2, 0, scale, 0.0, 0.0, 512, 512));
-        assert_eq!(rc, NPC_OK);
+    // Unbounded, one cache over these 400 scales peaked at 868 MB (02 §4). Plain (iOS) and
+    // emboldened (Mac) glyphs, one worker each, as in the apps.
+    for flags in [0, NPC_RENDER_EMBOLDEN] {
+        let w = doc.worker();
+        for k in 0..400 {
+            let scale = 1.0 + 0.037 * k as f64;
+            let (rc, _) = w.render(tile(2, flags, scale, 0.0, 0.0, 512, 512));
+            assert_eq!(rc, NPC_OK);
+        }
     }
     let peak = peak_rss();
     assert!(peak < 80 << 20, "peak RSS {} MB", peak >> 20);

@@ -1,6 +1,10 @@
 [workspace]
-members = ["nightpdf-core"]
+# vendor/hayro: hayro 0.10.0 plus glyph emboldening (vendor/hayro.patch); a member so its tests run.
+members = ["nightpdf-core", "vendor/hayro"]
 resolver = "3"
+
+[patch.crates-io]
+hayro = { path = "vendor/hayro" }
 
 # Xcode Release (and archives): smallest, fastest code.
 [profile.release]

@@ -180,6 +180,28 @@ fn whitespace_runs_and_tabs_collapse_to_one_space() {
 }
 
 #[test]
+fn whitespace_at_line_ends_is_dropped() {
+    // "night " and " vision" on two lines, then a line of spaces only, then "  goggles  ".
+    let content = "BT /F1 12 Tf 72 700 Td (night ) Tj 0 -14 Td ( vision) Tj 0 -14 Td (   ) Tj 0 -14 Td (  goggles  ) Tj ET";
+    let doc = open(one_page(content, &[])).unwrap();
+    let t = doc.worker().text(0);
+    let text = t.string();
+    assert_eq!(text, "night\nvision\ngoggles");
+    // Search reads line breaks as spaces (same length): never a double space.
+    assert_eq!(text.replace('\n', " "), "night vision goggles");
+    let (items, lines) = (t.items(), t.lines());
+    assert_eq!(lines.len(), 3);
+    assert_eq!(items.iter().filter(|it| it.flags as u32 & NPC_ITEM_NEWLINE != 0).count(), 2);
+    // The line break sits at the end of "night", not of the dropped space.
+    let t_box = quad_bounds(&items[4].quad);
+    let newline = quad_bounds(&items[5].quad);
+    assert!((newline.0 - t_box.2).abs() < 0.01, "{newline:?} after {t_box:?}");
+    // "vision" starts its line.
+    assert_eq!(items[6].line, 1);
+    assert_eq!(t.substring(items[6].utf16_start, items[6].utf16_start + 6), "vision");
+}
+
+#[test]
 fn surrogate_pairs_ligatures_unmapped_and_invisible_text() {
     // A → U+1D400 (a surrogate pair), B → U+FB01 "ﬁ"; C has no mapping at all.
     let content = "BT /F2 12 Tf 72 700 Td (AxByCz) Tj ET BT 3 Tr /F1 12 Tf 72 600 Td (ocr) Tj ET";
