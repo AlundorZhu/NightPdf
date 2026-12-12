@@ -7,7 +7,7 @@ import Foundation
 import Testing
 @testable import NightPdf
 
-struct SearchSnippetTests {
+nonisolated struct SearchSnippetTests {
     private func snippet(_ text: String, _ match: String, occurrence: Int = 0) -> SearchSnippet {
         let string = text as NSString
         var range = string.range(of: match)
@@ -57,17 +57,14 @@ struct SearchSnippetTests {
     }
 }
 
-struct SearchCapTests {
-    /// Bundled with the tests (a link to TestAssets/sample.pdf): Xcode Cloud
-    /// runs tests on a machine without the source checkout.
-    private static let sample = Bundle(for: BundleToken.self).url(forResource: "sample", withExtension: "pdf")!
-    private final class BundleToken {}
-
+/// The search engine over the bundled sample.
+@Suite(.timeLimit(.minutes(1)))
+nonisolated struct SearchCapTests {
     private func search(_ query: String, limit: Int) async throws -> (results: [SearchResult], isCapped: Bool) {
-        let copies = SearchCopies(data: try Data(contentsOf: Self.sample))
+        let document = try HayroDocument(data: TestPDF.sample())
         var results: [SearchResult] = []
         var isCapped = false
-        for await batch in DocumentSearch.matches(of: query, in: copies, limit: limit) {
+        for await batch in DocumentSearch.matches(of: query, in: document, strings: PageStrings(), limit: limit) {
             results += batch.results
             isCapped = isCapped || batch.isCapped
         }

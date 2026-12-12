@@ -28,6 +28,7 @@ struct KnockSettingsView: View {
                     .buttonBorderShape(.circle)
                     .labelStyle(.iconOnly)
                     .controlSize(.large)
+                    .accessibilityIdentifier("knock.done")
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
@@ -36,6 +37,7 @@ struct KnockSettingsView: View {
             Form {
                 Section {
                     Toggle("Knock to Scroll", isOn: $knocks.isEnabled)
+                        .accessibilityIdentifier("knock.toggle")
                 } footer: {
                     Text(knocks.tripleKnockGoesBack
                          ? "Lay your device on a table and knock beside it. Two knocks scroll forward, three scroll back."
@@ -75,7 +77,9 @@ struct KnockSettingsView: View {
 
                 Section("Try It") {
                     Button("Double Knock", systemImage: "arrow.down") { knocks.simulate(.double) }
+                        .accessibilityIdentifier("knock.double")
                     Button("Triple Knock", systemImage: "arrow.up") { knocks.simulate(.triple) }
+                        .accessibilityIdentifier("knock.triple")
                 }
             }
         }

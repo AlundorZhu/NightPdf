@@ -3,7 +3,7 @@
 //  NightPdfTests
 //
 
-import PDFKit
+import Foundation
 import Testing
 @testable import NightPdf
 
@@ -51,8 +51,7 @@ struct OutlineTests {
     }
 
     @Test func sectionsAndSubsectionsHaveTheirOwnIdsAndPages() async throws {
-        let model = ReaderModel(data: Self.makeData(), fileURL: nil)
-        while model.outlinePageIndices == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let model = await ReadingPositionsTests.withTestDefaults { ReaderModel(data: Self.makeData(), fileURL: nil) }
 
         func flat(_ nodes: [OutlineNode]) -> [OutlineNode] { nodes.flatMap { [$0] + flat($0.children ?? []) } }
         let nodes = flat(model.outline)

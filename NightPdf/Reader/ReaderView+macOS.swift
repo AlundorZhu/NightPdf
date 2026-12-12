@@ -42,7 +42,8 @@ struct DocumentReader: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 420)
         } detail: {
-            PDFKitView(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme))
+            ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
+                         highlights: search.highlights)
                 .toolbar { toolbar }
                 // Where Preview shows it. In the toolbar it would sit in a glass bubble.
                 .navigationSubtitle("Page \(model.currentPageIndex + 1) of \(model.pageCount)")
@@ -87,7 +88,12 @@ struct DocumentReader: View {
             findNext: canStep ? { search.next() } : nil,
             findPrevious: canStep ? { search.previous() } : nil,
             goToPage: { showingGoToPage = true },
-            print: { model.printDocument() }
+            print: { model.printDocument() },
+            zoomIn: { model.zoomIn() },
+            zoomOut: { model.zoomOut() },
+            actualSize: { model.zoomToActualSize() },
+            zoomToFit: { model.zoomToFit() },
+            goBack: model.returnStack.isEmpty ? nil : { model.returnToPrevious() }
         )
     }
 
@@ -114,6 +120,7 @@ struct DocumentReader: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .accessibilityIdentifier("contents.tab")
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
@@ -133,10 +140,10 @@ struct DocumentReader: View {
     /// toolbar has the room, and Print and Go to Page are in the menu bar.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if let point = model.returnStack.last {
+        if let destination = model.returnStack.last {
             ToolbarItem(placement: .navigation) {
-                ReturnButton(model: model, point: point)
-                    .help("Back to Page \(point.pageIndex + 1)")
+                ReturnButton(model: model, destination: destination)
+                    .help("Back to Page \(destination.pageIndex + 1) (⌘[)")
             }
         }
 
@@ -151,8 +158,10 @@ struct DocumentReader: View {
                 ControlGroup {
                     Button("Previous Match", systemImage: "chevron.up", action: search.previous)
                         .help("Previous Match (⇧⌘G)")
+                        .accessibilityIdentifier("search.previous")
                     Button("Next Match", systemImage: "chevron.down", action: search.next)
                         .help("Next Match (⌘G)")
+                        .accessibilityIdentifier("search.next")
                 }
                 .disabled(search.results.isEmpty)
             }
@@ -162,6 +171,7 @@ struct DocumentReader: View {
                     showingResults = true
                 }
                 .help("All Results")
+                .accessibilityIdentifier("search.results")
                 .disabled(search.results.isEmpty)
                 .popover(isPresented: $showingResults, arrowEdge: .bottom) {
                     SearchResultsView(search: search)
@@ -207,7 +217,7 @@ struct DocumentReader: View {
 
     @ViewBuilder
     private var searchStatus: some View {
-        let isCurrent = search.query.trimmingCharacters(in: .whitespacesAndNewlines) == search.searchedQuery
+        let isCurrent = search.isQueryCurrent
         if isCurrent && search.isFinding && search.results.isEmpty {
             ProgressView()
                 .controlSize(.small)
@@ -226,6 +236,7 @@ struct DocumentReader: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize()
+            .accessibilityIdentifier("search.status")
         }
     }
 }

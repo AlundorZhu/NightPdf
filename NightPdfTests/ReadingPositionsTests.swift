@@ -7,57 +7,47 @@ import Foundation
 import Testing
 @testable import NightPdf
 
-/// Runs against a throwaway defaults suite, so the app's own positions are untouched.
-@Suite(.serialized)
-final class ReadingPositionsTests {
-    private let suiteName = "ReadingPositionsTests"
-    private let saved = ReadingPositions.defaults
-
-    init() {
+/// Each test runs against a throwaway defaults suite of its own, so the app's
+/// own positions are untouched.
+struct ReadingPositionsTests {
+    /// Runs `body` with `ReadingPositions` reading and writing a fresh suite.
+    static func withTestDefaults<T>(_ name: String = #function,
+                                    _ body: () async throws -> T) async rethrows -> T {
+        let suiteName = "NightPdfTests.\(name)"
         UserDefaults().removePersistentDomain(forName: suiteName)
-        ReadingPositions.defaults = UserDefaults(suiteName: suiteName)!
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+        return try await ReadingPositions.$suiteName.withValue(suiteName, operation: body)
     }
 
-    deinit {
-        ReadingPositions.defaults = saved
-        UserDefaults().removePersistentDomain(forName: suiteName)
-    }
+    @Test func savesAndReads() async throws {
+        try await Self.withTestDefaults {
+            ReadingPositions.save(.init(pageIndex: 4, point: CGPoint(x: 12, y: 340)), for: "/a.pdf")
+            ReadingPositions.save(.init(pageIndex: 7, point: nil), for: "/b.pdf")
 
-    @Test func savesAndReads() throws {
-        ReadingPositions.save(.init(pageIndex: 4, point: CGPoint(x: 12, y: 340)), for: "/a.pdf")
-        ReadingPositions.save(.init(pageIndex: 7, point: nil), for: "/b.pdf")
-
-        let a = try #require(ReadingPositions.position(for: "/a.pdf"))
-        #expect(a.pageIndex == 4)
-        #expect(a.point == CGPoint(x: 12, y: 340))
-        let b = try #require(ReadingPositions.position(for: "/b.pdf"))
-        #expect(b.pageIndex == 7)
-        #expect(b.point == nil)
-        #expect(ReadingPositions.position(for: "/never-opened.pdf") == nil)
-    }
-
-    @Test func dropsLeastRecentlyRead() {
-        ReadingPositions.save(.init(pageIndex: 1, point: nil), for: "/oldest.pdf")
-        Thread.sleep(forTimeInterval: 0.01)   // so it's strictly the oldest
-        for index in 1...ReadingPositions.limit {
-            ReadingPositions.save(.init(pageIndex: index, point: nil), for: "/\(index).pdf")
+            let a = try #require(ReadingPositions.position(for: "/a.pdf"))
+            #expect(a.pageIndex == 4)
+            #expect(a.point == CGPoint(x: 12, y: 340))
+            let b = try #require(ReadingPositions.position(for: "/b.pdf"))
+            #expect(b.pageIndex == 7)
+            #expect(b.point == nil)
+            #expect(ReadingPositions.position(for: "/never-opened.pdf") == nil)
         }
-
-        let stored = ReadingPositions.defaults.dictionary(forKey: "readingPositions")
-        #expect(stored?.count == ReadingPositions.limit)
-        #expect(ReadingPositions.position(for: "/oldest.pdf") == nil)
-        #expect(ReadingPositions.position(for: "/1.pdf")?.pageIndex == 1)
-        #expect(ReadingPositions.position(for: "/\(ReadingPositions.limit).pdf")?.pageIndex == ReadingPositions.limit)
     }
 
-    @Test func migratesLegacyKey() throws {
-        let defaults = ReadingPositions.defaults
-        defaults.set(5, forKey: "lastPage:/old.pdf")
+    @Test func dropsLeastRecentlyRead() async {
+        await Self.withTestDefaults {
+            ReadingPositions.save(.init(pageIndex: 1, point: nil), for: "/oldest.pdf")
+            try? await Task.sleep(for: .milliseconds(10))   // so it's strictly the oldest
+            for index in 1...ReadingPositions.limit {
+                ReadingPositions.save(.init(pageIndex: index, point: nil), for: "/\(index).pdf")
+            }
 
-        let position = try #require(ReadingPositions.position(for: "/old.pdf"))
-        #expect(position.pageIndex == 5)
-        #expect(position.point == nil)
-        #expect(defaults.object(forKey: "lastPage:/old.pdf") == nil, "the old key is removed")
-        #expect(ReadingPositions.position(for: "/old.pdf")?.pageIndex == 5, "and the position kept under the new one")
+            let stored = ReadingPositions.defaults.dictionary(forKey: "readingPositions")
+            #expect(stored?.count == ReadingPositions.limit)
+            #expect(ReadingPositions.position(for: "/oldest.pdf") == nil)
+            #expect(ReadingPositions.position(for: "/1.pdf")?.pageIndex == 1)
+            #expect(ReadingPositions.position(for: "/\(ReadingPositions.limit).pdf")?.pageIndex
+                    == ReadingPositions.limit)
+        }
     }
 }

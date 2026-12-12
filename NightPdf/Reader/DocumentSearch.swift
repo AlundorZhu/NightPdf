@@ -4,16 +4,13 @@
 //
 
 import os
-import PDFKit
 import SwiftUI
 
-struct SearchResult: Identifiable, Sendable {
+nonisolated struct SearchResult: Identifiable, Sendable {
     let id: Int
     let pageIndex: Int
     /// Character range in the page's text.
     let range: NSRange
-    /// Match bounds in page space, one per line it spans.
-    let lineRects: [CGRect]
     /// For the results list; made by the search, which has the page's text at hand.
     let snippet: SearchSnippet
 }
@@ -60,10 +57,10 @@ nonisolated struct SearchSnippet: Equatable, Sendable {
     }
 }
 
-/// Find in document. Pages are searched off the main thread, in parallel on
-/// private copies of the document; results arrive in page order, in batches.
-/// (PDFKit's `beginFindString` searches on the main thread, one page per run
-/// loop pass, which stalls the UI.)
+/// Find in document. Each page's text comes from the executor's search lane
+/// and is scanned off the main actor; pages are searched a few at a time in
+/// parallel, and results arrive in page order, in batches. Line breaks read
+/// as spaces, so a phrase that wraps onto the next line is found.
 @Observable
 final class DocumentSearch {
     var isActive = false
@@ -75,57 +72,55 @@ final class DocumentSearch {
     private(set) var isFinding = false
     /// The search stopped at `maxResults`; there are more matches.
     private(set) var isCapped = false
+    /// What the document view highlights.
+    private(set) var highlights = SearchHighlights()
 
     /// A one-letter query can match hundreds of thousands of times, and each
-    /// match holds a selection and draws a highlight.
+    /// match is a highlight and a row in the results list.
     nonisolated static let maxResults = 5_000
 
-    @ObservationIgnored weak var pdfView: NightPDFView?
-    /// Scrolls to a match; set by the reader so jumps skip the back history.
-    @ObservationIgnored var reveal: ((PDFSelection) -> Void)?
-    @ObservationIgnored private let document: PDFDocument
-    @ObservationIgnored private let data: Data
-    /// Parsing the copies takes a while for a large file, so it runs off the
-    /// main thread; a second search before it's done waits for the same task.
-    @ObservationIgnored private var copies: Task<SearchCopies, Never>?
-    @ObservationIgnored private var startPage = 0
+    /// Scrolls to a match; set by the reader (not a history jump).
+    @ObservationIgnored var reveal: ((SearchResult) -> Void)?
+    /// The page the reader is on, where the first selected match is looked for.
+    @ObservationIgnored var startPage: () -> Int = { 0 }
+    /// Page texts as searched, kept while search is open so a new query
+    /// doesn't extract them again.
+    @ObservationIgnored let strings = PageStrings()
+    @ObservationIgnored private let document: HayroDocument
+    @ObservationIgnored private var firstPage = 0
+    /// A search ran since the last `end()`, so there are page texts to let go of.
+    @ObservationIgnored private var hasSearched = false
     @ObservationIgnored private var findTask: Task<Void, Never>?
     /// Batches already buffered by a cancelled search can still arrive; this
     /// tells them apart from the current search's.
     @ObservationIgnored private var generation = 0
-    /// Lets go of the copies when the system runs low on memory. The same on
-    /// both platforms; the Mac has no memory warning notification.
-    @ObservationIgnored nonisolated(unsafe) private var memoryPressure: DispatchSourceMemoryPressure?
 
-    init(document: PDFDocument, data: Data) {
+    init(document: HayroDocument) {
         self.document = document
-        self.data = data
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.copies = nil }
-        }
-        source.resume()
-        memoryPressure = source
-    }
-
-    deinit {
-        memoryPressure?.cancel()
+        HayroExecutor.shared.trimOnMemoryPressure(strings)
     }
 
     func begin() {
         isActive = true
     }
 
+    /// Closes search, and lets go of the page texts it read. Trimming also
+    /// empties the document's text cache, so the highlights change even when
+    /// there were none: that is the view's cue to load its visible text again.
     func end() {
         clearResults()
         isActive = false
         query = ""
-        copies = nil   // the next search parses them again, off the main thread
+        guard hasSearched else { return }
+        hasSearched = false
+        strings.trim()
+        document.trim()
+        highlights = SearchHighlights(version: highlights.version + 1)
     }
 
     /// Return in the search field: a new query searches, the same one moves on.
     func submit() {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = Self.normalized(query)
         if text == searchedQuery && !results.isEmpty {
             next()
         } else {
@@ -137,7 +132,7 @@ final class DocumentSearch {
     /// enough to narrow things down, and leaves a query that hasn't changed
     /// alone, where `submit()` would move on.
     func searchAsTyped() {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = Self.normalized(query)
         guard text.count >= 2, text != searchedQuery else { return }
         find(text)
     }
@@ -148,7 +143,7 @@ final class DocumentSearch {
             select((currentIndex + 1) % results.count)
         } else {
             // Like the first match selected: from where the reader is.
-            select(results.firstIndex { $0.pageIndex >= startPage } ?? 0)
+            select(results.firstIndex { $0.pageIndex >= firstPage } ?? 0)
         }
     }
 
@@ -158,12 +153,12 @@ final class DocumentSearch {
     }
 
     func select(_ index: Int) {
+        guard results.indices.contains(index) else { return }
         currentIndex = index
         let result = results[index]
-        pdfView?.highlighter.setCurrent(result.lineRects, onPage: result.pageIndex)
-        if let selection = selection(for: result) {
-            reveal?(selection)
-        }
+        highlights.current = (result.pageIndex, result.range)
+        highlights.version += 1
+        reveal?(result)
     }
 
     /// The match with some text on either side, for the results list.
@@ -173,22 +168,33 @@ final class DocumentSearch {
         return AttributedString(result.snippet.head) + emphasized + AttributedString(result.snippet.tail)
     }
 
-    private func selection(for result: SearchResult) -> PDFSelection? {
-        document.page(at: result.pageIndex)?.selection(for: result.range)
+    /// The number of matches, with a "+" when the search stopped at the cap.
+    var countText: String {
+        "\(results.count.formatted())\(isCapped ? "+" : "")"
+    }
+
+    /// The results (or the search under way) are for the text in the field,
+    /// not for an earlier query it was edited from.
+    var isQueryCurrent: Bool {
+        Self.normalized(query) == searchedQuery
+    }
+
+    /// Trimmed, with each run of whitespace one space, as page text has it.
+    nonisolated static func normalized(_ query: String) -> String {
+        query.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private func find(_ text: String) {
         clearResults()
         searchedQuery = text
         guard !text.isEmpty else { return }
-        startPage = pdfView?.currentPage.map { document.index(for: $0) } ?? 0
+        hasSearched = true
+        firstPage = startPage()
         isFinding = true
         let generation = generation
         let interval = Signposts.signposter.beginInterval("Search")
-        let copies = copies ?? Task.detached(priority: .userInitiated) { [data] in SearchCopies(data: data) }
-        self.copies = copies
         findTask = Task {
-            for await batch in Self.matches(of: text, in: await copies.value) {
+            for await batch in Self.matches(of: text, in: document, strings: strings) {
                 guard !Task.isCancelled, generation == self.generation else { break }
                 add(batch.results)
                 if batch.isCapped { isCapped = true }
@@ -207,11 +213,6 @@ final class DocumentSearch {
         }
     }
 
-    /// The number of matches, with a "+" when the search stopped at the cap.
-    var countText: String {
-        "\(results.count.formatted())\(isCapped ? "+" : "")"
-    }
-
     private func clearResults() {
         findTask?.cancel()
         findTask = nil
@@ -221,85 +222,109 @@ final class DocumentSearch {
         currentIndex = nil
         isFinding = false
         isCapped = false
-        pdfView?.highlighter.removeAll()
+        if !highlights.isEmpty {
+            highlights = SearchHighlights(version: highlights.version + 1)
+        }
     }
 
     private func add(_ batch: [SearchResult]) {
+        guard !batch.isEmpty else { return }
         let first = results.count
         let numbered = batch.enumerated().map { offset, result in
-            SearchResult(id: first + offset, pageIndex: result.pageIndex, range: result.range,
-                         lineRects: result.lineRects, snippet: result.snippet)
+            SearchResult(id: first + offset, pageIndex: result.pageIndex, range: result.range, snippet: result.snippet)
         }
         results.append(contentsOf: numbered)
-        pdfView?.highlighter.add(numbered.map { ($0.pageIndex, $0.lineRects) })
+        for result in numbered {
+            highlights.ranges[result.pageIndex, default: []].append(result.range)
+        }
+        highlights.version += 1
         // Start from where the reader is, not from page 1.
-        if currentIndex == nil, let here = numbered.first(where: { $0.pageIndex >= startPage }) {
+        if currentIndex == nil, let here = numbered.first(where: { $0.pageIndex >= firstPage }) {
             select(here.id)
         }
     }
 
-    /// Searches the pages in parallel and yields matches in page order, about
-    /// ten times a second, so the UI updates in steps rather than once per page.
-    /// Stops once `limit` are in; the last batch says whether it did.
+    /// Searches the pages a few at a time and yields matches in page order,
+    /// about ten times a second, so the UI updates in steps rather than once
+    /// per page. Stops once `limit` are in; the last batch says whether it did.
+    /// `query` is matched as given (see `normalized(_:)`).
     nonisolated static func matches(
-        of query: String, in copies: SearchCopies, limit: Int = maxResults
+        of query: String, in document: HayroDocument, strings: PageStrings, limit: Int = maxResults
     ) -> AsyncStream<(results: [SearchResult], isCapped: Bool)> {
         AsyncStream { continuation in
             let task = Task.detached(priority: .userInitiated) {
-                let workers = copies.documents.count
-                let pageCount = copies.documents.first?.pageCount ?? 0
-                // Pages finish out of order; hold them until the ones before are in.
-                let collected = OSAllocatedUnfairLock(initialState: (
-                    next: 0, done: [Int: [SearchResult]](), batch: [SearchResult](), lastYield: ContinuousClock.now,
-                    total: 0, isCapped: false))
+                let pageCount = document.pageCount
+                // Enough pages in flight to keep every search thread busy.
+                let width = max(2 * (HayroExecutor.shared.threadCount - 1), 1)
+                var next = 0                    // the page to report next
+                var done: [Int: [SearchResult]] = [:]
+                var batch: [SearchResult] = []
+                var total = 0
+                var isCapped = false
+                var lastYield = ContinuousClock.now
 
-                await withTaskGroup(of: Void.self) { group in
-                    for worker in 0..<workers {
-                        group.addTask {
-                            let document = copies.documents[worker]
-                            for pageIndex in stride(from: worker, to: pageCount, by: workers) {
-                                if Task.isCancelled || collected.withLock({ $0.isCapped }) { return }
-                                // One more than fits, to tell a full set from a cut-off one.
-                                let found = matches(of: query, onPage: pageIndex, in: document, limit: limit + 1)
-                                collected.withLock { state in
-                                    state.done[pageIndex] = found
-                                    while !state.isCapped, let ready = state.done.removeValue(forKey: state.next) {
-                                        let room = limit - state.total
-                                        state.batch += ready.prefix(room)
-                                        state.total += min(ready.count, room)
-                                        state.isCapped = ready.count > room
-                                        state.next += 1
-                                    }
-                                    if !state.batch.isEmpty && ContinuousClock.now - state.lastYield > .milliseconds(100) {
-                                        continuation.yield((state.batch, false))
-                                        state.batch = []
-                                        state.lastYield = .now
-                                    }
-                                }
-                            }
+                await withTaskGroup(of: (Int, [SearchResult]).self) { group in
+                    var submitted = 0
+                    while submitted < min(width, pageCount) {
+                        let page = submitted
+                        // One more than fits, to tell a full set from a cut-off one.
+                        group.addTask { (page, await matches(of: query, onPage: page, in: document, strings: strings,
+                                                             limit: limit + 1)) }
+                        submitted += 1
+                    }
+                    for await (page, found) in group {
+                        guard !Task.isCancelled else { break }
+                        // Pages finish out of order; hold them until the ones before are in.
+                        done[page] = found
+                        while !isCapped, let ready = done.removeValue(forKey: next) {
+                            let room = limit - total
+                            batch += ready.prefix(room)
+                            total += min(ready.count, room)
+                            isCapped = ready.count > room
+                            next += 1
+                        }
+                        if isCapped { break }
+                        if !batch.isEmpty && ContinuousClock.now - lastYield > .milliseconds(100) {
+                            continuation.yield((batch, false))
+                            batch = []
+                            lastYield = .now
+                        }
+                        if submitted < pageCount {
+                            let page = submitted
+                            group.addTask { (page, await matches(of: query, onPage: page, in: document,
+                                                                 strings: strings, limit: limit + 1)) }
+                            submitted += 1
                         }
                     }
+                    group.cancelAll()
                 }
-                let (rest, isCapped) = collected.withLock { ($0.batch, $0.isCapped) }
-                if !rest.isEmpty || isCapped { continuation.yield((rest, isCapped)) }
+                if !Task.isCancelled && (!batch.isEmpty || isCapped) { continuation.yield((batch, isCapped)) }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
         }
     }
 
-    private nonisolated static func matches(of query: String, onPage pageIndex: Int, in document: PDFDocument,
-                                            limit: Int) -> [SearchResult] {
-        guard let page = document.page(at: pageIndex), let text = page.string as NSString? else { return [] }
+    /// Up to `limit` matches on one page, without overlaps. The text is
+    /// loaded on the search lane; the scan runs here, off the main actor.
+    private nonisolated static func matches(of query: String, onPage page: Int, in document: HayroDocument,
+                                            strings: PageStrings, limit: Int) async -> [SearchResult] {
+        guard !query.isEmpty, !Task.isCancelled else { return [] }
+        let text: NSString
+        if let cached = strings[page] {
+            text = cached
+        } else {
+            guard let pageText = try? await document.text(onPage: page, lane: .search) else { return [] }
+            text = PageStrings.searchable(pageText.string)
+            strings[page] = text
+        }
         let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
         var results: [SearchResult] = []
         var remaining = NSRange(location: 0, length: text.length)
         while results.count < limit {
             let found = text.range(of: query, options: options, range: remaining)
-            if found.location == NSNotFound { break }
-            let lines = page.selection(for: found)?.selectionsByLine() ?? []
-            results.append(SearchResult(id: 0, pageIndex: pageIndex, range: found,
-                                        lineRects: lines.map { $0.bounds(for: page) },
+            if found.location == NSNotFound || found.length == 0 { break }
+            results.append(SearchResult(id: 0, pageIndex: page, range: found,
                                         snippet: SearchSnippet(range: found, in: text)))
             remaining = NSRange(location: NSMaxRange(found), length: text.length - NSMaxRange(found))
         }
@@ -307,16 +332,34 @@ final class DocumentSearch {
     }
 }
 
-/// Private copies of the document for searching off the main thread, one per
-/// worker: PDFKit documents aren't safe to share across threads. They're kept
-/// while search is open, so later searches reuse the page text PDFKit extracted
-/// for the first one, and let go when it closes or memory runs low.
-nonisolated final class SearchCopies: @unchecked Sendable {
-    let documents: [PDFDocument]
+/// Each page's text as search sees it, kept while search is open (a new query,
+/// like the Mac's search as you type, then needs no text extraction). Given
+/// back when search closes or the system runs low on memory, which can come
+/// from any thread.
+nonisolated final class PageStrings: @unchecked Sendable, HayroExecutor.Trimmable {
+    /// NSStrings are immutable, so sharing them across threads is safe.
+    private let strings = OSAllocatedUnfairLock<[Int: NSString]>(uncheckedState: [:])
 
-    init(data: Data) {
-        // Leave cores free so page drawing doesn't wait on a search.
-        let workers = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
-        documents = (0..<workers).compactMap { _ in PDFDocument(data: data) }
+    subscript(page: Int) -> NSString? {
+        get { strings.withLockUnchecked { $0[page] } }
+        set { strings.withLockUnchecked { $0[page] = newValue } }
+    }
+
+    var count: Int {
+        strings.withLockUnchecked { $0.count }
+    }
+
+    func trim() {
+        let dropped = strings.withLockUnchecked { strings in
+            defer { strings.removeAll() }
+            return strings
+        }
+        withExtendedLifetime(dropped) {}   // freed outside the lock
+    }
+
+    /// A page's text with each line break (one UTF-16 unit) read as a space:
+    /// the same length, so ranges in it are ranges in the page's text.
+    static func searchable(_ text: NSString) -> NSString {
+        text.replacingOccurrences(of: "\n", with: " ") as NSString
     }
 }

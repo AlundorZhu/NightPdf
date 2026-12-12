@@ -36,6 +36,7 @@ struct SearchResultsView: View {
                     .buttonBorderShape(.circle)
                     .labelStyle(.iconOnly)
                     .controlSize(.large)
+                    .accessibilityIdentifier("results.done")
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
@@ -44,7 +45,7 @@ struct SearchResultsView: View {
             ScrollViewReader { proxy in
                 List {
                     ForEach(pages, id: \.pageIndex) { page in
-                        Section("Page \(page.pageIndex + 1)") {
+                        Section {
                             ForEach(page.results) { result in
                                 Button {
                                     search.select(result.id)
@@ -56,8 +57,12 @@ struct SearchResultsView: View {
                                         .lineLimit(2)
                                 }
                                 .listRowBackground(result.id == search.currentIndex ? Color.accentColor.opacity(0.15) : nil)
+                                .accessibilityIdentifier("results.row.\(result.id)")
                                 .id(result.id)
                             }
+                        } header: {
+                            Text("Page \(page.pageIndex + 1)")
+                                .accessibilityIdentifier("results.page.\(page.pageIndex + 1)")
                         }
                     }
                 }

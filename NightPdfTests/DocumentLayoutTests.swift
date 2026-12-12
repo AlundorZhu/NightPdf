@@ -7,14 +7,14 @@ import CoreGraphics
 import Testing
 @testable import NightPdf
 
-/// Page placement has to match PDFKit's Mac layout (measured with a PDFView:
-/// 6 pt above the first page, 12 pt gaps, a centred book cover), or saved
-/// positions and the UI tests' coordinates land somewhere else.
+/// Our page placement: 6 pt above the first page, 12 pt between pages, 6 pt
+/// below the last, narrower pages centred, and a book's cover centred above
+/// its spreads.
 nonisolated struct DocumentLayoutTests {
     private static let letter = CGSize(width: 612, height: 792)
     private static let landscape = CGSize(width: 792, height: 612)
 
-    @Test func continuousStacksPagesWithPDFKitsGaps() throws {
+    @Test func continuousStacksPagesWithEvenGaps() throws {
         let layout = DocumentLayout(pageSizes: Array(repeating: Self.letter, count: 9), mode: .continuous)
         #expect(layout.frames.map(\.minY) == [6, 810, 1614, 2418, 3222, 4026, 4830, 5634, 6438])
         #expect(layout.frames.allSatisfy { $0.minX == 0 && $0.size == Self.letter })
@@ -34,8 +34,8 @@ nonisolated struct DocumentLayoutTests {
         #expect(layout.size.height == 2232)
     }
 
-    /// Pages 0, 1, 3, 4 portrait, page 2 landscape (PDFKit book mode put the
-    /// cover at x 486 and page 4 at 882 for exactly these pages).
+    /// Pages 0, 1, 3, 4 portrait, page 2 landscape: each page centred in its
+    /// column, the cover across both.
     @Test func twoUpIsABookWithTheCoverCentred() {
         let sizes = [Self.letter, Self.letter, Self.landscape, Self.letter, Self.letter]
         let layout = DocumentLayout(pageSizes: sizes, mode: .twoUp)

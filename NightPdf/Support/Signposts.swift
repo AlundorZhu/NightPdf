@@ -7,12 +7,12 @@ import os
 
 /// Intervals for Instruments and the performance tests (NightPdfUITests/PerformanceTests).
 ///
-/// - "Open Document": from reading the file until the first page is drawn.
-///   Within it, "Load Document" (parsing) and "Build Outline".
-/// - "Resolve Outline Pages": finding each outline entry's page, in the background.
+/// - "Open Document": from reading the file until the first tile or thumbnail
+///   is rendered. Within it, "Load Document" (parsing, with the outline and its
+///   pages) and "Build Outline" (the reader's copy of it).
 /// - "Show Contents": from tapping Contents until the sheet appears.
 /// - "Render Thumbnail": one page in the Pages grid.
-/// - "Search": from submitting a search until PDFKit has searched every page.
+/// - "Search": from submitting a search until every page has been searched.
 ///
 /// `begin`/`end` are for intervals that start and finish in different places;
 /// the rest use `signposter.withIntervalSignpost` directly.

@@ -9,8 +9,7 @@ import Testing
 @testable import NightPdf
 
 /// Page text geometry: what search highlights, selection and copy are built on.
-/// Reference values are PDFKit's on the same pages (ParityTests checks the
-/// strings themselves against PDFKit).
+/// Reference values were measured once with PDFKit on the same pages.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct PageTextTests {
     private func samplePage(_ index: Int) async throws -> PageText {

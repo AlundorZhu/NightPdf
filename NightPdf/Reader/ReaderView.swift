@@ -3,7 +3,6 @@
 //  NightPdf
 //
 
-import PDFKit
 import SwiftUI
 
 struct ReaderView: View {
@@ -72,7 +71,7 @@ struct ReaderView: View {
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { url in
             data = try? Data(contentsOf: url)
         }
-        guard let data, let document = PDFDocument(data: data), document.pageCount > 0 else { return nil }
+        guard let data, HayroDocument.isOpenable(data) else { return nil }
         return data
     }
 }
@@ -103,7 +102,7 @@ private struct ContentsFingerprint: Equatable {
 /// Back to where the last jump left from; a long press clears the history.
 struct ReturnButton: View {
     let model: ReaderModel
-    let point: ReturnPoint
+    let destination: PageDestination
 
     var body: some View {
         Button {
@@ -111,11 +110,12 @@ struct ReturnButton: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.uturn.backward")
-                Text("\(point.pageIndex + 1)")
+                Text("\(destination.pageIndex + 1)")
                     .monospacedDigit()
             }
         }
-        .accessibilityLabel("Back to page \(point.pageIndex + 1)")
+        .accessibilityLabel("Back to page \(destination.pageIndex + 1)")
+        .accessibilityIdentifier("reader.back")
         .contextMenu {
             Button("Clear History", systemImage: "xmark", role: .destructive) {
                 withAnimation { model.clearReturnStack() }
@@ -145,9 +145,9 @@ struct DocumentReader: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            PDFKitView(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
-                       hidesBars: model.isChromeHidden,
-                       bottomObscuredHeight: search.isActive || !model.isChromeHidden ? Self.barHeight : 0)
+            ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
+                         highlights: search.highlights, hidesBars: model.isChromeHidden,
+                         bottomObscuredHeight: search.isActive || !model.isChromeHidden ? Self.barHeight : 0)
                 .ignoresSafeArea()
 
             if search.isActive {
@@ -202,20 +202,26 @@ struct DocumentReader: View {
             findNext: canStep ? { search.next() } : nil,
             findPrevious: canStep ? { search.previous() } : nil,
             goToPage: { showingGoToPage = true },
-            print: { model.printDocument() }
+            print: { model.printDocument() },
+            zoomIn: { model.zoomIn() },
+            zoomOut: { model.zoomOut() },
+            actualSize: { model.zoomToActualSize() },
+            zoomToFit: { model.zoomToFit() },
+            goBack: model.returnStack.isEmpty ? nil : { withAnimation { model.returnToPrevious() } }
         )
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if let point = model.returnStack.last {
+        if let destination = model.returnStack.last {
             ToolbarItem(placement: .topBarTrailing) {
-                ReturnButton(model: model, point: point)
+                ReturnButton(model: model, destination: destination)
             }
         }
 
         ToolbarItem(placement: .topBarTrailing) {
             moreMenu
+                .accessibilityIdentifier("reader.more")
         }
     }
 
@@ -265,6 +271,7 @@ struct DocumentReader: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Contents")
+                .accessibilityIdentifier("reader.contents")
 
                 Spacer(minLength: 0)
 
@@ -280,6 +287,7 @@ struct DocumentReader: View {
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .accessibilityLabel("Page \(model.currentPageIndex + 1) of \(model.pageCount)")
                 .accessibilityHint("Go to a page")
+                .accessibilityIdentifier("reader.page")
 
                 Spacer(minLength: 0)
 
@@ -290,6 +298,7 @@ struct DocumentReader: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Search")
+                .accessibilityIdentifier("reader.search")
                 .keyboardShortcut("f")
             }
         }
@@ -313,6 +322,7 @@ struct DocumentReader: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Done")
+                .accessibilityIdentifier("search.done")
                 .keyboardShortcut(.cancelAction)
 
                 searchField
@@ -324,6 +334,7 @@ struct DocumentReader: View {
                             .contentShape(.rect)
                     }
                     .accessibilityLabel("Previous Match")
+                    .accessibilityIdentifier("search.previous")
                     .keyboardShortcut("g", modifiers: [.command, .shift])
 
                     Button(action: search.next) {
@@ -332,6 +343,7 @@ struct DocumentReader: View {
                             .contentShape(.rect)
                     }
                     .accessibilityLabel("Next Match")
+                    .accessibilityIdentifier("search.next")
                     .keyboardShortcut("g")
                 }
                 .padding(.horizontal, 2)
@@ -348,6 +360,7 @@ struct DocumentReader: View {
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("All Results")
+                .accessibilityIdentifier("search.results")
                 .disabled(search.results.isEmpty)
             }
         }
@@ -361,6 +374,7 @@ struct DocumentReader: View {
     private var searchField: some View {
         HStack(spacing: 6) {
             TextField("Search", text: $search.query)
+                .accessibilityIdentifier("search.field")
                 .focused($searchFieldFocused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
@@ -391,7 +405,7 @@ struct DocumentReader: View {
 
     @ViewBuilder
     private var searchStatus: some View {
-        let isCurrent = search.query.trimmingCharacters(in: .whitespacesAndNewlines) == search.searchedQuery
+        let isCurrent = search.isQueryCurrent
         if isCurrent && search.isFinding && search.results.isEmpty {
             ProgressView()
         } else if isCurrent && !search.searchedQuery.isEmpty {
@@ -409,6 +423,7 @@ struct DocumentReader: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .fixedSize()
+            .accessibilityIdentifier("search.status")
         }
     }
 

@@ -3,7 +3,6 @@
 //  NightPdf
 //
 
-import PDFKit
 import SwiftUI
 
 /// The outline or the page grid: a sheet on iPhone and iPad, the sidebar on the Mac.
@@ -42,12 +41,14 @@ struct ContentsView: View {
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
+                .accessibilityIdentifier("contents.tab")
                 Spacer()
                 Button("Done", systemImage: "xmark", role: .close) { dismiss() }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
                     .labelStyle(.iconOnly)
                     .controlSize(.large)
+                    .accessibilityIdentifier("contents.done")
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
@@ -76,7 +77,7 @@ struct ContentsView: View {
 /// The document's outline, with the section the reader is in highlighted.
 struct OutlineList: View {
     let model: ReaderModel
-    let select: (PDFDestination) -> Void
+    let select: (PageDestination) -> Void
 
     /// IDs of the current section and the entries above it.
     @State private var currentPath: [Int] = []
@@ -86,11 +87,6 @@ struct OutlineList: View {
     /// page, even if another entry starts on the same page.
     @State private var chosen: OutlineNode.ID?
     #endif
-
-    private struct UpdateID: Equatable {
-        let isResolved: Bool
-        let pageIndex: Int
-    }
 
     var body: some View {
         if model.outline.isEmpty {
@@ -106,6 +102,7 @@ struct OutlineList: View {
                     List(model.outline, children: \.children, selection: selection) { node in
                         row(for: node, isSelected: node.id == selection.wrappedValue)
                             .selectionDisabled(node.destination == nil)
+                            .accessibilityIdentifier("outline.\(node.id)")
                             .id(node.id)
                     }
                     .listStyle(.sidebar)
@@ -122,16 +119,16 @@ struct OutlineList: View {
                         .disabled(node.destination == nil)
                         .listRowBackground(isCurrent ? Color.accentColor.opacity(0.15) : nil)
                         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                        .accessibilityIdentifier("outline.\(node.id)")
                         .id(node.id)
                     }
                     .listStyle(.plain)
                     #endif
                 }
-                // Again once the outline's pages are resolved, if this opened before,
-                // and as the reader moves on while it stays open (the Mac's sidebar).
-                .task(id: UpdateID(isResolved: model.outlinePageIndices != nil, pageIndex: model.currentPageIndex)) {
+                // Again as the reader moves on while it stays open (the Mac's sidebar).
+                .task(id: model.currentPageIndex) {
                     #if os(macOS)
-                    if let chosen, model.outlinePageIndices?[chosen] != model.currentPageIndex {
+                    if let chosen, model.outlinePageIndices[chosen] != model.currentPageIndex {
                         self.chosen = nil   // read on past it
                     }
                     #endif
@@ -142,7 +139,7 @@ struct OutlineList: View {
                     guard let top = path.first else { return }
                     if !hasScrolled {
                         proxy.scrollTo(top, anchor: .center)
-                        hasScrolled = model.outlinePageIndices != nil
+                        hasScrolled = true
                     } else if topChanged {
                         withAnimation { proxy.scrollTo(top) }   // only as far as it takes to show it
                     }
@@ -202,6 +199,7 @@ struct PagesGrid: View {
                 // current page, and arrow keys move through the pages.
                 List(0..<model.pageCount, id: \.self, selection: selection) { index in
                     PageThumbnail(model: model, index: index, isCurrent: false)
+                        .accessibilityIdentifier("thumbnail.\(index + 1)")
                         .frame(maxWidth: 130)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
@@ -218,6 +216,7 @@ struct PagesGrid: View {
                                 PageThumbnail(model: model, index: index, isCurrent: index == model.currentPageIndex)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("thumbnail.\(index + 1)")
                             .id(index)
                         }
                     }

@@ -14,6 +14,15 @@ import AppKit
 import UIKit
 #endif
 
+/// An entry of a document's contents. Ids count up from 1 in reading order;
+/// `children` is nil for a leaf.
+nonisolated struct OutlineNode: Identifiable, Sendable, Equatable {
+    let id: Int
+    let title: String
+    let destination: PageDestination?
+    let children: [OutlineNode]?
+}
+
 /// An open PDF, parsed by the Rust core (hayro). The bytes are shared with
 /// Rust without a copy. Everything that interprets page content (tiles,
 /// thumbnails, text) runs on `HayroExecutor`, where each thread keeps its own
@@ -31,15 +40,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, HayroExecutor.Trimma
     /// A Rust call that failed, with its `NPC_ERR_*` code.
     nonisolated struct CoreError: Error, Equatable {
         let code: Int32
-    }
-
-    /// An entry of the document's contents. Ids count up from 1 in reading
-    /// order; `children` is nil for a leaf.
-    nonisolated struct OutlineNode: Identifiable, Sendable, Equatable {
-        let id: Int
-        let title: String
-        let destination: PageDestination?
-        let children: [OutlineNode]?
     }
 
     /// A piece of a page to render, in device pixels of the page laid out at
@@ -367,7 +367,13 @@ nonisolated final class HayroDocument: @unchecked Sendable, HayroExecutor.Trimma
                   tile.scale.isFinite, tile.origin.x.isFinite, tile.origin.y.isFinite else { return nil }
             let length = width * height * 4
             let buffer = UnsafeMutableRawPointer.allocate(byteCount: length, alignment: 16)
-            var request = npc_tile(page: UInt32(tile.pageIndex), flags: tile.night ? NPC_RENDER_NIGHT : 0,
+            var flags = tile.night ? NPC_RENDER_NIGHT : 0
+            #if os(macOS)
+            // Text as heavy as the Mac's font smoothing draws it everywhere
+            // else; iOS draws text unsmoothed, as hayro does.
+            flags |= NPC_RENDER_EMBOLDEN
+            #endif
+            var request = npc_tile(page: UInt32(tile.pageIndex), flags: flags,
                                    scale: Double(tile.scale), origin_x: Double(tile.origin.x),
                                    origin_y: Double(tile.origin.y), width: UInt32(width), height: UInt32(height))
             let code = npc_render(handle, &request, buffer.assumingMemoryBound(to: UInt8.self), length)

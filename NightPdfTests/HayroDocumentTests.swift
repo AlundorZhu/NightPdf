@@ -6,7 +6,6 @@
 import CoreGraphics
 import CoreText
 import Foundation
-import PDFKit
 import Testing
 @testable import NightPdf
 
@@ -14,20 +13,17 @@ import Testing
 /// the Rust-backed document.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct HayroDocumentTests {
-    @Test func opensSampleWithPDFKitsPageSizes() throws {
-        let data = try TestPDF.sample()
-        let document = try HayroDocument(data: data)
-        let reference = try #require(PDFDocument(data: data))
-        #expect(document.pageCount == reference.pageCount)
-        #expect(document.pages.count == reference.pageCount)
-        for (index, geometry) in document.pages.enumerated() {
-            let page = try #require(reference.page(at: index))
-            let crop = page.bounds(for: .cropBox)
-            #expect(abs(geometry.cropBox.minX - crop.minX) < 0.01 && abs(geometry.cropBox.minY - crop.minY) < 0.01)
-            #expect(abs(geometry.size.width - crop.width) < 0.01 && abs(geometry.size.height - crop.height) < 0.01)
-            #expect(geometry.rotation == page.rotation)
+    /// The sample: nine upright US Letter pages, cropped to the media box.
+    @Test func opensSample() throws {
+        let document = try HayroDocument(data: TestPDF.sample())
+        #expect(document.pageCount == 9)
+        #expect(document.pages.count == 9)
+        for geometry in document.pages {
+            #expect(geometry.cropBox == CGRect(x: 0, y: 0, width: 612, height: 792))
+            #expect(geometry.size == CGSize(width: 612, height: 792))
+            #expect(geometry.rotation == 0)
             // Top left of the crop box is the display origin.
-            let topLeft = CGPoint(x: crop.minX, y: crop.maxY).applying(geometry.toDisplay)
+            let topLeft = CGPoint(x: 0, y: 792).applying(geometry.toDisplay)
             #expect(abs(topLeft.x) < 0.01 && abs(topLeft.y) < 0.01)
         }
         #expect(document.allowsCopying)
@@ -81,7 +77,7 @@ nonisolated struct HayroDocumentTests {
 
     @Test func nestedOutlineHasPreorderIdsTitlesAndPages() throws {
         let document = try HayroDocument(data: TestPDF.outlined())
-        func flat(_ nodes: [HayroDocument.OutlineNode]) -> [HayroDocument.OutlineNode] {
+        func flat(_ nodes: [OutlineNode]) -> [OutlineNode] {
             nodes.flatMap { [$0] + flat($0.children ?? []) }
         }
         let nodes = flat(document.outline)
