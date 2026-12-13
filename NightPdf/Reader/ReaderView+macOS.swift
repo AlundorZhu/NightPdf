@@ -75,7 +75,7 @@ struct DocumentReader: View {
         }
         .focusedSceneValue(\.readerActions, actions)
         .onDisappear {
-            model.savePosition()
+            model.close()
         }
         .goToPageAlert(isPresented: $showingGoToPage, model: model)
     }

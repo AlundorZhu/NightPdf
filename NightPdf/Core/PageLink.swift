@@ -38,11 +38,9 @@ nonisolated struct Quad: Equatable, Sendable {
         self.p3 = p3
     }
 
-    init(_ quad: npc_quad) {
-        self.init(p0: CGPoint(x: CGFloat(quad.x0), y: CGFloat(quad.y0)),
-                  p1: CGPoint(x: CGFloat(quad.x1), y: CGFloat(quad.y1)),
-                  p2: CGPoint(x: CGFloat(quad.x2), y: CGFloat(quad.y2)),
-                  p3: CGPoint(x: CGFloat(quad.x3), y: CGFloat(quad.y3)))
+    init(_ quad: NightPdfCore.Quad) {
+        self.init(p0: CGPoint(x: quad.x0, y: quad.y0), p1: CGPoint(x: quad.x1, y: quad.y1),
+                  p2: CGPoint(x: quad.x2, y: quad.y2), p3: CGPoint(x: quad.x3, y: quad.y3))
     }
 }
 
@@ -78,66 +76,33 @@ nonisolated struct PageLink: Sendable, Equatable {
         }
     }
 
-    /// Copies one link out of an `npc_links` result.
-    init(_ link: npc_link, in links: npc_links) {
-        rect = CGRect(rect: link.rect)
-        if link.quad_count > 0, let quads = links.quads,
-           UInt64(link.quad_first) + UInt64(link.quad_count) <= UInt64(links.quad_count) {
-            self.quads = (0..<Int(link.quad_count)).map { Quad(quads[Int(link.quad_first) + $0]) }
-        } else {
-            quads = []
-        }
-        action = LinkAction(link.action, strings: links.strings, length: links.strings_len)
+    init(_ link: NightPdfCore.Link) {
+        rect = CGRect(link.rect)
+        quads = link.quads.map(Quad.init)
+        action = LinkAction(link.action)
     }
 }
 
 nonisolated extension LinkAction {
-    /// Decodes an action; `strings` is the result's string table.
-    init(_ action: npc_action, strings: UnsafePointer<UInt8>?, length: UInt32) {
-        switch Int(action.kind) {
-        case NPC_ACTION_GOTO:
-            if let destination = PageDestination(action.dest) {
-                self = .goTo(destination)
-            } else {
-                self = .unsupported
-            }
-        case NPC_ACTION_URI:
-            let end = UInt64(action.str_off) + UInt64(action.str_len)
-            guard let strings, end <= UInt64(length) else {
-                self = .unsupported
-                return
-            }
-            let bytes = UnsafeBufferPointer(start: strings + Int(action.str_off), count: Int(action.str_len))
-            let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    init(_ action: NightPdfCore.Action) {
+        switch action {
+        case .goTo(let destination):
+            self = .goTo(PageDestination(destination))
+        case .uri(let uri):
+            let text = uri.trimmingCharacters(in: .whitespacesAndNewlines)
             self = URL(string: text).map(LinkAction.url) ?? .unsupported
-        case NPC_ACTION_NAMED:
-            switch Int(action.named) {
-            case NPC_NAMED_NEXT: self = .named(.next)
-            case NPC_NAMED_PREV: self = .named(.previous)
-            case NPC_NAMED_FIRST: self = .named(.first)
-            case NPC_NAMED_LAST: self = .named(.last)
-            default: self = .unsupported
-            }
-        default:
-            self = .unsupported
+        case .named(.next): self = .named(.next)
+        case .named(.previous): self = .named(.previous)
+        case .named(.first): self = .named(.first)
+        case .named(.last): self = .named(.last)
+        case .unsupported: self = .unsupported
         }
     }
 }
 
 nonisolated extension PageDestination {
-    /// nil for an unresolved destination (no page).
-    init?(_ dest: npc_dest) {
-        guard dest.page >= 0 else { return nil }
-        let flags = UInt32(dest.flags)
-        let left = flags & NPC_DEST_HAS_LEFT != 0 && dest.left.isFinite ? CGFloat(dest.left) : nil
-        let top = flags & NPC_DEST_HAS_TOP != 0 && dest.top.isFinite ? CGFloat(dest.top) : nil
-        self.init(pageIndex: Int(dest.page), left: left, top: top)
-    }
-}
-
-nonisolated extension CGRect {
-    init(rect: npc_rect) {
-        self.init(x: CGFloat(rect.x0), y: CGFloat(rect.y0),
-                  width: CGFloat(rect.x1 - rect.x0), height: CGFloat(rect.y1 - rect.y0))
+    init(_ destination: NightPdfCore.Destination) {
+        self.init(pageIndex: Int(destination.page), left: destination.left.map { CGFloat($0) },
+                  top: destination.top.map { CGFloat($0) })
     }
 }

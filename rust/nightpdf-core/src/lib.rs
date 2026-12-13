@@ -1,15 +1,21 @@
-//! C ABI over hayro for NightPdf (include/nightpdf_core.h). Every exported function catches
-//! panics, so a malformed PDF can never unwind into Swift (which would abort the app).
+//! hayro for NightPdf. `api` is the Swift-facing API, exported with UniFFI; `pool` runs it.
+//! Every export catches panics, so a malformed PDF can never unwind into Swift (which would
+//! abort the app).
 
 mod annots;
+pub mod api;
 mod bytes;
 mod doc;
-pub mod ffi;
 mod log;
 mod nav;
 pub mod night;
+#[doc(hidden)]
+pub mod pool;
 mod render;
+#[doc(hidden)]
+pub mod testing;
 mod text;
+mod types;
 mod worker;
 
-pub use ffi::*;
+uniffi::setup_scaffolding!();

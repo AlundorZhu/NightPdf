@@ -57,7 +57,7 @@ nonisolated struct SearchSnippet: Equatable, Sendable {
     }
 }
 
-/// Find in document. Each page's text comes from the executor's search lane
+/// Find in document. Each page's text comes from the core's search lane
 /// and is scanned off the main actor; pages are searched a few at a time in
 /// parallel, and results arrive in page order, in batches. Line breaks read
 /// as spaces, so a phrase that wraps onto the next line is found.
@@ -97,7 +97,7 @@ final class DocumentSearch {
 
     init(document: HayroDocument) {
         self.document = document
-        HayroExecutor.shared.trimOnMemoryPressure(strings)
+        MemoryPressure.shared.register(strings)
     }
 
     func begin() {
@@ -118,6 +118,12 @@ final class DocumentSearch {
         highlights = SearchHighlights(version: highlights.version + 1)
     }
 
+    /// Stops a search under way, for a reader that is going away. Unlike
+    /// `end()`, doesn't trim the document, which may be on its way out.
+    func cancel() {
+        clearResults()
+    }
+
     /// Return in the search field: a new query searches, the same one moves on.
     func submit() {
         let text = Self.normalized(query)
@@ -130,10 +136,15 @@ final class DocumentSearch {
 
     /// While typing (the Mac's toolbar field): searches once the text is long
     /// enough to narrow things down, and leaves a query that hasn't changed
-    /// alone, where `submit()` would move on.
+    /// alone, where `submit()` would move on. Text too short to search clears
+    /// the last query's matches, which no longer go with the field.
     func searchAsTyped() {
         let text = Self.normalized(query)
-        guard text.count >= 2, text != searchedQuery else { return }
+        guard text != searchedQuery else { return }
+        guard text.count >= 2 else {
+            if !searchedQuery.isEmpty { clearResults() }
+            return
+        }
         find(text)
     }
 
@@ -152,13 +163,14 @@ final class DocumentSearch {
         select(((currentIndex ?? 0) - 1 + results.count) % results.count)
     }
 
-    func select(_ index: Int) {
+    /// Makes a match the current one, and scrolls to it if `reveals`.
+    func select(_ index: Int, reveals: Bool = true) {
         guard results.indices.contains(index) else { return }
         currentIndex = index
         let result = results[index]
         highlights.current = (result.pageIndex, result.range)
         highlights.version += 1
-        reveal?(result)
+        if reveals { reveal?(result) }
     }
 
     /// The match with some text on either side, for the results list.
@@ -206,7 +218,7 @@ final class DocumentSearch {
             Signposts.signposter.endInterval("Search", interval, "\(self.results.count) matches")
             isFinding = false
             if currentIndex == nil && !results.isEmpty {
-                select(0)
+                select(0, reveals: isReaderWhereSearchStarted)
             }
             let found = results.isEmpty ? "No matches" : results.count == 1 ? "1 match" : "\(countText) matches"
             AccessibilityNotification.Announcement(found).post()
@@ -240,8 +252,14 @@ final class DocumentSearch {
         highlights.version += 1
         // Start from where the reader is, not from page 1.
         if currentIndex == nil, let here = numbered.first(where: { $0.pageIndex >= firstPage }) {
-            select(here.id)
+            select(here.id, reveals: isReaderWhereSearchStarted)
         }
+    }
+
+    /// A reader who moved on while the search ran, e.g. followed a link,
+    /// isn't pulled away to the first match; it's selected, not shown.
+    private var isReaderWhereSearchStarted: Bool {
+        startPage() == firstPage
     }
 
     /// Searches the pages a few at a time and yields matches in page order,
@@ -255,7 +273,7 @@ final class DocumentSearch {
             let task = Task.detached(priority: .userInitiated) {
                 let pageCount = document.pageCount
                 // Enough pages in flight to keep every search thread busy.
-                let width = max(2 * (HayroExecutor.shared.threadCount - 1), 1)
+                let width = max(2 * (HayroDocument.workerCount - 1), 1)
                 var next = 0                    // the page to report next
                 var done: [Int: [SearchResult]] = [:]
                 var batch: [SearchResult] = []
@@ -333,26 +351,42 @@ final class DocumentSearch {
 }
 
 /// Each page's text as search sees it, kept while search is open (a new query,
-/// like the Mac's search as you type, then needs no text extraction). Given
-/// back when search closes or the system runs low on memory, which can come
-/// from any thread.
-nonisolated final class PageStrings: @unchecked Sendable, HayroExecutor.Trimmable {
+/// like the Mac's search as you type, then needs no text extraction), up to
+/// `byteBudget`: a longer document's later pages are read again for each
+/// query. Given back when search closes or the system runs low on memory,
+/// which can come from any thread.
+nonisolated final class PageStrings: @unchecked Sendable, MemoryPressure.Trimmable {
+    /// About 1,500 dense pages of UTF-16 text.
+    static let byteBudget = 8 << 20
+
     /// NSStrings are immutable, so sharing them across threads is safe.
-    private let strings = OSAllocatedUnfairLock<[Int: NSString]>(uncheckedState: [:])
+    private let strings = OSAllocatedUnfairLock<(pages: [Int: NSString], bytes: Int)>(uncheckedState: ([:], 0))
 
     subscript(page: Int) -> NSString? {
-        get { strings.withLockUnchecked { $0[page] } }
-        set { strings.withLockUnchecked { $0[page] = newValue } }
+        get { strings.withLockUnchecked { $0.pages[page] } }
+        set {
+            strings.withLockUnchecked { strings in
+                let old = strings.pages[page].map { $0.length * 2 } ?? 0
+                let new = newValue.map { $0.length * 2 } ?? 0
+                guard newValue == nil || strings.bytes - old + new <= Self.byteBudget else { return }
+                strings.pages[page] = newValue
+                strings.bytes += new - old
+            }
+        }
     }
 
     var count: Int {
-        strings.withLockUnchecked { $0.count }
+        strings.withLockUnchecked { $0.pages.count }
+    }
+
+    var bytes: Int {
+        strings.withLockUnchecked { $0.bytes }
     }
 
     func trim() {
         let dropped = strings.withLockUnchecked { strings in
-            defer { strings.removeAll() }
-            return strings
+            defer { strings = ([:], 0) }
+            return strings.pages
         }
         withExtendedLifetime(dropped) {}   // freed outside the lock
     }

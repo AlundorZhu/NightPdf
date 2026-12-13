@@ -10,20 +10,26 @@ import AppKit
 /// night pages), each fitted to the paper and turned to match its
 /// orientation, from a sheet on the reader's window.
 enum MacPrinting {
-    /// The job whose sheet is up; another request while it is is ignored.
-    private static var job: PrintJob?
+    /// The jobs whose sheets are up, by window; another request in a window
+    /// with one up is ignored (other windows print as usual).
+    private static var jobs: [ObjectIdentifier: PrintJob] = [:]
 
-    static func print(data: Data, jobName: String, window: NSWindow?) {
-        guard job == nil, let operation = operation(data: data, jobName: jobName) else { return }
-        if let window {
-            // The sheet runs after this returns.
-            let job = PrintJob { Self.job = nil }
-            Self.job = job
-            operation.runModal(for: window, delegate: job,
-                               didRun: #selector(PrintJob.printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
-        } else {
-            operation.run()
+    static func isPrinting(in window: NSWindow) -> Bool {
+        jobs[ObjectIdentifier(window)] != nil
+    }
+
+    static func print(data: Data, jobName: String, window: NSWindow?, printInfo: NSPrintInfo = .shared) {
+        guard let window else {
+            operation(data: data, jobName: jobName, printInfo: printInfo)?.run()
+            return
         }
+        let key = ObjectIdentifier(window)
+        guard jobs[key] == nil, let operation = operation(data: data, jobName: jobName, printInfo: printInfo) else { return }
+        // The sheet runs after this returns.
+        let job = PrintJob { Self.jobs[key] = nil }
+        jobs[key] = job
+        operation.runModal(for: window, delegate: job,
+                           didRun: #selector(PrintJob.printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
     }
 
     /// The print operation for a file's pages; nil when it has none that can
@@ -96,7 +102,9 @@ final class PrintPagesView: NSView {
 
     /// The printable part of a sheet, in points.
     private var paperArea: CGSize {
-        let info = NSPrintOperation.current?.printInfo ?? printInfo
+        // Only this view's operation: another window's sheet may be up.
+        let current = NSPrintOperation.current
+        let info = current?.view === self ? current?.printInfo ?? printInfo : printInfo
         return CGSize(width: max(info.paperSize.width - info.leftMargin - info.rightMargin, 1),
                       height: max(info.paperSize.height - info.topMargin - info.bottomMargin, 1))
     }
@@ -147,7 +155,7 @@ final class PrintPagesView: NSView {
         context.drawPDFPage(page)
     }
 
-    /// A page as hayro draws it on screen (with its annotations), at 300 dpi.
+    /// A page as hayro prints it (with the annotations meant for print), at 300 dpi.
     private func drawRaster(_ index: Int, in rect: CGRect, context: CGContext) {
         guard let hayro, hayro.pages.indices.contains(index) else { return }
         let shown = hayro.pages[index].size
@@ -155,7 +163,8 @@ final class PrintPagesView: NSView {
         let pixels = min(Self.rasterScale, Self.rasterLimit / max(shown.width, shown.height))
         let tile = HayroDocument.Tile(pageIndex: index, scale: pixels, origin: .zero,
                                       width: Int((shown.width * pixels).rounded(.up)),
-                                      height: Int((shown.height * pixels).rounded(.up)), night: false)
+                                      height: Int((shown.height * pixels).rounded(.up)), night: false,
+                                      output: .print)
         guard let image = hayro.renderTile(tile) else { return }
         let turn = Self.quarterTurn(for: shown, in: rect)
         let size = turn == 0 ? shown : CGSize(width: shown.height, height: shown.width)
@@ -175,7 +184,7 @@ final class PrintPagesView: NSView {
         return size.width != size.height && rect.width != rect.height && pageLandscape != paperLandscape ? 90 : 0
     }
 
-    /// Whether a page has annotations to show besides links (CoreGraphics
+    /// Whether a page has annotations to print besides links (CoreGraphics
     /// draws none of them).
     static func hasAnnotations(_ page: CGPDFPage) -> Bool {
         guard let dictionary = page.dictionary else { return false }
@@ -190,8 +199,9 @@ final class PrintPagesView: NSView {
             let name = String(cString: subtype)
             var flags: CGPDFInteger = 0
             CGPDFDictionaryGetInteger(annotation, "F", &flags)
-            // Links and pop-up notes draw nothing; Hidden annotations neither.
-            if name != "Link", name != "Popup", flags & 2 == 0 { return true }
+            // Links and pop-up notes draw nothing; only annotations with the
+            // Print flag and without Hidden print.
+            if name != "Link", name != "Popup", flags & 2 == 0, flags & 4 != 0 { return true }
         }
         return false
     }

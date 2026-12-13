@@ -9,8 +9,7 @@ import Testing
 @testable import NightPdf
 
 /// Dark pages invert brightness but keep hues: white paper turns 25 gray,
-/// black ink 230, and red stays red (the values CoreGraphics gave the PDFKit
-/// version of the same maths).
+/// black ink 230, and red stays red.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct NightPixelTests {
     /// A 400 x 300 page: white, a black square at (100, 100) and a red

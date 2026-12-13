@@ -7,11 +7,11 @@ use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, Rect};
 
 use crate::doc::Document;
-use crate::ffi::{
-    NPC_ACTION_GOTO, NPC_ACTION_NAMED, NPC_ACTION_NONE, NPC_ACTION_OTHER, NPC_ACTION_URI, NPC_DEST_HAS_LEFT,
-    NPC_DEST_HAS_TOP, NPC_FIT_B, NPC_FIT_BH, NPC_FIT_BV, NPC_FIT_FIT, NPC_FIT_H, NPC_FIT_R, NPC_FIT_V, NPC_FIT_XYZ,
-    NPC_NAMED_FIRST, NPC_NAMED_LAST, NPC_NAMED_NEXT, NPC_NAMED_PREV, npc_action, npc_dest, npc_link, npc_outline_item,
-    npc_quad, npc_rect,
+use crate::types::{
+    ACTION_GOTO, ACTION_NAMED, ACTION_NONE, ACTION_OTHER, ACTION_URI, DEST_HAS_LEFT,
+    DEST_HAS_TOP, FIT_B, FIT_BH, FIT_BV, FIT_FIT, FIT_H, FIT_R, FIT_V, FIT_XYZ,
+    NAMED_FIRST, NAMED_LAST, NAMED_NEXT, NAMED_PREV, RawAction, RawDest, RawLink, RawOutlineItem,
+    QuadF, RectF,
 };
 
 /// Nesting limit for outline and name-tree walks.
@@ -21,7 +21,7 @@ const MAX_OUTLINE_ITEMS: usize = 100_000;
 /// A `/Names /Dests` value, kept unresolved until it is looked up.
 pub enum NameTarget {
     Ref(ObjectIdentifier),
-    Direct(npc_dest),
+    Direct(RawDest),
 }
 
 // ---------------------------------------------------------------- text strings
@@ -80,13 +80,13 @@ fn push_str(strings: &mut Vec<u8>, s: &str) -> (u32, u32) {
     (off, s.len() as u32)
 }
 
-const NO_DEST: npc_dest = npc_dest { page: -1, fit: 0, flags: 0, reserved: 0, left: 0.0, top: 0.0 };
-const NO_ACTION: npc_action = npc_action { kind: NPC_ACTION_NONE, named: 0, reserved: 0, dest: NO_DEST, str_off: 0, str_len: 0 };
+const NO_DEST: RawDest = RawDest { page: -1, fit: 0, flags: 0, left: 0.0, top: 0.0 };
+const NO_ACTION: RawAction = RawAction { kind: ACTION_NONE, named: 0, dest: NO_DEST, str_off: 0, str_len: 0 };
 
-fn goto(dest: Option<npc_dest>) -> npc_action {
+fn goto(dest: Option<RawDest>) -> RawAction {
     match dest {
-        Some(dest) => npc_action { kind: NPC_ACTION_GOTO, dest, ..NO_ACTION },
-        None => npc_action { kind: NPC_ACTION_OTHER, ..NO_ACTION },
+        Some(dest) => RawAction { kind: ACTION_GOTO, dest, ..NO_ACTION },
+        None => RawAction { kind: ACTION_OTHER, ..NO_ACTION },
     }
 }
 
@@ -113,7 +113,7 @@ impl<'a> Nav<'a> {
 
     /// `[page /XYZ l t z]` and the other fit types. The page is read unresolved: a reference
     /// to a page object, or (remote/broken files) an index.
-    fn explicit_dest(&self, arr: &Array<'a>) -> Option<npc_dest> {
+    fn explicit_dest(&self, arr: &Array<'a>) -> Option<RawDest> {
         let mut it = arr.raw_iter();
         let page = match it.next()? {
             MaybeRef::Ref(r) => *self.doc.page_by_obj.get(&ObjectIdentifier::from(r))?,
@@ -134,39 +134,38 @@ impl<'a> Nav<'a> {
         let (fit, left, top) = match kind.as_slice() {
             b"XYZ" => {
                 let (l, t) = (next(), next());
-                (NPC_FIT_XYZ, l, t)
+                (FIT_XYZ, l, t)
             }
-            b"Fit" => (NPC_FIT_FIT, None, None),
-            b"FitH" => (NPC_FIT_H, None, next()),
-            b"FitV" => (NPC_FIT_V, next(), None),
+            b"Fit" => (FIT_FIT, None, None),
+            b"FitH" => (FIT_H, None, next()),
+            b"FitV" => (FIT_V, next(), None),
             b"FitR" => {
                 let (l, _b, _r, t) = (next(), next(), next(), next());
-                (NPC_FIT_R, l, t)
+                (FIT_R, l, t)
             }
-            b"FitB" => (NPC_FIT_B, None, None),
-            b"FitBH" => (NPC_FIT_BH, None, next()),
-            b"FitBV" => (NPC_FIT_BV, next(), None),
-            _ => (NPC_FIT_FIT, None, None),
+            b"FitB" => (FIT_B, None, None),
+            b"FitBH" => (FIT_BH, None, next()),
+            b"FitBV" => (FIT_BV, next(), None),
+            _ => (FIT_FIT, None, None),
         };
         let mut flags = 0;
         if left.is_some() {
-            flags |= NPC_DEST_HAS_LEFT;
+            flags |= DEST_HAS_LEFT;
         }
         if top.is_some() {
-            flags |= NPC_DEST_HAS_TOP;
+            flags |= DEST_HAS_TOP;
         }
-        Some(npc_dest {
+        Some(RawDest {
             page: page as i32,
             fit,
             flags: flags as u8,
-            reserved: 0,
             left: left.unwrap_or(0.0),
             top: top.unwrap_or(0.0),
         })
     }
 
     /// A destination value: an array, or a dict with `/D` (as in `/Dests` and name trees).
-    fn dest_value(&self, o: &Object<'a>) -> Option<npc_dest> {
+    fn dest_value(&self, o: &Object<'a>) -> Option<RawDest> {
         match o {
             Object::Array(a) => self.explicit_dest(a),
             Object::Dict(d) => self.explicit_dest(&d.get::<Array<'a>>(b"D")?),
@@ -232,7 +231,7 @@ impl<'a> Nav<'a> {
     }
 
     /// The PDF 1.1 `/Dests` dictionary first, then the `/Names` tree.
-    fn named_dest(&self, name: &[u8]) -> Option<npc_dest> {
+    fn named_dest(&self, name: &[u8]) -> Option<RawDest> {
         if let Some(o) = self.catalog.as_ref().and_then(|c| c.get::<Dict<'a>>(b"Dests")).and_then(|d| d.get::<Object<'a>>(name)) {
             return self.dest_value(&o);
         }
@@ -243,7 +242,7 @@ impl<'a> Nav<'a> {
     }
 
     /// Any `/Dest` or `/D` value: an array, a name or a string.
-    fn dest(&self, o: &Object<'a>) -> Option<npc_dest> {
+    fn dest(&self, o: &Object<'a>) -> Option<RawDest> {
         match o {
             Object::Array(a) => self.explicit_dest(a),
             Object::Name(n) => self.named_dest(n.as_ref()),
@@ -252,7 +251,7 @@ impl<'a> Nav<'a> {
         }
     }
 
-    fn action(&self, a: &Dict<'a>, strings: &mut Vec<u8>) -> npc_action {
+    fn action(&self, a: &Dict<'a>, strings: &mut Vec<u8>) -> RawAction {
         let kind = a.get::<Name<'_>>(b"S").map(|n| n.as_ref().to_vec()).unwrap_or_default();
         match kind.as_slice() {
             b"GoTo" => goto(a.get::<Object<'a>>(b"D").and_then(|d| self.dest(&d))),
@@ -263,24 +262,24 @@ impl<'a> Nav<'a> {
                     .map(|s| String::from_utf8_lossy(s.as_bytes()).into_owned())
                     .unwrap_or_default();
                 let (str_off, str_len) = push_str(strings, &uri);
-                npc_action { kind: NPC_ACTION_URI, str_off, str_len, ..NO_ACTION }
+                RawAction { kind: ACTION_URI, str_off, str_len, ..NO_ACTION }
             }
             b"Named" => {
                 let named = match a.get::<Name<'_>>(b"N").as_deref() {
-                    Some(b"NextPage") => NPC_NAMED_NEXT,
-                    Some(b"PrevPage") => NPC_NAMED_PREV,
-                    Some(b"FirstPage") => NPC_NAMED_FIRST,
-                    Some(b"LastPage") => NPC_NAMED_LAST,
-                    _ => return npc_action { kind: NPC_ACTION_OTHER, ..NO_ACTION },
+                    Some(b"NextPage") => NAMED_NEXT,
+                    Some(b"PrevPage") => NAMED_PREV,
+                    Some(b"FirstPage") => NAMED_FIRST,
+                    Some(b"LastPage") => NAMED_LAST,
+                    _ => return RawAction { kind: ACTION_OTHER, ..NO_ACTION },
                 };
-                npc_action { kind: NPC_ACTION_NAMED, named, ..NO_ACTION }
+                RawAction { kind: ACTION_NAMED, named, ..NO_ACTION }
             }
-            _ => npc_action { kind: NPC_ACTION_OTHER, ..NO_ACTION },
+            _ => RawAction { kind: ACTION_OTHER, ..NO_ACTION },
         }
     }
 
     /// `/Dest` first (reported as GoTo), then `/A`.
-    fn dest_or_action(&self, d: &Dict<'a>, strings: &mut Vec<u8>) -> npc_action {
+    fn dest_or_action(&self, d: &Dict<'a>, strings: &mut Vec<u8>) -> RawAction {
         if let Some(dest) = d.get::<Object<'a>>(b"Dest") {
             goto(self.dest(&dest))
         } else if let Some(a) = d.get::<Dict<'a>>(b"A") {
@@ -292,7 +291,7 @@ impl<'a> Nav<'a> {
 
     // ------------------------------------------------------------ links
 
-    pub fn links(&self, page: usize) -> (Vec<npc_link>, Vec<npc_quad>, Vec<u8>) {
+    pub fn links(&self, page: usize) -> (Vec<RawLink>, Vec<QuadF>, Vec<u8>) {
         let (mut links, mut quads, mut strings) = (Vec::new(), Vec::new(), Vec::new());
         let Some(page) = self.pdf.pages().get(page) else { return (links, quads, strings) };
         let Some(annots) = page.raw().get::<Array<'a>>(b"Annots") else { return (links, quads, strings) };
@@ -304,7 +303,7 @@ impl<'a> Nav<'a> {
                 continue; // Hidden
             }
             let Some(r) = a.get::<Rect>(b"Rect") else { continue };
-            let rect = npc_rect {
+            let rect = RectF {
                 x0: r.x0.min(r.x1) as f32,
                 y0: r.y0.min(r.y1) as f32,
                 x1: r.x0.max(r.x1) as f32,
@@ -319,14 +318,14 @@ impl<'a> Nav<'a> {
                 quads.extend(v.chunks_exact(8).map(quad_from_points));
             }
             let action = self.dest_or_action(&a, &mut strings);
-            links.push(npc_link { rect, quad_first, quad_count: quads.len() as u32 - quad_first, action });
+            links.push(RawLink { rect, quad_first, quad_count: quads.len() as u32 - quad_first, action });
         }
         (links, quads, strings)
     }
 
     // ------------------------------------------------------------ outline
 
-    pub fn outline(&self) -> (Vec<npc_outline_item>, Vec<u8>) {
+    pub fn outline(&self) -> (Vec<RawOutlineItem>, Vec<u8>) {
         let (mut items, mut strings) = (Vec::new(), Vec::new());
         let first = self.catalog.as_ref().and_then(|c| c.get::<Dict<'a>>(b"Outlines")).and_then(|o| o.get::<Dict<'a>>(b"First"));
         if let Some(first) = first {
@@ -340,7 +339,7 @@ impl<'a> Nav<'a> {
         first: Dict<'a>,
         depth: u32,
         seen: &mut HashSet<ObjectIdentifier>,
-        items: &mut Vec<npc_outline_item>,
+        items: &mut Vec<RawOutlineItem>,
         strings: &mut Vec<u8>,
     ) {
         if depth > MAX_DEPTH {
@@ -362,13 +361,12 @@ impl<'a> Nav<'a> {
                 None => (0, 0),
             };
             let action = self.dest_or_action(&item, strings);
-            items.push(npc_outline_item {
+            items.push(RawOutlineItem {
                 depth,
                 title_off,
                 title_len,
                 has_title: title.is_some() as u8,
                 is_open: item.get::<i64>(b"Count").is_some_and(|c| c > 0) as u8,
-                reserved: 0,
                 action,
             });
             if let Some(child) = item.get::<Dict<'a>>(b"First") {
@@ -381,11 +379,11 @@ impl<'a> Nav<'a> {
 
 /// `/QuadPoints` come in producer-dependent corner orders; sort them counter-clockwise around
 /// their centre, starting at the bottom-left corner, to get bl, br, tr, tl.
-fn quad_from_points(v: &[f32]) -> npc_quad {
+fn quad_from_points(v: &[f32]) -> QuadF {
     let mut p: Vec<(f32, f32)> = v.chunks_exact(2).map(|c| (c[0], c[1])).collect();
     let (cx, cy) = (p.iter().map(|q| q.0).sum::<f32>() / 4.0, p.iter().map(|q| q.1).sum::<f32>() / 4.0);
     p.sort_by(|a, b| (a.1 - cy).atan2(a.0 - cx).total_cmp(&(b.1 - cy).atan2(b.0 - cx)));
     let start = (0..4).min_by(|&a, &b| (p[a].0 + p[a].1).total_cmp(&(p[b].0 + p[b].1))).unwrap_or(0);
     p.rotate_left(start);
-    npc_quad { x0: p[0].0, y0: p[0].1, x1: p[1].0, y1: p[1].1, x2: p[2].0, y2: p[2].1, x3: p[3].0, y3: p[3].1 }
+    QuadF { x0: p[0].0, y0: p[0].1, x1: p[1].0, y1: p[1].1, x2: p[2].0, y2: p[2].1, x3: p[3].0, y3: p[3].1 }
 }

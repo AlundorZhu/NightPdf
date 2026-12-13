@@ -1,13 +1,22 @@
-//! Shared helpers: RAII wrappers over the C ABI, the way Swift uses it.
-#![allow(dead_code)]
+//! Shared helpers: documents opened through the API, their internal results (nightpdf_core::testing)
+//! and workers on the calling thread, which render with any `RENDER_*` flags.
+#![allow(dead_code, unused_imports)]
 
 pub mod pdf;
 
-use std::ffi::c_void;
+use std::cell::RefCell;
 use std::path::PathBuf;
-use std::ptr;
+use std::sync::Arc;
 
-use nightpdf_core::*;
+use nightpdf_core::api::{self, ByteSource, CoreError, PageText};
+use nightpdf_core::testing;
+pub use nightpdf_core::testing::{
+    ACTION_GOTO, ACTION_NAMED, ACTION_NONE, ACTION_OTHER, ACTION_URI, DEST_HAS_LEFT, DEST_HAS_TOP, DOC_ENCRYPTED,
+    DOC_NO_COPY, DOC_NO_PRINT, ERR_ARGUMENT, ERR_PAGE_RANGE, FIT_B, FIT_BH, FIT_BV, FIT_FIT, FIT_H, FIT_R, FIT_V,
+    FIT_XYZ, ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, NAMED_FIRST, NAMED_LAST, NAMED_NEXT, NAMED_PREV, OK,
+    PageInfo, QuadF, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS, RENDER_PRINT, RawAction, RawDest, RawLink,
+    RawOutlineItem, RectF, TextItem, TextLine, TileRequest,
+};
 
 pub fn assets() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../TestAssets"))
@@ -21,110 +30,80 @@ pub fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")).join(name)).expect(name)
 }
 
-unsafe extern "C" fn release_vec(owner: *mut c_void) {
-    drop(unsafe { Box::from_raw(owner as *mut Vec<u8>) });
-}
+/// Bytes owned outside Rust, as Swift's mapped `Data` is.
+struct Bytes(Vec<u8>);
 
-pub struct Doc(pub *mut npc_doc);
-unsafe impl Send for Doc {}
-unsafe impl Sync for Doc {}
+impl ByteSource for Bytes {
+    fn address(&self) -> u64 {
+        self.0.as_ptr() as u64
+    }
 
-impl Drop for Doc {
-    fn drop(&mut self) {
-        unsafe { npc_doc_free(self.0) };
+    fn length(&self) -> u64 {
+        self.0.len() as u64
     }
 }
 
-/// Opens `bytes` zero-copy; Rust releases the boxed Vec through the callback.
-pub fn open(bytes: Vec<u8>) -> Result<Doc, i32> {
-    let owner = Box::into_raw(Box::new(bytes));
-    let (ptr, len) = unsafe { ((*owner).as_ptr(), (*owner).len()) };
-    let mut err = 12345;
-    let doc = unsafe { npc_doc_open(ptr, len, owner as *mut c_void, Some(release_vec), &mut err) };
-    if doc.is_null() {
-        assert_ne!(err, NPC_OK);
-        Err(err)
-    } else {
-        assert_eq!(err, NPC_OK);
-        Ok(Doc(doc))
-    }
+/// A document opened through the API.
+pub struct Doc(pub Arc<api::Document>);
+
+/// Opens `bytes` zero-copy, as the app does.
+pub fn open(bytes: Vec<u8>) -> Result<Doc, CoreError> {
+    api::Document::open(Arc::new(Bytes(bytes))).map(Doc)
 }
 
 impl Doc {
     pub fn page_count(&self) -> u32 {
-        unsafe { npc_doc_page_count(self.0) }
+        self.0.page_count()
     }
 
-    pub fn infos(&self) -> Vec<npc_page_info> {
-        let n = self.page_count();
-        let mut out = vec![npc_page_info::default(); n as usize];
-        assert_eq!(unsafe { npc_doc_page_infos(self.0, 0, n, out.as_mut_ptr()) }, NPC_OK);
-        out
+    pub fn infos(&self) -> Vec<PageInfo> {
+        testing::page_infos(&self.0)
     }
 
+    /// The page's links before conversion, each with its quads and URI.
     pub fn links(&self, page: u32) -> Vec<Link> {
-        let mut out = unsafe { std::mem::zeroed::<npc_links>() };
-        assert_eq!(unsafe { npc_doc_links(self.0, page, &mut out) }, NPC_OK);
-        let mut links = Vec::new();
-        for i in 0..out.count as usize {
-            let l = unsafe { *out.links.add(i) };
-            let quads = (0..l.quad_count as usize).map(|k| unsafe { *out.quads.add(l.quad_first as usize + k) }).collect();
-            let uri = string(out.strings, l.action.str_off, l.action.str_len);
-            links.push(Link { link: l, quads, uri });
-        }
-        unsafe { npc_blob_free(out.blob) };
+        let (links, quads, strings) = testing::links(&self.0, page);
         links
-    }
-
-    pub fn outline(&self) -> Vec<(npc_outline_item, String)> {
-        let mut out = unsafe { std::mem::zeroed::<npc_outline>() };
-        assert_eq!(unsafe { npc_doc_outline(self.0, &mut out) }, NPC_OK);
-        let items = (0..out.count as usize)
-            .map(|i| {
-                let it = unsafe { *out.items.add(i) };
-                (it, string(out.strings, it.title_off, it.title_len))
+            .into_iter()
+            .map(|link| {
+                let first = link.quad_first as usize;
+                let quads = quads[first..first + link.quad_count as usize].to_vec();
+                let uri = string(&strings, link.action.str_off, link.action.str_len);
+                Link { link, quads, uri }
             })
-            .collect();
-        unsafe { npc_blob_free(out.blob) };
-        items
+            .collect()
     }
 
+    /// The outline before conversion: entries in pre-order with their titles.
+    pub fn outline(&self) -> Vec<(RawOutlineItem, String)> {
+        let (items, strings) = testing::outline(&self.0);
+        items.into_iter().map(|item| (item, string(&strings, item.title_off, item.title_len))).collect()
+    }
+
+    /// A worker of this document on the calling thread.
     pub fn worker(&self) -> Worker {
-        let mut err = 1;
-        let w = unsafe { npc_worker_new(self.0, &mut err) };
-        assert_eq!(err, NPC_OK);
-        assert!(!w.is_null());
-        Worker(w)
+        Worker(RefCell::new(testing::Worker::new(&self.0)))
     }
 }
 
-fn string(strings: *const u8, off: u32, len: u32) -> String {
-    if len == 0 {
-        return String::new();
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(strings.add(off as usize), len as usize) };
-    String::from_utf8(bytes.to_vec()).unwrap()
+pub fn string(strings: &[u8], off: u32, len: u32) -> String {
+    String::from_utf8(strings[off as usize..(off + len) as usize].to_vec()).unwrap()
 }
 
 #[derive(Debug)]
 pub struct Link {
-    pub link: npc_link,
-    pub quads: Vec<npc_quad>,
+    pub link: RawLink,
+    pub quads: Vec<QuadF>,
     pub uri: String,
 }
 
-pub struct Worker(pub *mut npc_worker);
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        unsafe { npc_worker_free(self.0) };
-    }
-}
+pub struct Worker(pub RefCell<testing::Worker>);
 
 impl Worker {
-    pub fn render(&self, tile: npc_tile) -> (i32, Vec<u8>) {
+    /// The status code and the pixels; a caught panic fails the test.
+    pub fn render(&self, tile: TileRequest) -> (i32, Vec<u8>) {
         let mut buf = vec![7u8; tile.width as usize * tile.height as usize * 4];
-        let rc = unsafe { npc_render(self.0, &tile, buf.as_mut_ptr(), buf.len()) };
+        let rc = self.0.borrow_mut().render(&tile, &mut buf).expect("render panicked");
         (rc, buf)
     }
 
@@ -133,92 +112,72 @@ impl Worker {
         let info = doc.infos()[page as usize];
         let (w, h) = ((info.width * scale).ceil() as u32, (info.height * scale).ceil() as u32);
         let (rc, buf) = self.render(tile(page, flags, scale, 0.0, 0.0, w, h));
-        assert_eq!(rc, NPC_OK);
+        assert_eq!(rc, OK);
         (w, h, buf)
     }
 
     pub fn text(&self, page: u32) -> Text {
-        let mut err = 1;
-        let t = unsafe { npc_text_extract(self.0, page, &mut err) };
-        assert_eq!(err, NPC_OK, "text of page {page}");
-        Text(t)
+        let text = self.0.borrow_mut().text(page).expect("text extraction panicked");
+        Text(text.unwrap_or_else(|| panic!("text of page {page}")))
     }
 
     pub fn trim(&self) {
-        unsafe { npc_worker_trim(self.0) };
+        self.0.borrow_mut().trim();
+    }
+
+    pub fn glyph_cache_bytes(&self) -> usize {
+        self.0.borrow().glyph_cache_bytes()
     }
 }
 
-pub fn tile(page: u32, flags: u32, scale: f64, x: f64, y: f64, w: u32, h: u32) -> npc_tile {
-    npc_tile { page, flags, scale, origin_x: x, origin_y: y, width: w, height: h }
+pub fn tile(page: u32, flags: u32, scale: f64, x: f64, y: f64, w: u32, h: u32) -> TileRequest {
+    TileRequest { page, flags, scale, origin_x: x, origin_y: y, width: w, height: h }
 }
 
-pub struct Text(pub *mut npc_text);
-unsafe impl Send for Text {}
-unsafe impl Sync for Text {}
-
-impl Drop for Text {
-    fn drop(&mut self) {
-        unsafe { npc_text_free(self.0) };
-    }
-}
+/// A page's text, queried through the API (`hit`, `word`, `line`, `quads`) as Swift does, with
+/// its internal units, items and lines.
+pub struct Text(pub Arc<PageText>);
 
 impl Text {
     pub fn utf16(&self) -> Vec<u16> {
-        let mut len = 0;
-        let p = unsafe { npc_text_utf16(self.0, &mut len) };
-        if len == 0 {
-            return Vec::new();
-        }
-        unsafe { std::slice::from_raw_parts(p, len as usize) }.to_vec()
+        testing::utf16(&self.0)
     }
 
     pub fn string(&self) -> String {
-        String::from_utf16(&self.utf16()).unwrap()
+        self.0.string()
     }
 
-    pub fn items(&self) -> Vec<npc_text_item> {
-        let mut n = 0;
-        let p = unsafe { npc_text_items(self.0, &mut n) };
-        if n == 0 {
-            return Vec::new();
-        }
-        unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+    pub fn items(&self) -> Vec<TextItem> {
+        testing::items(&self.0)
     }
 
-    pub fn lines(&self) -> Vec<npc_text_line> {
-        let mut n = 0;
-        let p = unsafe { npc_text_lines(self.0, &mut n) };
-        if n == 0 {
-            return Vec::new();
-        }
-        unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+    pub fn lines(&self) -> Vec<TextLine> {
+        testing::lines(&self.0)
     }
 
-    pub fn hit(&self, x: f32, y: f32, nearest: bool) -> Result<u32, i32> {
-        let mut off = u32::MAX;
-        let rc = unsafe { npc_text_hit(self.0, x, y, if nearest { NPC_HIT_NEAREST } else { 0 }, &mut off) };
-        if rc == NPC_OK { Ok(off) } else { Err(rc) }
+    /// The caret offset at a point; `Err` when there is none.
+    pub fn hit(&self, x: f32, y: f32, nearest: bool) -> Result<u32, ()> {
+        self.0.hit(x as f64, y as f64, nearest).ok_or(())
     }
 
     pub fn word(&self, offset: u32) -> (u32, u32) {
-        let (mut s, mut e) = (0, 0);
-        unsafe { npc_text_word(self.0, offset, &mut s, &mut e) };
-        (s, e)
+        let r = self.0.word(offset);
+        (r.start, r.end)
     }
 
     pub fn line_range(&self, offset: u32) -> (u32, u32) {
-        let (mut s, mut e) = (0, 0);
-        unsafe { npc_text_line_range(self.0, offset, &mut s, &mut e) };
-        (s, e)
+        let r = self.0.line(offset);
+        (r.start, r.end)
     }
 
-    pub fn rects(&self, start: u32, end: u32) -> Vec<npc_quad> {
-        let n = unsafe { npc_text_rects(self.0, start, end, ptr::null_mut(), 0) };
-        let mut out = vec![npc_quad::default(); n as usize];
-        let m = unsafe { npc_text_rects(self.0, start, end, out.as_mut_ptr(), n) };
-        assert_eq!(m, n);
-        out
+    /// One quad per line of the range; the API's `f64` quads are the internal `f32` ones.
+    pub fn rects(&self, start: u32, end: u32) -> Vec<QuadF> {
+        let f = |v: f64| v as f32;
+        let quads = self.0.quads(start, end);
+        quads
+            .iter()
+            .map(|q| QuadF { x0: f(q.x0), y0: f(q.y0), x1: f(q.x1), y1: f(q.y1), x2: f(q.x2), y2: f(q.y2), x3: f(q.x3), y3: f(q.y3) })
+            .collect()
     }
 
     pub fn substring(&self, start: u32, end: u32) -> String {
@@ -226,7 +185,7 @@ impl Text {
     }
 }
 
-pub fn quad_bounds(q: &npc_quad) -> (f32, f32, f32, f32) {
+pub fn quad_bounds(q: &QuadF) -> (f32, f32, f32, f32) {
     (
         q.x0.min(q.x1).min(q.x2).min(q.x3),
         q.y0.min(q.y1).min(q.y2).min(q.y3),

@@ -2,7 +2,6 @@
 
 mod support;
 
-use nightpdf_core::*;
 use support::pdf::{PageSpec, PdfBuilder, simple};
 use support::*;
 
@@ -156,7 +155,7 @@ fn hidden_noview_appearance_and_no_annotations_draw_no_fallback() {
     assert_eq!(ink_in(&pages[0], 90.0, 90.0, 210.0, 210.0), 0, "Hidden");
     assert_eq!(ink_in(&pages[1], 90.0, 90.0, 210.0, 210.0), 0, "NoView");
     assert!(near(px(&pages[2], 150.5, 150.5), [255, 0, 0]), "Print only is still shown");
-    let off = render_pages(&[("", &square(""))], NPC_RENDER_NO_ANNOTATIONS);
+    let off = render_pages(&[("", &square(""))], RENDER_NO_ANNOTATIONS);
     assert_eq!(ink_in(&off[0], 90.0, 90.0, 210.0, 210.0), 0, "NO_ANNOTATIONS");
 
     // With an appearance stream, hayro draws that (blue) and the fallback (red) stays out.
@@ -206,7 +205,7 @@ fn malformed_annotations_render_without_panics() {
         let info = doc.infos()[0];
         let (pw, ph) = ((info.width * scale).ceil() as u32, (info.height * scale).ceil() as u32);
         let (rc, _) = w.render(tile(0, 0, scale, 0.0, 0.0, pw, ph));
-        assert_eq!(rc, NPC_OK, "scale {scale}");
+        assert_eq!(rc, OK, "scale {scale}");
     }
 }
 
@@ -226,7 +225,7 @@ fn tiny_dashes_are_drawn_solid_and_stay_cheap() {
         for scale in [1.0, 4.0] {
             let start = std::time::Instant::now();
             let (rc, _) = w.render(tile(0, 0, scale, 0.0, 0.0, 512, 512));
-            assert_eq!(rc, NPC_OK);
+            assert_eq!(rc, OK);
             assert!(start.elapsed().as_millis() < 300, "{annot} at {scale}x: {:?}", start.elapsed());
         }
     }

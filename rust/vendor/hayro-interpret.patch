@@ -1,0 +1,48 @@
+rust/vendor/hayro-interpret = hayro-interpret 0.10.0 from crates.io plus this patch: a print mode
+(InterpreterSettings::print) that draws the annotations with the Print flag, NoView ones
+included, instead of those shown on screen; nightpdf-core uses it for Output::Print tiles.
+Apply to a pristine hayro-interpret-0.10.0 with `patch -p1`.
+
+diff -ru a/src/interpret/mod.rs b/src/interpret/mod.rs
+--- a/src/interpret/mod.rs	2026-12-12 16:20:08
++++ b/src/interpret/mod.rs	2026-12-12 16:20:08
+@@ -29,6 +29,7 @@
+ pub(crate) mod text;
+ 
+ const ANNOTATION_HIDDEN: u32 = 1 << 1;
++const ANNOTATION_PRINT: u32 = 1 << 2;
+ const ANNOTATION_NO_VIEW: u32 = 1 << 5;
+ 
+ pub use state::ActiveTransferFunction;
+@@ -48,6 +49,9 @@
+     pub warning_sink: WarningSinkFn,
+     /// Which parts of a page should be rendered.
+     pub render_content: RenderContent,
++    /// Draw the annotations as printed: those with the Print flag, whether
++    /// or not they show on screen (NoView), instead of those shown on screen.
++    pub print: bool,
+ }
+ 
+ impl Default for InterpreterSettings {
+@@ -66,6 +70,7 @@
+             cmap_resolver: Arc::new(|_| None),
+             warning_sink: Arc::new(|_| {}),
+             render_content: RenderContent::all(),
++            print: false,
+         }
+     }
+ }
+@@ -123,7 +128,12 @@
+ ) {
+     let flags = annot.get::<u32>(F).unwrap_or(0);
+ 
+-    if flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0 {
++    let skipped = if context.settings.print {
++        flags & ANNOTATION_HIDDEN != 0 || flags & ANNOTATION_PRINT == 0
++    } else {
++        flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0
++    };
++    if skipped {
+         return;
+     }
+ 

@@ -135,6 +135,10 @@ nonisolated struct DocumentLayoutTests {
         // A little of row 1, most of row 2.
         #expect(layout.currentPage(visible: CGRect(x: 0, y: 1500, width: 1224, height: 700), scrolledToEnd: false) == 3)
         #expect(layout.currentPage(visible: CGRect(x: 0, y: 3000, width: 1224, height: 700), scrolledToEnd: true) == 7)
+        // The whole cover (792 pt high) and 490 pt of the pair below it,
+        // which has the larger area: the cover still fills more of the view.
+        #expect(layout.currentPage(visible: CGRect(x: 0, y: 0, width: 1224, height: 1300), scrolledToEnd: false) == 0)
+        #expect(layout.currentPage(visible: CGRect(x: 0, y: 300, width: 1224, height: 1300), scrolledToEnd: false) == 1)
     }
 
     @Test func nothingToLayOutGivesNilNotNaN() {

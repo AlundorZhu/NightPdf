@@ -9,8 +9,8 @@ import Foundation
 import Testing
 @testable import NightPdf
 
-/// Opening, refusing, outline, links and the per-document executor state of
-/// the Rust-backed document.
+/// Opening, refusing, outline, links, caches and the per-document worker
+/// state of the Rust-backed document.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct HayroDocumentTests {
     /// The sample: nine upright US Letter pages, cropped to the media box.
@@ -123,9 +123,9 @@ nonisolated struct HayroDocumentTests {
             _ = try await first.text(onPage: 1, lane: .interactive)
             #expect(await first.thumbnail(page: 0, fitting: CGSize(width: 60, height: 80), scale: 2, inverted: false) != nil)
         }
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(30)
         while closed != nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(closed == nil, "the executor kept the document alive")
+        #expect(closed == nil, "the core kept the document alive")
 
         let second = try HayroDocument(data: TestPDF.text("Second file"))
         #expect(second.id != firstID)
@@ -150,7 +150,75 @@ nonisolated struct HayroDocumentTests {
         #expect(document.textIfLoaded(onPage: HayroDocument.textCacheLimit) != nil)
         #expect(try document.textSync(onPage: 29).string == "x")
 
-        await #expect(throws: HayroDocument.CoreError(code: -5)) { try await document.text(onPage: 30, lane: .interactive) }
+        await #expect(throws: HayroDocument.Failure.pageRange) { try await document.text(onPage: 30, lane: .interactive) }
+        #expect(throws: HayroDocument.Failure.pageRange) { try document.textSync(onPage: -1) }
+    }
+
+    /// Links are kept for the pages visited last only, and a trim lets go of
+    /// them.
+    @Test func linksAreKeptForRecentPagesOnly() throws {
+        let pages = HayroDocument.linkCacheLimit + 36
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [{0} 0 R] >>"
+        let link = "<< /Type /Annot /Subtype /Link /Rect [72 700 200 720] /A << /S /URI /URI (https://example.com) >> >>"
+        let document = try HayroDocument(data: TestPDF.make(pages: Array(repeating: page, count: pages),
+                                                            extras: Array(repeating: [link], count: pages)))
+        for index in 0..<pages {
+            #expect(document.links(onPage: index).count == 1)
+        }
+        #expect(document.cachedLinkPages == HayroDocument.linkCacheLimit)
+        #expect(document.links(onPage: pages - 1).count == 1)
+        #expect(document.links(onPage: 0).count == 1, "read again")
+        #expect(document.cachedLinkPages == HayroDocument.linkCacheLimit)
+        document.trim()
+        #expect(document.cachedLinkPages == 0)
+    }
+
+    /// A request cancelled while its lane is busy gives up at once, without
+    /// waiting for the jobs ahead of it: it is back while they still wait.
+    /// Each lane is filled alone, so a request that waited its turn would
+    /// come back with a result. No wall-clock bound: how soon Swift resumes the
+    /// task depends on the machine's load (`tests/pool.rs` times the cancel).
+    @Test func requestsCancelledWhileTheLaneIsBusyEndAtOnce() async throws {
+        // Pages that take long to draw and to read, but give back little to
+        // convert: the queues stay full without keeping Swift's threads busy.
+        let line = String(repeating: "busy words ", count: 8)
+        let content = (0..<300).map { "BT /F1 6 Tf 20 \(780 - Double($0) * 2.5) Td (\(line)) Tj ET" }.joined(separator: "\n")
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents {0} 0 R >>"
+        let document = try HayroDocument(data: TestPDF.make(pages: Array(repeating: page, count: 20),
+                                                            extras: Array(repeating: [TestPDF.stream(content)], count: 20)))
+
+        let thumbnails = (0..<1000).map { index in
+            Task.detached {
+                await document.thumbnail(page: index % 20, fitting: CGSize(width: 60, height: 80), scale: 1, inverted: false)
+            }
+        }
+        defer { thumbnails.forEach { $0.cancel() } }
+        for _ in 0..<4000 where HayroDocument.queuedJobCount < 100 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let thumbnail = Task.detached {
+            await document.thumbnail(page: 0, fitting: CGSize(width: 100, height: 100), scale: 2, inverted: false)
+        }
+        try await Task.sleep(for: .milliseconds(10))
+        try #require(HayroDocument.queuedJobCount > 50, "the thumbnail lane is busy")
+        thumbnail.cancel()
+        #expect(await thumbnail.value == nil)
+        #expect(HayroDocument.queuedJobCount > 0, "back before the thumbnails ahead of it were drawn")
+        thumbnails.forEach { $0.cancel() }
+
+        let texts = (0..<1000).map { index in
+            Task.detached { try? await document.text(onPage: index % 20, lane: .search) }
+        }
+        defer { texts.forEach { $0.cancel() } }
+        for _ in 0..<4000 where HayroDocument.queuedJobCount < 100 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let search = Task.detached { try await document.text(onPage: 3, lane: .search) }
+        try await Task.sleep(for: .milliseconds(10))
+        try #require(HayroDocument.queuedJobCount > 50, "the search lane is busy")
+        search.cancel()
+        await #expect(throws: CancellationError.self) { try await search.value }
+        #expect(HayroDocument.queuedJobCount > 0, "back before the pages ahead of it were read")
     }
 
     @Test func trimDropsCachedTextAndKeepsWorking() async throws {

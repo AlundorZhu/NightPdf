@@ -1,25 +1,32 @@
 //! An open document: the bytes, the current parse (swapped by trim) and what is computed at open.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use hayro::hayro_syntax::object::{Dict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::page::Rotation;
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
 
-use crate::bytes::SwiftBytes;
-use crate::ffi::{
-    NPC_DOC_ENCRYPTED, NPC_DOC_NO_COPY, NPC_DOC_NO_PRINT, NPC_ERR_INVALID_PDF, NPC_ERR_NO_PAGES, NPC_ERR_PASSWORD,
-    npc_page_info,
+use crate::types::{
+    DOC_ENCRYPTED, DOC_NO_COPY, DOC_NO_PRINT, ERR_INVALID_PDF, ERR_NO_PAGES, ERR_PASSWORD,
+    PageInfo,
 };
 use crate::nav::NameTarget;
 
+/// Decoded page content a parse may hold before the document re-parses. hayro keeps every page's
+/// decoded content stream for the life of its parse (about 31 KB a page of large.pdf, megabytes
+/// for a drawing), so without a limit the parse grows with every page read. A re-parse takes
+/// ~1.3 ms for large.pdf; the workers rebuild their caches from the new one on their next call.
+pub const DECODED_BUDGET: usize = 8 << 20;
+
 pub struct Document {
-    bytes: Arc<SwiftBytes>,
+    bytes: PdfData,
     pdf: RwLock<Arc<Pdf>>,
     generation: AtomicU64,
-    pub infos: Vec<npc_page_info>,
+    /// Decoded content held by the current parse (pages counted once each).
+    decoded: Mutex<Decoded>,
+    pub infos: Vec<PageInfo>,
     /// Page object → index; object ids are the same in every parse of the same bytes.
     pub page_by_obj: HashMap<ObjectIdentifier, u32>,
     /// The `/Names /Dests` tree, flattened on first use; values are resolved on lookup.
@@ -27,19 +34,19 @@ pub struct Document {
     pub flags: u32,
 }
 
-fn parse(bytes: &Arc<SwiftBytes>) -> Result<Pdf, LoadPdfError> {
-    Pdf::new(PdfData::from(bytes.clone()))
+fn parse(bytes: &PdfData) -> Result<Pdf, LoadPdfError> {
+    Pdf::new(bytes.clone())
 }
 
 impl Document {
-    pub fn open(bytes: Arc<SwiftBytes>) -> Result<Self, i32> {
+    pub fn open(bytes: PdfData) -> Result<Self, i32> {
         let pdf = parse(&bytes).map_err(|e| match e {
-            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => NPC_ERR_PASSWORD,
-            _ => NPC_ERR_INVALID_PDF,
+            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD,
+            _ => ERR_INVALID_PDF,
         })?;
         let pages = pdf.pages();
         if pages.is_empty() {
-            return Err(NPC_ERR_NO_PAGES);
+            return Err(ERR_NO_PAGES);
         }
         let mut infos = Vec::with_capacity(pages.len());
         let mut page_by_obj = HashMap::with_capacity(pages.len());
@@ -49,11 +56,12 @@ impl Document {
                 page_by_obj.entry(id).or_insert(i as u32);
             }
         }
-        let flags = permission_flags(&pdf, bytes.as_ref().as_ref());
+        let flags = permission_flags(&pdf, bytes.as_ref());
         Ok(Self {
             bytes,
             pdf: RwLock::new(Arc::new(pdf)),
             generation: AtomicU64::new(0),
+            decoded: Mutex::new(Decoded::default()),
             infos,
             page_by_obj,
             names: OnceLock::new(),
@@ -85,14 +93,43 @@ impl Document {
         let Ok(fresh) = parse(&self.bytes) else { return };
         let mut pdf = self.pdf.write().unwrap_or_else(PoisonError::into_inner);
         *pdf = Arc::new(fresh);
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        *self.decoded.lock().unwrap_or_else(PoisonError::into_inner) = Decoded { generation, ..Decoded::default() };
+    }
+
+    /// A worker read `page` (`bytes` of decoded content) from the parse of `generation`. Past
+    /// `DECODED_BUDGET` the document re-parses.
+    pub fn note_decoded(&self, generation: u64, page: u32, bytes: usize) {
+        let over = {
+            let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
+            if decoded.generation != generation || !decoded.pages.insert(page) {
+                return;
+            }
+            decoded.bytes += bytes;
+            decoded.bytes > DECODED_BUDGET
+        };
+        if over {
+            self.trim();
+        }
+    }
+
+    /// Decoded content the current parse holds, in bytes (for tests).
+    pub fn decoded_bytes(&self) -> usize {
+        self.decoded.lock().unwrap_or_else(PoisonError::into_inner).bytes
     }
 }
 
-fn page_info(page: &hayro::hayro_syntax::page::Page<'_>) -> npc_page_info {
+#[derive(Default)]
+struct Decoded {
+    generation: u64,
+    bytes: usize,
+    pages: HashSet<u32>,
+}
+
+fn page_info(page: &hayro::hayro_syntax::page::Page<'_>) -> PageInfo {
     let crop = page.intersected_crop_box();
     let (width, height) = page.render_dimensions();
-    npc_page_info {
+    PageInfo {
         crop_x0: crop.x0,
         crop_y0: crop.y0,
         crop_x1: crop.x1,
@@ -106,7 +143,6 @@ fn page_info(page: &hayro::hayro_syntax::page::Page<'_>) -> npc_page_info {
             Rotation::Flipped => 180,
             Rotation::FlippedHorizontal => 270,
         },
-        reserved: 0,
     }
 }
 
@@ -123,12 +159,12 @@ fn permission_flags(pdf: &Pdf, bytes: &[u8]) -> u32 {
             continue;
         }
         let p = dict.get::<i64>(b"P").unwrap_or(-1) as i32 as u32;
-        let mut flags = NPC_DOC_ENCRYPTED;
+        let mut flags = DOC_ENCRYPTED;
         if p & (1 << 4) == 0 {
-            flags |= NPC_DOC_NO_COPY;
+            flags |= DOC_NO_COPY;
         }
         if p & (1 << 2) == 0 {
-            flags |= NPC_DOC_NO_PRINT;
+            flags |= DOC_NO_PRINT;
         }
         return flags;
     }

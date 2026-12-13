@@ -13,12 +13,15 @@ No accounts, no tracking, no network access. See the [privacy policy](https://al
 
 Open `NightPdf.xcodeproj` in Xcode 26 or later and run the `NightPdf` scheme. One target builds for iOS, iPadOS, and macOS.
 
+PDFs are read and drawn by [hayro](https://github.com/LaurenzV/hayro), in the Rust crate `rust/nightpdf-core`. Building needs [rustup](https://rustup.rs); `cd rust && rustup toolchain install` installs the compiler version and Apple targets that `rust/rust-toolchain.toml` pins. The `NightPdfCore` target's "Build Rust core" phase (`scripts/build-rust.sh`) builds the crate with cargo and generates its Swift bindings with [UniFFI](https://github.com/mozilla/uniffi-rs); the bindings are written at build time, never checked in. The first build takes a few minutes longer while cargo builds hayro and the bindings generator. Xcode Cloud installs the toolchain and fetches the crates in `ci_scripts/ci_post_clone.sh`.
+
 ## Tests
 
 - Unit tests: the `UnitTests` test plan.
+- Rust tests: `cd rust && cargo test --profile xcode-debug`.
 - UI tests: `scripts/run-ui-tests.sh`, which seeds the PDFs in `TestAssets/` into the simulator first.
 - App Store screenshots: `scripts/take-screenshots.sh`.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The licences of the open-source software the app includes are in [`NightPdf/Acknowledgements.txt`](NightPdf/Acknowledgements.txt), which ships in the app; `scripts/acknowledgements.py` writes it from Cargo's metadata.

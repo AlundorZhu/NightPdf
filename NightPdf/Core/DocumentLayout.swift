@@ -5,8 +5,8 @@
 
 import CoreGraphics
 
-/// Where every page sits in the document, in display points at scale 1
-/// (PDFKit's Mac model). The views scale the whole document by their zoom.
+/// Where every page sits in the document, in display points at scale 1.
+/// The views scale the whole document by their zoom.
 ///
 /// Continuous: one column as wide as the widest page, pages centred, 6 pt
 /// above the first page, 12 pt between pages, 6 pt below the last. Two-up is a
@@ -141,23 +141,25 @@ nonisolated struct DocumentLayout: Sendable {
 
     /// The page the reader is on: the one with the largest area inside
     /// `visible` (ties go to the earlier page), or the last one when the
-    /// content is scrolled to the very end. Two-up compares rows and reports
-    /// the row's first page.
+    /// content is scrolled to the very end. Two-up compares rows by how much
+    /// of the view's height they fill (a cover alone on its row has half a
+    /// pair's area) and reports the row's first page.
     func currentPage(visible: CGRect, scrolledToEnd: Bool) -> Int {
         guard let lastRow = rows.last else { return 0 }
         if scrolledToEnd {
             return mode == .twoUp ? lastRow.pages.lowerBound : lastRow.pages.upperBound - 1
         }
         guard visible.width.isFinite, visible.height.isFinite, !visible.isNull else { return 0 }
-        var best: (page: Int, area: CGFloat)?
+        var best: (page: Int, amount: CGFloat)?
         for row in rows(intersecting: visible) {
             if mode == .twoUp {
-                let area = rows[row].pages.reduce(0) { $0 + Self.area(frames[$1].intersection(visible)) }
-                if area > 0, best == nil || area > best!.area { best = (rows[row].pages.lowerBound, area) }
+                let shown = rows[row].pages.contains { Self.area(frames[$0].intersection(visible)) > 0 }
+                let height = min(rows[row].y + rows[row].height, visible.maxY) - max(rows[row].y, visible.minY)
+                if shown, best == nil || height > best!.amount { best = (rows[row].pages.lowerBound, height) }
             } else {
                 for page in rows[row].pages {
                     let area = Self.area(frames[page].intersection(visible))
-                    if area > 0, best == nil || area > best!.area { best = (page, area) }
+                    if area > 0, best == nil || area > best!.amount { best = (page, area) }
                 }
             }
         }

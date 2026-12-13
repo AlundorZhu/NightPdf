@@ -41,13 +41,15 @@ nonisolated struct MacTextSelection: Equatable, Sendable {
 }
 
 /// A mouse button that went down on the pages: on a link (followed on mouse
-/// up unless the mouse moved), and the last drag, for autoscrolling.
+/// up unless the mouse moved), the last drag, for autoscrolling, and the
+/// pages whose text the drag asked for.
 struct MousePress {
     let start: CGPoint
     var link: PageLink?
     var dragged = false
     var lastDrag: NSEvent?
     var autoscroll: Timer?
+    var loading: Set<Int> = []
 }
 
 /// Selection, Copy, Look Up, Services, the context menu and cursors: the
@@ -73,7 +75,7 @@ extension DocumentView {
         }
         let granularity: MacTextSelection.Granularity =
             event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .character
-        guard let span = textSpan(at: point, granularity: granularity) else {
+        guard let span = textSpan(at: point, granularity: granularity, waiting: true) else {
             if !extends { setSelection(nil) }
             return
         }
@@ -124,10 +126,21 @@ extension DocumentView {
     private func extendSelection(to event: NSEvent) {
         guard var selection = mac.selection,
               let span = textSpan(at: viewPoint(forWindowPoint: event.locationInWindow),
-                                  granularity: selection.granularity)
+                                  granularity: selection.granularity, waiting: false)
         else { return }
         selection.head = span
         setSelection(selection)
+    }
+
+    /// Loads a page's text for the drag going on, off the main thread, and
+    /// extends the selection to the pointer once it is there.
+    private func loadTextForDrag(onPage page: Int) {
+        guard let document, mac.press?.loading.insert(page).inserted == true else { return }
+        Task { [weak self] in
+            guard (try? await document.text(onPage: page, lane: .interactive)) != nil,
+                  let self, let event = self.mac.press?.lastDrag else { return }
+            self.extendSelection(to: event)
+        }
     }
 
     private func stopAutoscroll() {
@@ -136,12 +149,18 @@ extension DocumentView {
     }
 
     /// The caret, word or line at a viewport point, on the nearest page.
-    /// Loads that page's text if the prefetch hasn't yet (one page, ≈ 1 ms).
-    private func textSpan(at point: CGPoint, granularity: MacTextSelection.Granularity) -> ClosedRange<TextPosition>? {
-        guard let document, let (page, user) = pagePoint(at: point),
-              let text = document.textIfLoaded(onPage: page) ?? (try? document.textSync(onPage: page)),
-              let offset = text.offset(at: user, nearest: true)
-        else { return nil }
+    /// When the prefetch hasn't loaded that page's text, a press (`waiting`)
+    /// loads it now (one page, ahead of the tiles being drawn); a drag never
+    /// waits: it asks for the text and goes on once it is there.
+    private func textSpan(at point: CGPoint, granularity: MacTextSelection.Granularity,
+                          waiting: Bool) -> ClosedRange<TextPosition>? {
+        guard let document, let (page, user) = pagePoint(at: point) else { return nil }
+        guard let text = document.textIfLoaded(onPage: page) ?? (waiting ? try? document.textSync(onPage: page) : nil)
+        else {
+            if !waiting { loadTextForDrag(onPage: page) }
+            return nil
+        }
+        guard let offset = text.offset(at: user, nearest: true) else { return nil }
         let range: NSRange
         switch granularity {
         case .character:
@@ -177,9 +196,9 @@ extension DocumentView {
     /// Draws the selection on the live pages whose text is loaded.
     func refreshSelectionLayers() {
         guard let document else { return }
-        let color = selectionColor
+        let emphasized = window?.isKeyWindow == true
         for layer in livePageLayers.values {
-            layer.selection.fillColor = color
+            layer.selection.fillColor = Self.selectionColor(night: layer.isNight, emphasized: emphasized)
             guard let selection = mac.selection, let text = document.textIfLoaded(onPage: layer.pageIndex),
                   let range = selection.range(onPage: layer.pageIndex, length: text.string.length)
             else {
@@ -208,25 +227,48 @@ extension DocumentView {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
-    /// The selection's color: the system's, translucent, dimmed while the
-    /// window isn't key.
-    private var selectionColor: CGColor {
-        let color: NSColor = window?.isKeyWindow == true ? .selectedTextBackgroundColor
-                                                         : .unemphasizedSelectedTextBackgroundColor
-        var resolved = color.withAlphaComponent(0.45).cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            resolved = color.withAlphaComponent(0.45).cgColor
+    /// The selection's fill on a page, translucent so the text under it stays
+    /// readable. Light pages: the system's highlight color, mixed so white
+    /// paper under it turns exactly that color (as selected text looks
+    /// elsewhere) and black text a dark shade of it. Night pages: the same
+    /// hue, stronger, lifting the dark paper. While the window isn't key, a
+    /// gray that still stands out on either paper.
+    static func selectionColor(night: Bool, emphasized: Bool) -> CGColor {
+        guard emphasized else {
+            return night ? CGColor(gray: 1, alpha: 0.28) : CGColor(gray: 0, alpha: 0.14)
         }
-        return resolved
+        var tint = CGColor(srgbRed: 179 / 255, green: 215 / 255, blue: 1, alpha: 1)
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            if let color = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB) {
+                tint = CGColor(srgbRed: color.redComponent, green: color.greenComponent, blue: color.blueComponent,
+                               alpha: 1)
+            }
+        }
+        let channels = (tint.components ?? [0.7, 0.84, 1]).prefix(3)
+        // White under alpha a of c gives 1 − a(1 − c): the tint, for c = 1 − (1 − tint) / a.
+        let alpha = min(max(1 - (channels.min() ?? 0.7), 0.3), 0.6)
+        let vivid = channels.map { min(max(1 - (1 - $0) / alpha, 0), 1) }
+        return CGColor(srgbRed: vivid[0], green: vivid[1], blue: vivid[2], alpha: night ? 0.5 : alpha)
     }
 
     func updateSelectionColor() {
-        let color = selectionColor
-        livePageLayers.values.forEach { $0.selection.fillColor = color }
+        let emphasized = window?.isKeyWindow == true
+        livePageLayers.values.forEach {
+            $0.selection.fillColor = Self.selectionColor(night: $0.isNight, emphasized: emphasized)
+        }
     }
 
     var canCopy: Bool {
         document?.allowsCopying == true && mac.selection.map { $0.start < $0.end } == true
+    }
+
+    /// Services take the selection at once, on the main thread, loading the
+    /// text of its pages there; so they are offered for selections over at
+    /// most this many pages (Copy has no limit: it loads off the main thread).
+    static let servicesPageLimit = 50
+
+    var canSendToServices: Bool {
+        canCopy && mac.selection.map { $0.end.page - $0.start.page < Self.servicesPageLimit } == true
     }
 
     // MARK: - Commands
@@ -243,6 +285,8 @@ extension DocumentView {
         mac.copyTask?.cancel()
         mac.copyTask = Task { [weak self] in
             var parts: [String] = []
+            // A long copy pushes the pages on screen out of the text cache.
+            defer { if let self, self.document === document { self.scheduleTextPrefetch(after: 0) } }
             for page in pages {
                 guard let text = try? await document.text(onPage: page, lane: .interactive), !Task.isCancelled else { return }
                 if let range = selection.range(onPage: page, length: text.string.length) {
@@ -428,15 +472,17 @@ extension DocumentContentView: NSMenuItemValidation, NSServicesMenuRequestor {
         }
     }
 
-    // Services: the selection as plain text, when copying is allowed.
+    // Services: the selection as plain text, when copying is allowed and the
+    // selection isn't too long to load at once.
     override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
                                  returnType: NSPasteboard.PasteboardType?) -> Any? {
-        if sendType == .string, returnType == nil, owner?.canCopy == true { return self }
+        if sendType == .string, returnType == nil, owner?.canSendToServices == true { return self }
         return super.validRequestor(forSendType: sendType, returnType: returnType)
     }
 
     func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
-        guard types.contains(.string), owner?.canCopy == true, let text = owner?.selectionText(loadingMissing: true)
+        guard types.contains(.string), owner?.canSendToServices == true,
+              let text = owner?.selectionText(loadingMissing: true)
         else { return false }
         pasteboard.clearContents()
         return pasteboard.setString(text, forType: .string)

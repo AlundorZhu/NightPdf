@@ -14,6 +14,9 @@ struct NightPdfApp: App {
         if CommandLine.arguments.contains("-resetState"), let id = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: id)
         }
+        #if os(iOS)
+        FootprintReport.installIfRequested()
+        #endif
     }
 
     var body: some Scene {

@@ -21,13 +21,17 @@ nonisolated final class PageLayer: CALayer {
     private(set) var document: HayroDocument?
     private(set) var pageIndex = 0
     private(set) var isNight = false
-    /// The tiles' `contentsScale`: backing scale × render fit × 1.01.
+    /// The tiles' `contentsScale`: backing scale × render zoom × 1.01.
     private(set) var renderScale: CGFloat = 1
     private(set) var tiles: TiledPageLayer?
+    /// Tiles being replaced (`refreshTiles`), under the new ones until those
+    /// are drawn, in a layer clipping them to what was on screen.
+    private var retiring: (clip: CALayer, tiles: TiledPageLayer, since: CFTimeInterval)?
     /// Search matches, and the selected one, above the tiles.
     let matches = CAShapeLayer()
     let current = CAShapeLayer()
-    /// The Mac's text selection (iOS draws its own, above the page).
+    /// The text selection: the Mac's, and on iOS a band under the system's
+    /// own highlight on dark pages, where that alone is faint.
     let selection = CAShapeLayer()
 
     /// Dark pages' paper: what the night transform makes of white.
@@ -41,12 +45,13 @@ nonisolated final class PageLayer: CALayer {
     static let highlightOutset: CGFloat = 1
     static let highlightRadius: CGFloat = 1.5
 
-    /// The tiles' render base for a fit zoom. Core Animation picks the
-    /// smallest level of detail at or above the scale it needs, and at exact
-    /// equality it sometimes takes the next one (2× oversampled); the 1 %
-    /// headroom makes level 0 the one drawn at fit.
-    static func renderScale(backing: CGFloat, fit: CGFloat) -> CGFloat {
-        backing * fit * 1.01
+    /// The tiles' render base for a zoom (the fit, or the one the reader
+    /// chose). Core Animation picks the smallest level of detail at or above
+    /// the scale it needs, and at exact equality it sometimes takes the next
+    /// one (2× oversampled); the 1 % headroom makes level 0 the one drawn at
+    /// that zoom.
+    static func renderScale(backing: CGFloat, zoom: CGFloat) -> CGFloat {
+        backing * zoom * 1.01
     }
 
     init(document: HayroDocument, pageIndex: Int, night: Bool, renderScale: CGFloat) {
@@ -94,6 +99,90 @@ nonisolated final class PageLayer: CALayer {
             applyPaper()
             replaceTiles()
         }
+    }
+
+    /// Off screen, kept for reuse: lets go of the tiles and the document
+    /// until `show` gives it a page again.
+    func clear() {
+        withoutAnimation {
+            discardTiles()
+            for shape in [matches, current, selection] {
+                shape.path = nil
+            }
+        }
+        document = nil
+    }
+
+    /// The bytes of the tiles this page holds.
+    var tileBytes: Int {
+        (tiles?.drawnBytes ?? 0) + (retiring?.tiles.drawnBytes ?? 0)
+    }
+
+    var isRefreshingTiles: Bool {
+        retiring != nil
+    }
+
+    /// Off screen: drops the tiles, drawn again when the page comes back.
+    func dropTiles() {
+        withoutAnimation { replaceTiles() }
+    }
+
+    /// On screen: starts over with empty tiles (at `renderScale`, if given),
+    /// which Core Animation draws over the old ones; those stay until the new
+    /// ones are drawn (`finishRefreshingTiles`), so nothing blinks. The old
+    /// ones are clipped to `shown` (in this layer's points), the part on
+    /// screen, so Core Animation asks them for no more tiles as the view
+    /// moves on (a tile costs its memory even if nothing draws it).
+    /// During a refresh the tiles being drawn replace the old ones under the
+    /// new ones only once they are drawn (or hold more); until then they
+    /// start over. A page never holds more than two sets of tiles, however
+    /// far the zoom moves before tiles land.
+    func refreshTiles(showing shown: CGRect, renderScale scale: CGFloat? = nil) {
+        let shown = shown.intersection(bounds)
+        guard let old = tiles, !shown.isNull, !shown.isEmpty else { return }
+        if let scale, scale.isFinite, scale > 0 { renderScale = scale }
+        if let retiring {
+            guard old.isSettled || old.drawnBytes > retiring.tiles.drawnBytes else {
+                withoutAnimation {
+                    Self.discard(old)
+                    addTiles(above: retiring.clip)
+                }
+                return
+            }
+            dropRetiringTiles()
+        }
+        withoutAnimation {
+            let clip = CALayer()
+            clip.anchorPoint = .zero
+            clip.frame = shown
+            clip.masksToBounds = true
+            insertSublayer(clip, above: old)
+            clip.addSublayer(old)
+            old.position = CGPoint(x: -shown.minX, y: -shown.minY)
+            addTiles(above: clip)
+            retiring = (clip, old, CACurrentMediaTime())
+        }
+    }
+
+    /// Removes the old tiles of a refresh once the new ones are drawn (none
+    /// in progress, or at least `needed` bytes of them), or after a second
+    /// whatever they show. Whether no refresh is left.
+    func finishRefreshingTiles(needed: Int) -> Bool {
+        guard let retiring else { return true }
+        let drawn = tiles.map { $0.isSettled || (needed > 0 && $0.drawnBytes >= needed) } ?? true
+        guard drawn || CACurrentMediaTime() - retiring.since > 1 else { return false }
+        dropRetiringTiles()
+        return true
+    }
+
+    /// Lets go of the old tiles of a refresh now, drawn or not.
+    func dropRetiringTiles() {
+        guard let retiring else { return }
+        withoutAnimation {
+            Self.discard(retiring.tiles)
+            retiring.clip.removeFromSuperlayer()
+        }
+        self.retiring = nil
     }
 
     /// Light or dark page colors. The tiles are replaced, never redrawn, so
@@ -144,15 +233,49 @@ nonisolated final class PageLayer: CALayer {
         // Dark pages sit on a black canvas; a shadow there only adds a halo.
         shadowOpacity = isNight ? 0 : 0.25
         shadowPath = isNight ? nil : CGPath(rect: bounds, transform: nil)
+        #if os(iOS)
+        selection.fillColor = isNight ? Self.nightSelectionColor : nil
+        #endif
     }
 
+    #if os(iOS)
+    /// The tint's dark-mode blue: on dark paper the system's highlight (the
+    /// tint at about 20 %) is a dim navy; this band makes it a clear blue.
+    static let nightSelectionColor = UIColor.tintColor
+        .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).withAlphaComponent(0.4).cgColor
+    #endif
+
     private func replaceTiles() {
+        discardTiles()
+        addTiles(above: nil)
+    }
+
+    private func discardTiles() {
+        Self.discard(tiles)
+        dropRetiringTiles()
+        tiles = nil
+    }
+
+    /// Takes tiles off the page and frees them at once: a tiled layer that
+    /// is only removed leaves its tiles with Core Animation for an unbounded
+    /// while (probe, 6K window: three removed layers still held 234 MB
+    /// seconds later; with `contents` cleared first, nothing).
+    private static func discard(_ tiles: TiledPageLayer?) {
+        tiles?.discard()
+        tiles?.contents = nil
         tiles?.removeFromSuperlayer()
+    }
+
+    private func addTiles(above old: CALayer?) {
         guard let document else { return }
         let tiles = TiledPageLayer(document: document, pageIndex: pageIndex, night: isNight)
-        tiles.contentsScale = renderScale
+        tiles.contentsScale = min(renderScale, TiledPageLayer.maxScale)
         tiles.frame = bounds
-        insertSublayer(tiles, at: 0)
+        if let old {
+            insertSublayer(tiles, above: old)
+        } else {
+            insertSublayer(tiles, at: 0)
+        }
         for shape in [matches, current, selection] {
             shape.contentsScale = renderScale
         }

@@ -7,23 +7,24 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{PixmapMut, RasterizerSettings, TargetInit};
 use hayro::{Embolden, RenderSettings, render_into};
 
-use crate::ffi::{
-    NPC_ERR_ARGUMENT, NPC_ERR_PAGE_RANGE, NPC_OK, NPC_RENDER_EMBOLDEN, NPC_RENDER_NIGHT, NPC_RENDER_NO_ANNOTATIONS, npc_tile,
+use crate::types::{
+    ERR_ARGUMENT, ERR_PAGE_RANGE, OK, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS,
+    RENDER_PRINT, TileRequest,
 };
 use crate::{annots, night};
 use crate::worker::Worker;
 
 pub const MAX_SIDE: u32 = 8192;
 pub const MAX_PIXELS: u64 = 64 << 20;
-pub const MAX_SCALE: f64 = 64.0;
+pub const MAX_SCALE: f64 = 256.0;
 
-/// `NPC_RENDER_EMBOLDEN`: grows filled glyphs to the weight macOS font smoothing gives
+/// `RENDER_EMBOLDEN`: grows filled glyphs to the weight macOS font smoothing gives
 /// CoreGraphics text, whose dilation is proportional to the em size up to about 50 px/em (+28 %
 /// ink on sample.pdf at 1–3×, +17 % at 8×). Tuned on sample.pdf, tests/weight.rs.
 pub const MAC_EMBOLDEN: Embolden = Embolden { per_ppem: 0.0065, min: 0.0, max: 0.35 };
 
 /// The byte count of the tile's buffer, if the tile is within the limits.
-pub fn checked_len(tile: &npc_tile) -> Option<usize> {
+pub fn checked_len(tile: &TileRequest) -> Option<usize> {
     let sides_ok = (1..=MAX_SIDE).contains(&tile.width) && (1..=MAX_SIDE).contains(&tile.height);
     let pixels = tile.width as u64 * tile.height as u64;
     let scale_ok = tile.scale.is_finite() && tile.scale > 0.0 && tile.scale <= MAX_SCALE;
@@ -33,7 +34,7 @@ pub fn checked_len(tile: &npc_tile) -> Option<usize> {
 
 /// Opaque white, or night paper (25) when the tile asked for night: what the buffer holds on error.
 pub fn fill_paper(out: &mut [u8], flags: u32) {
-    let v = if flags & NPC_RENDER_NIGHT != 0 { night::gray_lut()[255] } else { 255 };
+    let v = if flags & RENDER_NIGHT != 0 { night::gray_lut()[255] } else { 255 };
     for p in out.chunks_mut(4) {
         for (i, c) in p.iter_mut().enumerate() {
             *c = if i == 3 { 255 } else { v };
@@ -41,46 +42,53 @@ pub fn fill_paper(out: &mut [u8], flags: u32) {
     }
 }
 
+/// The page's decoded content, which its parse keeps once it has been read.
+pub fn decoded_len(page: &hayro::hayro_syntax::page::Page<'_>) -> usize {
+    page.page_stream().map_or(0, <[u8]>::len)
+}
+
 /// `out` is exactly the tile's `checked_len` bytes.
-pub fn render(worker: &mut Worker, tile: &npc_tile, out: &mut [u8]) -> i32 {
+pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
     if tile.page >= worker.doc.page_count() {
-        return NPC_ERR_PAGE_RANGE;
+        return ERR_PAGE_RANGE;
     }
     let (w, h) = (tile.width as u16, tile.height as u16);
     let (cell, ctx, resources) = worker.prepare(Some(tile.scale));
     let mut content = RenderContent::PAGE;
-    if tile.flags & NPC_RENDER_NO_ANNOTATIONS == 0 {
+    if tile.flags & RENDER_NO_ANNOTATIONS == 0 {
         content |= RenderContent::ANNOTATIONS;
     }
-    let settings = InterpreterSettings { render_content: content, ..Default::default() };
+    let print = tile.flags & RENDER_PRINT != 0;
+    let settings = InterpreterSettings { render_content: content, print, ..Default::default() };
     let mut render_settings = RenderSettings::default();
-    if tile.flags & NPC_RENDER_EMBOLDEN != 0 {
+    if tile.flags & RENDER_EMBOLDEN != 0 {
         render_settings.embolden = MAC_EMBOLDEN;
     }
     let drawn = cell.with_dependent(|pdf, caches| {
-        let Some(page) = pdf.pages().get(tile.page as usize) else { return false };
+        let Some(page) = pdf.pages().get(tile.page as usize) else { return None };
         ctx.reset_and_resize(w, h);
         let transform = Affine::translate((-tile.origin_x, -tile.origin_y))
             * Affine::scale(tile.scale)
             * page.initial_transform(true).to_kurbo();
         render_into(page, &caches.render, &settings, &render_settings, ctx, transform);
         if content.contains(RenderContent::ANNOTATIONS) {
-            annots::paint_fallbacks(page, ctx, transform);
+            annots::paint_fallbacks(page, ctx, transform, print);
         }
         ctx.flush();
-        let Some(target) = PixmapMut::new(w, h, out) else { return false };
+        let target = PixmapMut::new(w, h, out)?;
         ctx.render_with(
             target,
             resources,
             RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..Default::default() },
         );
-        true
+        Some(decoded_len(page))
     });
-    if !drawn {
-        return NPC_ERR_ARGUMENT;
-    }
-    if tile.flags & NPC_RENDER_NIGHT != 0 {
+    let Some(decoded) = drawn else {
+        return ERR_ARGUMENT;
+    };
+    worker.note_decoded(tile.page, decoded);
+    if tile.flags & RENDER_NIGHT != 0 {
         night::apply_hybrid(out);
     }
-    NPC_OK
+    OK
 }

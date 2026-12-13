@@ -11,8 +11,11 @@ import os
 ///   is rendered. Within it, "Load Document" (parsing, with the outline and its
 ///   pages) and "Build Outline" (the reader's copy of it).
 /// - "Show Contents": from tapping Contents until the sheet appears.
-/// - "Render Thumbnail": one page in the Pages grid.
+/// - "Render Thumbnail": one page in the Pages grid, from asking for it
+///   until its image is ready (waiting for a thread of the core included).
 /// - "Search": from submitting a search until every page has been searched.
+/// - "Selection Text" (iOS): a press or a copy waiting on the main thread for
+///   a page's text that wasn't loaded yet.
 ///
 /// `begin`/`end` are for intervals that start and finish in different places;
 /// the rest use `signposter.withIntervalSignpost` directly.

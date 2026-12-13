@@ -1,10 +1,17 @@
 [workspace]
-# vendor/hayro: hayro 0.10.0 plus glyph emboldening (vendor/hayro.patch); a member so its tests run.
-members = ["nightpdf-core", "vendor/hayro"]
+# vendor/hayro: hayro 0.10.0 plus glyph emboldening and glyph cache byte counting (vendor/hayro.patch);
+# a member so its tests run. uniffi-bindgen: the host tool that writes the Swift bindings
+# (scripts/build-rust.sh builds it by name), left out of a plain `cargo build` or `cargo test`.
+members = ["nightpdf-core", "uniffi-bindgen", "vendor/hayro"]
+default-members = ["nightpdf-core", "vendor/hayro"]
+# vendor/hayro-interpret: hayro-interpret 0.10.0 plus a print mode for annotations
+# (vendor/hayro-interpret.patch); only patched in, not a member (nightpdf-core tests the patch).
+exclude = ["vendor/hayro-interpret"]
 resolver = "3"
 
 [patch.crates-io]
 hayro = { path = "vendor/hayro" }
+hayro-interpret = { path = "vendor/hayro-interpret" }
 
 # Xcode Release (and archives): smallest, fastest code.
 [profile.release]
@@ -21,3 +28,9 @@ inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
+
+# uniffi-bindgen: quick to build, and run only when the Rust core changed.
+[profile.bindgen]
+inherits = "dev"
+opt-level = 1
+debug = false

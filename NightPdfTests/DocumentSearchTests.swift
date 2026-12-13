@@ -97,6 +97,20 @@ nonisolated struct DocumentSearchTests {
         #expect(PageStrings.searchable("a\nb\nc") == "a b c")
     }
 
+    /// However long the document, the kept texts stay within their budget;
+    /// pages past it are read again by the next query.
+    @Test func pageStringsStayWithinBudget() {
+        let strings = PageStrings()
+        let page = String(repeating: "night vision ", count: 400) as NSString   // 10.4 KB of UTF-16
+        for index in 0..<2_000 { strings[index] = page }
+        #expect(strings.bytes <= PageStrings.byteBudget)
+        #expect(strings.count == PageStrings.byteBudget / (page.length * 2))
+        #expect(strings[0] == page && strings[1_999] == nil)
+        strings[0] = nil
+        strings[1_999] = page
+        #expect(strings[1_999] == page && strings.bytes <= PageStrings.byteBudget)
+    }
+
     /// The first match selected is the first on or after the reader's page;
     /// ending the search drops its matches and page texts.
     @MainActor
@@ -157,6 +171,103 @@ nonisolated struct DocumentSearchTests {
         #expect(search.isQueryCurrent)
         search.query = "night visio"
         #expect(!search.isQueryCurrent)
+    }
+
+    /// Searching as typed: editing the query down to one letter drops the
+    /// last query's matches, rather than leaving them to step through.
+    @MainActor
+    @Test func shorteningTheQueryBelowTwoLettersClearsTheMatches() async throws {
+        let search = DocumentSearch(document: try HayroDocument(data: Self.pages([["a night out"], ["night"]])))
+        search.begin()
+        search.query = "night"
+        search.searchAsTyped()
+        let deadline = ContinuousClock.now + .seconds(30)
+        while search.isFinding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(search.results.count == 2 && !search.highlights.isEmpty)
+
+        search.query = "n"
+        search.searchAsTyped()
+        #expect(search.results.isEmpty && search.currentIndex == nil)
+        #expect(search.highlights.isEmpty)
+        #expect(search.searchedQuery.isEmpty && !search.isFinding)
+        search.next()
+        #expect(search.currentIndex == nil, "nothing to step through")
+
+        // Return still searches for it.
+        search.submit()
+        #expect(search.searchedQuery == "n" && search.isFinding)
+        search.end()
+    }
+
+    /// A reader who goes elsewhere while the search runs (a link, a scroll)
+    /// stays there: the first match is selected but not scrolled to.
+    @MainActor
+    @Test func aReaderWhoMovedOnIsNotPulledToTheFirstMatch() async throws {
+        let document = try HayroDocument(data: Self.pages(Array(repeating: ["a night out"], count: 40)))
+        for (moves, expected) in [(false, [5]), (true, [])] {
+            let search = DocumentSearch(document: document)
+            var revealed: [Int] = []
+            var readerPage = 5
+            search.reveal = { revealed.append($0.pageIndex) }
+            search.startPage = { readerPage }
+            search.begin()
+            search.query = "night"
+            search.submit()
+            if moves { readerPage = 30 }   // before any match is in
+            let deadline = ContinuousClock.now + .seconds(30)
+            while search.isFinding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+
+            #expect(search.results.count == 40)
+            let current = try #require(search.currentIndex, "a match is selected either way")
+            #expect(search.results[current].pageIndex == 5)
+            #expect(revealed == expected, "moved on: \(moves)")
+            search.next()
+            #expect(revealed.last == 6, "stepping shows the match")
+            search.end()
+        }
+    }
+
+    /// With no match after the reader's page, the search selects the first
+    /// one when it ends: shown only if the reader is still where it started.
+    @MainActor
+    @Test func theFirstMatchWhenTheSearchEndsIsShownOnlyIfTheReaderStayed() async throws {
+        let document = try HayroDocument(data: Self.pages([["a night out"], ["a day out"], ["a day in"]]))
+        for (moves, expected) in [(false, [0]), (true, [])] {
+            let search = DocumentSearch(document: document)
+            var revealed: [Int] = []
+            var readerPage = 2
+            search.reveal = { revealed.append($0.pageIndex) }
+            search.startPage = { readerPage }
+            search.begin()
+            search.query = "night"
+            search.submit()
+            if moves { readerPage = 1 }
+            let deadline = ContinuousClock.now + .seconds(30)
+            while search.isFinding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(search.currentIndex == 0)
+            #expect(revealed == expected, "moved on: \(moves)")
+            search.end()
+        }
+    }
+
+    /// A reader going away stops its search: no matches arrive afterwards,
+    /// and the document isn't trimmed (it may be on its way out).
+    @MainActor
+    @Test func cancelStopsTheSearchWithoutTrimming() async throws {
+        let document = try HayroDocument(data: Self.pages(Array(repeating: ["a night out"], count: 40)))
+        let search = DocumentSearch(document: document)
+        _ = try await document.text(onPage: 0, lane: .interactive)
+        var revealed = 0
+        search.reveal = { _ in revealed += 1 }
+        search.begin()
+        search.query = "night"
+        search.submit()
+        #expect(search.isFinding)
+        search.cancel()
+        #expect(!search.isFinding && search.searchedQuery.isEmpty)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(search.results.isEmpty && search.highlights.isEmpty && revealed == 0)
+        #expect(document.textIfLoaded(onPage: 0) != nil, "not trimmed")
     }
 
     /// Ending a search that trimmed the document's text cache always changes

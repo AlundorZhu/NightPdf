@@ -62,6 +62,10 @@ impl Renderer<'_> {
                     return false;
                 };
                 let rasterized = rasterized.map(Arc::new);
+                let bytes = rasterized.as_ref().map_or(0, |g| {
+                    usize::from(g.pixmap.width()) * usize::from(g.pixmap.height()) * 4
+                }) + 64;
+                self.global.cache_bytes.set(self.global.cache_bytes.get() + bytes);
                 self.global
                     .glyph_cache
                     .borrow_mut()

@@ -57,6 +57,9 @@ final class DocumentView: PlatformView {
         didSet {
             guard invertsPages != oldValue else { return }
             livePageLayers.values.forEach { $0.setNight(invertsPages) }
+            #if os(macOS)
+            platformPageColorsChanged()
+            #endif
         }
     }
 
@@ -160,13 +163,25 @@ final class DocumentView: PlatformView {
     /// for, and the backing scale; nil until the first layout.
     private var renderArea: CGSize?
     private var renderBacking: CGFloat = 2
+    /// The zoom the scrolling layouts' tiles are rendered for, once the
+    /// reader has zoomed away from the fit (`limitTiles`); nil: the fit.
+    private var renderZoom: CGFloat?
     /// iOS: the area waiting for its 0.3 s to pass.
     private var renderAreaTask: (area: CGSize, task: Task<Void, Never>)?
     private var prefetchTask: Task<Void, Never>?
+    private var tileRefreshTask: Task<Void, Never>?
+    private var tileCheckTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
 
     /// Margin pages kept beyond the visible ones.
     static let marginPageLimit = 8
+    /// Tiles drawn at more than this many times the screen's pixel density
+    /// (so over 1.44 × its pixels) are rendered again at the screen's
+    /// (`limitTiles`); magnified ones (under 1 ×) at once.
+    static let tileDensityLimit: CGFloat = 1.2
+    /// While a pinch is in progress, tiles are rendered again only beyond
+    /// this factor either way, not for every frame of it.
+    static let pinchDensitySlack: CGFloat = 1.25
     /// Link hits reach this far around a link, in page points.
     static let linkSlop: CGFloat = 4
     static let zoomStep: CGFloat = 1.25
@@ -180,13 +195,21 @@ final class DocumentView: PlatformView {
     static let maximumZoomFactor: CGFloat = 12
     static let schemesToOpen: Set<String> = ["http", "https", "mailto", "tel"]
 
-    /// The canvas around the pages follows the system appearance, not the
-    /// page colors.
     #if os(macOS)
-    static let canvasColor = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .underPageBackgroundColor
+    /// The canvas around and between the pages follows the page colors, not
+    /// the system appearance: black around night pages, the light under-page
+    /// gray around light ones.
+    static func canvasColor(night: Bool) -> NSColor {
+        guard !night else { return .black }
+        var color = NSColor.underPageBackgroundColor
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            color = NSColor.underPageBackgroundColor.usingColorSpace(.sRGB) ?? color
+        }
+        return color
     }
     #else
+    /// The canvas around the pages follows the system appearance, not the
+    /// page colors.
     static let canvasColor = UIColor { traits in
         traits.userInterfaceStyle == .dark ? .black : .secondarySystemBackground
     }
@@ -503,22 +526,54 @@ final class DocumentView: PlatformView {
         return layer
     }
 
-    /// Takes a page layer off the screen and keeps a few for reuse.
+    /// Takes a page layer off the screen and keeps a few, without their
+    /// tiles, for reuse.
     func recycle(_ layer: PageLayer) {
         if livePageLayers[layer.pageIndex] === layer {
             livePageLayers[layer.pageIndex] = nil
         }
         layer.removeFromSuperlayer()
+        layer.clear()
         if reusablePageLayers.count < 4 { reusablePageLayers.append(layer) }
+    }
+
+    /// Memory is short: no spare page layers, no tiles off screen, and the
+    /// document lets go of its caches (decoded pages, glyphs, text).
+    func releaseMemory() {
+        reusablePageLayers.removeAll()
+        let visible = platformViewport()?.visible ?? .null
+        for layer in livePageLayers.values where !isOnScreen(layer, visible: visible) {
+            layer.dropTiles()
+        }
+        document?.trim()
+        // The pages on screen need their text back (cursor, Look Up, selection, accessibility).
+        scheduleTextPrefetch(after: 0)
+    }
+
+    /// Whether a live layer shows part of the visible document rectangle (of
+    /// `layout`). In the paged layout only the current page's does: its
+    /// neighbours sit in cells of their own, at the same frame.
+    func isOnScreen(_ layer: PageLayer, visible: CGRect) -> Bool {
+        guard layoutMode != .paged || layer.pageIndex == layoutPages.lowerBound else { return false }
+        return layer.frame.intersects(visible)
     }
 
     // MARK: - Render base
 
-    /// The tiles' `contentsScale` for a page: backing scale × the fit the
-    /// render area gives (the document's fit, or in paged layouts the
-    /// page's whole-page fit) × 1.01.
+    /// The tiles' `contentsScale` for a page: backing scale × the zoom the
+    /// tiles are for × 1.01. That zoom is the fit the render area gives (the
+    /// document's fit, or in paged layouts the page's whole-page fit) until
+    /// the reader zooms: then the scrolling layouts' `renderZoom`, and the
+    /// paged layout's page shown at its zoom (the pages beside it, on iOS,
+    /// are at their fit).
     func renderScale(forPage page: Int) -> CGFloat {
-        PageLayer.renderScale(backing: renderBacking, fit: renderFit(forPage: page) ?? 1)
+        if layoutMode == .paged, !autoScales, page == layoutPages.lowerBound, let zoom = platformViewport()?.zoom {
+            return min(PageLayer.renderScale(backing: renderBacking, zoom: zoom), TiledPageLayer.maxScale)
+        }
+        if let renderZoom, layoutMode != .paged {
+            return min(PageLayer.renderScale(backing: renderBacking, zoom: renderZoom), TiledPageLayer.maxScale)
+        }
+        return PageLayer.renderScale(backing: renderBacking, zoom: renderFit(forPage: page) ?? 1)
     }
 
     private func renderFit(forPage page: Int) -> CGFloat? {
@@ -552,7 +607,7 @@ final class DocumentView: PlatformView {
         let waits = !immediately
         #endif
         guard waits else {
-            commitRenderBase(area: area)
+            commitRenderBase(area: area, duringLayout: true)
             return
         }
         #if os(iOS)
@@ -569,9 +624,12 @@ final class DocumentView: PlatformView {
 
     /// Applies a new content area and the current backing scale to the
     /// render base: live pages whose scale moves by more than 1 % get new
-    /// tiles. The Mac calls it at the end of a live resize; both call it
-    /// when the backing scale changes.
-    func commitRenderBase(area: CGSize? = nil) {
+    /// tiles, drawn over the old ones on screen. The Mac calls it at the end
+    /// of a live resize; both call it when the backing scale changes. Then
+    /// the tiles' density is checked as after a scroll: a size change may
+    /// have ended after the last one. During a layout pass the pages are
+    /// framed afterwards (`refreshPages`), so they just get new tiles.
+    func commitRenderBase(area: CGSize? = nil, duringLayout: Bool = false) {
         #if os(macOS)
         let area = area ?? mac.pendingRenderArea ?? renderArea
         mac.pendingRenderArea = nil
@@ -580,11 +638,21 @@ final class DocumentView: PlatformView {
         #endif
         renderArea = area
         renderBacking = platformBackingScale
+        if autoScales { renderZoom = nil }
+        let viewport = duringLayout ? nil : platformViewport()
+        let visible = viewport?.isUsable == true ? viewport?.visible ?? .null : .null
         for layer in livePageLayers.values {
             let scale = renderScale(forPage: layer.pageIndex)
-            if abs(scale - layer.renderScale) > layer.renderScale * 0.01 {
+            guard abs(scale - layer.renderScale) > layer.renderScale * 0.01 else { continue }
+            let shown = isOnScreen(layer, visible: visible) ? layer.frame.intersection(visible) : .null
+            if shown.isNull || shown.isEmpty {
                 layer.setRenderScale(scale)
+            } else {
+                layer.refreshTiles(showing: shown.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY), renderScale: scale)
             }
+        }
+        if let viewport, viewport.isUsable {
+            limitTiles(viewport, settling: true, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
         }
     }
 
@@ -592,6 +660,7 @@ final class DocumentView: PlatformView {
 
     private func rebuildLayout() {
         for layer in Array(livePageLayers.values) { recycle(layer) }
+        renderZoom = nil
         if let document {
             switch layoutMode {
             case .continuous, .twoUp:
@@ -649,21 +718,183 @@ final class DocumentView: PlatformView {
         pending.completions.forEach { $0() }
     }
 
+    /// An animated zoom from `start` to `end` began. Zooming in, the pages
+    /// on screen get tiles for `end` at once, which serve every zoom on the
+    /// way (at most at its density there), and keep the old ones (magnified,
+    /// drawing nothing more) for what the animation shows (`before`, the
+    /// area shown when it started). Zooming out, the old tiles serve the
+    /// way, and the end of the animation looks again.
+    func didStartZoomAnimation(from before: CGRect, zoom start: CGFloat, to end: CGFloat) {
+        guard end > start, let viewport = platformViewport(), viewport.isUsable else { return }
+        limitTiles(viewport, settling: true, rebaseZoom: end, alsoShowing: before)
+    }
+
     /// Live pages and the current page, after any scroll, zoom or layout.
     private func refreshPages() {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         arrangePages(visible: viewport.visible)
+        limitTiles(viewport, settling: true, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
         if layoutMode != .paged {
             setCurrentPage(viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) + layoutPages.lowerBound)
         }
     }
 
-    private func reveal(page: Int, quads: [Quad]) {
-        guard layoutMode != .paged, !quads.isEmpty, let viewport = platformViewport(), viewport.isUsable,
-              layoutPages.contains(page) else {
-            if layoutMode == .paged || quads.isEmpty { go(toPage: page, addsToHistory: false) }
-            return
+    /// Keeps the tiles Core Animation holds near what the screen needs.
+    /// - Density: Core Animation draws the level of detail at or above the
+    ///   zoom, up to twice the screen's density (four times its pixels), or
+    ///   magnifies the base past it. Pages on screen whose tiles for
+    ///   `rebaseZoom` (the zoom, unless one is animating) are denser than
+    ///   `tileDensityLimit` or magnified start over with tiles at the
+    ///   screen's density for it (during a pinch: beyond
+    ///   `pinchDensitySlack`), and the other pages follow (`renderZoom`).
+    ///   At the fit, the base is the committed fit's (`commitRenderBase`).
+    /// - Excess: a page's tiled layer keeps every tile it drew (every level
+    ///   zoomed through, every part scrolled past) until it is replaced, so
+    ///   when the pages on screen hold over a screenful more than they show,
+    ///   the ones holding most start over with fresh tiles.
+    /// - Pages off screen keep theirs, nearest first, up to a screenful
+    ///   between them.
+    /// - All of it within `tileByteCap` (`capTiles`).
+    /// Tiles land after the scroll that asked for them, so `settling` looks
+    /// again half a second after the last one.
+    private func limitTiles(_ viewport: Viewport, settling: Bool, rebaseZoom: CGFloat?,
+                            alsoShowing before: CGRect = .null) {
+        let backing = platformBackingScale
+        let screen = Int(viewport.size.width * backing * viewport.size.height * backing) * 4
+        let visible = viewport.visible.union(before)
+        let deviceScale = backing * viewport.zoom
+        let rebaseScale = rebaseZoom.map { backing * $0 }
+        let zoomScale = min(PageLayer.renderScale(backing: backing, zoom: rebaseZoom ?? viewport.zoom), TiledPageLayer.maxScale)
+        let densities = platformIsPinching ? (1 / Self.pinchDensitySlack)...Self.pinchDensitySlack
+                                           : 0.99...Self.tileDensityLimit
+        // `commitRenderBase` waits for size changes to settle.
+        if autoScales, rebaseZoom != nil { renderZoom = nil }
+        var rebased = false
+        var offscreen: [(distance: CGFloat, layer: PageLayer)] = []
+        var extra: [(bytes: Int, shown: CGRect, layer: PageLayer)] = []
+        // Pages whose tiles are being replaced too: the zoom moves on while
+        // the new ones are drawn, which may take long when the device is busy.
+        for layer in livePageLayers.values {
+            let shown = isOnScreen(layer, visible: visible) ? layer.frame.intersection(visible) : .null
+            if shown.isNull || shown.isEmpty {
+                let distance = max(layer.frame.minY - visible.maxY, visible.minY - layer.frame.maxY,
+                                   layer.frame.minX - visible.maxX, visible.minX - layer.frame.maxX)
+                offscreen.append((distance, layer))
+            } else if let tiles = layer.tiles {
+                let shown = shown.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY)
+                let target = autoScales ? renderScale(forPage: layer.pageIndex) : zoomScale
+                if let rebaseScale, !densities.contains(tiles.levelScale(for: rebaseScale) / rebaseScale),
+                   abs(target - layer.renderScale) > layer.renderScale * 0.01 {
+                    layer.refreshTiles(showing: shown, renderScale: target)
+                    rebased = true
+                    continue
+                }
+                let needed = tiles.bytesNeeded(toShow: shown, deviceScale: deviceScale)
+                extra.append((max(tiles.drawnBytes - needed, 0), shown, layer))
+            }
         }
+        if rebased, let rebaseZoom, layoutMode != .paged {
+            renderZoom = autoScales ? nil : rebaseZoom
+            for (_, layer) in offscreen {
+                let scale = renderScale(forPage: layer.pageIndex)
+                if abs(scale - layer.renderScale) > layer.renderScale * 0.01 { layer.setRenderScale(scale) }
+            }
+        }
+        var excess = extra.reduce(0) { $0 + $1.bytes }
+        for (bytes, shown, layer) in extra.sorted(by: { $0.bytes > $1.bytes }) where excess > screen {
+            layer.refreshTiles(showing: shown)
+            excess -= bytes
+        }
+        var kept = 0
+        for (_, layer) in offscreen.sorted(by: { $0.distance < $1.distance }) {
+            let bytes = layer.tileBytes
+            if kept + bytes <= screen {
+                kept += bytes
+            } else if bytes > 0 {
+                layer.dropTiles()
+            }
+        }
+        capTiles(viewport)
+        if tileRefreshTask == nil, livePageLayers.values.contains(where: \.isRefreshingTiles) {
+            tileRefreshTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard let self else { return }
+                    let viewport = platformViewport()
+                    if let viewport, viewport.isUsable { capTiles(viewport) }
+                    let deviceScale = platformBackingScale * (viewport?.zoom ?? 0)
+                    let pending = livePageLayers.values.filter { layer in
+                        let shown = viewport.map {
+                            self.isOnScreen(layer, visible: $0.visible) ? layer.frame.intersection($0.visible) : .null
+                        } ?? .null
+                        let needed = shown.isNull ? 0 : layer.tiles?.bytesNeeded(
+                            toShow: shown.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY), deviceScale: deviceScale) ?? 0
+                        return !layer.finishRefreshingTiles(needed: needed)
+                    }
+                    if pending.isEmpty {
+                        tileRefreshTask = nil
+                        // The zoom may have moved on while the tiles were replaced.
+                        if let viewport, viewport.isUsable {
+                            limitTiles(viewport, settling: false, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
+                        }
+                        return
+                    }
+                }
+            }
+        }
+        guard settling else { return }
+        tileCheckTask?.cancel()
+        tileCheckTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled, let self, let viewport = platformViewport(), viewport.isUsable else { return }
+            limitTiles(viewport, settling: false, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
+        }
+    }
+
+    /// The most tile bytes the page layers may hold at once on a screen of
+    /// `width` × `height` pixels, however slowly tiles are drawn: twice the
+    /// whole tiles covering it (the tiles drawn for the zoom, and those they
+    /// replace) and two screenfuls (the pages just off screen, and what the
+    /// pages on screen may hold over what they show).
+    static func tileByteCap(pixelWidth width: CGFloat, height: CGFloat) -> Int {
+        let side = TiledPageLayer.tileSide
+        let tiles = (Int((width / side).rounded(.up)) + 1) * (Int((height / side).rounded(.up)) + 1)
+        return 2 * tiles * Int(side * side) * 4 + 2 * Int(width * height) * 4
+    }
+
+    /// Holds the page layers to `tileByteCap`: tiles land after the zoom
+    /// that asked for them, and while a page's new tiles are drawn its old
+    /// ones stay. Over the cap, the old tiles kept under new ones go first
+    /// (largest first), then the tiles of pages off screen (farthest first).
+    private func capTiles(_ viewport: Viewport) {
+        let backing = platformBackingScale
+        let cap = Self.tileByteCap(pixelWidth: viewport.size.width * backing, height: viewport.size.height * backing)
+        var held = livePageLayers.values.reduce(0) { $0 + $1.tileBytes }
+        guard held > cap else { return }
+        for layer in livePageLayers.values.filter(\.isRefreshingTiles).sorted(by: { $0.tileBytes > $1.tileBytes })
+        where held > cap {
+            let before = layer.tileBytes
+            layer.dropRetiringTiles()
+            held -= before - layer.tileBytes
+        }
+        let visible = viewport.visible
+        let offscreen = livePageLayers.values.filter { !isOnScreen($0, visible: visible) && $0.tileBytes > 0 }
+            .sorted { abs($0.frame.midY - visible.midY) > abs($1.frame.midY - visible.midY) }
+        for layer in offscreen where held > cap {
+            held -= layer.tileBytes
+            layer.dropTiles()
+        }
+    }
+
+    /// The paged layout turns to the match's page first (at once), then
+    /// scrolls within it like the scrolling layouts: a zoomed-in page shows
+    /// the match, not its top.
+    private func reveal(page: Int, quads: [Quad]) {
+        if quads.isEmpty || (layoutMode == .paged && !layoutPages.contains(page)) {
+            go(toPage: page, addsToHistory: false)
+        }
+        guard !quads.isEmpty, let viewport = platformViewport(), viewport.isUsable,
+              layoutPages.contains(page) else { return }
         let local = page - layoutPages.lowerBound
         let rect = quads.map { viewport.documentRect($0.bounds, page: local) }.reduce(CGRect.null) { $0.union($1) }
         #if os(iOS)
@@ -695,7 +926,7 @@ final class DocumentView: PlatformView {
 
     /// Loads the text of the visible pages and one either side (links' labels,
     /// accessibility, selection, highlights), then refreshes what needs it.
-    private func scheduleTextPrefetch(after delay: TimeInterval) {
+    func scheduleTextPrefetch(after delay: TimeInterval) {
         prefetchTask?.cancel()
         prefetchTask = Task { [weak self] in
             if delay > 0 {

@@ -1,11 +1,14 @@
 #!/bin/bash
-# Xcode "Build Rust core" phase: builds rust/nightpdf-core for the platform and
-# architectures being built and leaves one (fat) static library at
-# $DERIVED_FILE_DIR/rust/libnightpdf_core.a, which OTHER_LDFLAGS links.
+# Xcode "Build Rust core" phase of the NightPdfCore target. Builds rust/nightpdf-core
+# for the platform and architectures being built, then writes the UniFFI Swift
+# bindings for it:
+#   $BUILT_PRODUCTS_DIR/libnightpdf_core.a           the (fat) Rust library; the app links it
+#   $DERIVED_FILE_DIR/NightPdfCore.swift             compiled into the NightPdfCore module
+#   $BUILT_PRODUCTS_DIR/NightPdfCoreFFI/             the C side of the bindings (header + module map)
 #
-# Runs on every build; cargo's own fingerprints make a no-op build take well
-# under a second, and the library is only replaced when its bytes change, so an
-# unchanged Rust core never forces a relink.
+# Runs on every build; cargo's fingerprints make a no-op build take well under a
+# second, and every output is only replaced when its bytes change, so an
+# unchanged Rust core never forces a recompile or relink.
 #
 # Rust is always optimized: Xcode Debug uses the `xcode-debug` profile
 # (opt-level 3, no LTO, incremental), Release uses `release` (fat LTO).
@@ -16,9 +19,10 @@
 set -euo pipefail
 
 rust_dir="$PROJECT_DIR/rust"
-out_dir="$DERIVED_FILE_DIR/rust"
-out_lib="$out_dir/libnightpdf_core.a"
 target_dir="${NIGHTPDF_CARGO_TARGET_DIR:-$rust_dir/target}"
+out_lib="$BUILT_PRODUCTS_DIR/libnightpdf_core.a"
+out_swift="$DERIVED_FILE_DIR/NightPdfCore.swift"
+out_ffi="$BUILT_PRODUCTS_DIR/NightPdfCoreFFI"
 
 case "$CONFIGURATION" in
     Release) profile=release ;;
@@ -50,52 +54,62 @@ if ! PATH="$search_path" command -v cargo >/dev/null; then
     echo "error: cargo not found. Install Rust from https://rustup.rs (rust/rust-toolchain.toml picks the version)."
     exit 1
 fi
-if [ -n "${RUSTUP_HOME:-}" ]; then env_vars+=(RUSTUP_HOME="$RUSTUP_HOME"); fi
+base_env=(HOME="$HOME" PATH="$search_path" TMPDIR="${TMPDIR:-/tmp}" DEVELOPER_DIR="$DEVELOPER_DIR" CARGO_HOME="$cargo_home")
+if [ -n "${RUSTUP_HOME:-}" ]; then base_env+=(RUSTUP_HOME="$RUSTUP_HOME"); fi
 
 # rustup picks the toolchain from the working directory, not --manifest-path.
 cd "$rust_dir"
 
-# A clean environment: Xcode exports SDKROOT, CC, LD, ARCHS and more for the
-# app's platform, and cargo would apply them to host build scripts too.
-# One cargo run builds every architecture in parallel; errors are rewritten to
-# absolute "path:line:col: error:" lines so Xcode lists them as issues.
-env -i \
-    HOME="$HOME" \
-    PATH="$search_path" \
-    TMPDIR="${TMPDIR:-/tmp}" \
-    DEVELOPER_DIR="$DEVELOPER_DIR" \
-    CARGO_HOME="$cargo_home" \
-    "${env_vars[@]}" \
-    cargo build \
-        --manifest-path "$rust_dir/Cargo.toml" \
-        --package nightpdf-core \
-        --locked \
-        --profile "$profile" \
-        "${target_args[@]}" \
-        --target-dir "$target_dir" \
-        --message-format short \
-    2>&1 | sed -E "s#^([^/ ][^ :]*\.rs):([0-9]+):([0-9]+): (error|warning)(\[[A-Za-z0-9_]+\])?:#$rust_dir/\1:\2:\3: \4:#"
+# Clean environments: Xcode exports SDKROOT, CC, LD, ARCHS and more for the
+# app's platform, and cargo would apply them to host builds too. Errors are
+# rewritten to absolute "path:line:col: error:" lines so Xcode lists them.
+issues() {
+    sed -E "s#^([^/ ][^ :]*\.rs):([0-9]+):([0-9]+): (error|warning)(\[[A-Za-z0-9_]+\])?:#$rust_dir/\1:\2:\3: \4:#"
+}
+env -i "${base_env[@]}" "${env_vars[@]}" \
+    cargo build --package nightpdf-core --locked --profile "$profile" "${target_args[@]}" \
+        --target-dir "$target_dir" --message-format short 2>&1 | issues
+# The bindings generator is a host tool: no deployment target, no --target.
+env -i "${base_env[@]}" \
+    cargo build --package uniffi-bindgen --locked --profile bindgen \
+        --target-dir "$target_dir" --message-format short 2>&1 | issues
 
-# cargo leaves an up-to-date library untouched: if the same libraries are no
-# newer than the stamp written after the last copy, there's nothing to do.
-stamp="$out_dir/sources.txt"
+# Replaces $2 with $1 only when the bytes differ, so Xcode sees no change otherwise.
+install_if_changed() {
+    mkdir -p "$(dirname "$2")"
+    if cmp -s "$1" "$2"; then rm "$1"; else mv "$1" "$2"; fi
+}
+
+# Nothing to do when the libraries are no newer than the stamp of the last run.
+stamp="$DERIVED_FILE_DIR/rust-sources.txt"
 stale=0
-if [ ! -f "$out_lib" ] || [ "$(cat "$stamp" 2>/dev/null)" != "${libs[*]}" ]; then stale=1; fi
+for out in "$out_lib" "$out_swift" "$out_ffi/NightPdfCoreFFI.h" "$out_ffi/module.modulemap"; do
+    [ -f "$out" ] || stale=1
+done
+if [ "$(cat "$stamp" 2>/dev/null)" != "${libs[*]}" ]; then stale=1; fi
 for lib in "${libs[@]}"; do
     if [ "$lib" -nt "$stamp" ]; then stale=1; fi
 done
 [ "$stale" -eq 1 ] || exit 0
 
-mkdir -p "$out_dir"
-staged="$out_lib.staged"
+mkdir -p "$DERIVED_FILE_DIR" "$out_ffi"
 if [ "${#libs[@]}" -eq 1 ]; then
-    cp "${libs[0]}" "$staged"
+    cp "${libs[0]}" "$out_lib.staged"
 else
-    lipo -create "${libs[@]}" -output "$staged"
+    lipo -create "${libs[@]}" -output "$out_lib.staged"
 fi
-if cmp -s "$staged" "$out_lib"; then
-    rm "$staged"
-else
-    mv "$staged" "$out_lib"
-fi
+install_if_changed "$out_lib.staged" "$out_lib"
+
+# Library mode: the generator reads the API from the library's UniFFI metadata
+# (every slice has the same) and rust/nightpdf-core/uniffi.toml. Every exported
+# type is in nightpdf-core, so cargo metadata needn't resolve dependencies.
+generated="$DERIVED_FILE_DIR/uniffi"
+rm -rf "$generated"
+env -i "${base_env[@]}" "$target_dir/bindgen/uniffi-bindgen-swift" \
+    --swift-sources --headers --modulemap --metadata-no-deps \
+    --module-name NightPdfCoreFFI --modulemap-filename module.modulemap \
+    "${libs[0]}" "$generated"
+install_if_changed "$generated/NightPdfCore.swift" "$out_swift"
+install_if_changed "$generated/NightPdfCoreFFI.h" "$out_ffi/NightPdfCoreFFI.h"
+install_if_changed "$generated/module.modulemap" "$out_ffi/module.modulemap"
 printf '%s' "${libs[*]}" > "$stamp"

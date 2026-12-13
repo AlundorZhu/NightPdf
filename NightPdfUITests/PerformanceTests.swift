@@ -5,9 +5,10 @@
 //  Run with scripts/run-perf-tests.sh, which builds Release and seeds
 //  TestAssets/large.pdf (1,500 pages) along with the other test PDFs.
 //
-//  While the large PDF is open, UI queries can take minutes: PDFKit answers the
-//  accessibility snapshot with the text of the whole document. So those tests
-//  tap by coordinate (iPhone 17 Pro) and time themselves with the app's signposts.
+//  The tests find the reader's controls by accessibility identifier and time
+//  themselves with the app's signposts (Support/Signposts.swift). The
+//  document view only exposes the pages on screen to accessibility, so
+//  queries stay quick with the large PDF open.
 //
 
 import XCTest
@@ -18,7 +19,7 @@ final class PerformanceTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
-        // UI_ARGS from the scripts (e.g. "-hayroView YES") arrive as NIGHTPDF_EXTRA_ARGS.
+        // UI_ARGS from the scripts arrive as NIGHTPDF_EXTRA_ARGS.
         app.launchArguments = ["-resetState"]
             + (ProcessInfo.processInfo.environment["NIGHTPDF_EXTRA_ARGS"] ?? "").split(separator: " ").map(String.init)
     }
@@ -43,9 +44,9 @@ final class PerformanceTests: XCTestCase {
         let options = XCTMeasureOptions()
         options.invocationOptions = [.manuallyStop]
         measure(metrics: [XCTOSSignpostMetric.scrollingAndDecelerationMetric], options: options) {
-            app.swipeUp(velocity: .fast)
+            document.swipeUp(velocity: .fast)
             stopMeasuring()
-            app.swipeDown(velocity: .fast)
+            document.swipeDown(velocity: .fast)
         }
     }
 
@@ -53,20 +54,23 @@ final class PerformanceTests: XCTestCase {
         app.launch()
         open("Large")
         measure(metrics: [signpost("Show Contents")]) {
-            tap(x: 0.109, y: 0.929)   // Contents
-            sleep(2)
-            app.swipeDown(velocity: .fast)   // dismiss the sheet
-            sleep(1)
+            app.buttons["reader.contents"].tap()
+            let done = app.buttons["contents.done"]
+            XCTAssert(done.waitForExistence(timeout: 10))
+            done.tap()
+            XCTAssert(done.waitForNonExistence(timeout: 5))
         }
     }
 
     func testScrollLargePageThumbnails() {
         app.launch()
         open("Large")
-        tap(x: 0.109, y: 0.929)   // Contents
-        sleep(2)
-        app.buttons["Pages"].tap()   // the sheet covers the document, so queries are quick here
-        sleep(2)
+        app.buttons["reader.contents"].tap()
+        let tabs = app.segmentedControls["contents.tab"]
+        XCTAssert(tabs.waitForExistence(timeout: 10))
+        tabs.buttons["Pages"].tap()
+        let first = app.buttons["thumbnail.1"]
+        XCTAssert(first.waitForExistence(timeout: 10))
         app.swipeUp(velocity: .fast)   // expand the sheet
         measure(metrics: [signpost("Render Thumbnail")]) {
             app.swipeUp(velocity: .fast)
@@ -74,21 +78,32 @@ final class PerformanceTests: XCTestCase {
         }
     }
 
-    /// "night" matches about 90,000 times.
+    /// "night" matches about 90,000 times; the search stops at 5,000.
     func testSearchLargeDocument() {
         app.launch()
         open("Large")
         measure(metrics: [signpost("Search")]) {
-            tap(x: 0.89, y: 0.929)   // Search, which starts with an empty field
-            sleep(1)
-            type(["n", "i", "g", "h", "t", "search"])
-            sleep(12)
-            tap(x: 0.1, y: 0.929)   // Done
-            sleep(1)
+            app.buttons["reader.search"].tap()
+            let field = app.textFields["search.field"]
+            XCTAssert(field.waitForExistence(timeout: 5))
+            field.typeText("night\n")
+            let status = app.staticTexts["search.status"]
+            XCTAssert(status.waitForExistence(timeout: 30))
+            // "Match 1 of 1,234+" while searching; no "+" when done, or "5,000+" at the cap.
+            let deadline = Date.now.addingTimeInterval(60)
+            while Date.now < deadline, status.label.hasSuffix("+"), !status.label.hasSuffix("5,000+") {
+                RunLoop.current.run(until: Date.now.addingTimeInterval(0.2))
+            }
+            app.buttons["search.done"].tap()
+            XCTAssert(app.buttons["reader.search"].waitForExistence(timeout: 5))
         }
     }
 
     // MARK: - Helpers
+
+    private var document: XCUIElement {
+        app.descendants(matching: .any)["document"]
+    }
 
     private func signpost(_ name: String) -> XCTOSSignpostMetric {
         XCTOSSignpostMetric(subsystem: "com.alundor.NightPdf", category: "Performance", name: name)
@@ -99,42 +114,19 @@ final class PerformanceTests: XCTestCase {
         showBrowser(containing: name)
         measure(metrics: [signpost("Open Document"), signpost("Load Document"), signpost("Build Outline")]) {
             open(name)
-            tap(x: 0.095, y: 0.096)   // Back to the browser
+            // Back to the browser: the navigation bar's back button.
+            app.navigationBars.buttons.firstMatch.tap()
             showBrowser(containing: name)
         }
     }
 
     private func showBrowser(containing name: String) {
-        let cell = app.cells["\(name), pdf"]
-        if !cell.waitForExistence(timeout: 5) {
-            app.buttons["Browse"].firstMatch.tap()
-        }
-        XCTAssert(cell.waitForExistence(timeout: 5), "Seed the TestAssets PDFs first")
-        sleep(2)   // let the browser settle, or the tap can be dropped
+        app.showDocumentInBrowser(name)
     }
 
-    /// Opens a document and waits a fixed time, without querying its UI.
+    /// Opens a document and waits for its first page.
     private func open(_ name: String) {
-        showBrowser(containing: name)
-        app.cells["\(name), pdf"].tap()
-        sleep(4)
-    }
-
-    /// Taps keys on the English keyboard by position; `typeText` would query the UI.
-    private func type(_ keys: [String]) {
-        let positions: [String: (Double, Double)] = [
-            "t": (0.452, 0.700), "i": (0.746, 0.700),
-            "g": (0.498, 0.763), "h": (0.598, 0.763),
-            "n": (0.696, 0.824),
-            "search": (0.870, 0.885),
-        ]
-        for key in keys {
-            let (x, y) = positions[key]!
-            tap(x: x, y: y)
-        }
-    }
-
-    private func tap(x: Double, y: Double) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+        app.openDocument(name, timeout: 20)
+        XCTAssert(app.descendants(matching: .any)["page.1"].waitForExistence(timeout: 20), "the first page")
     }
 }

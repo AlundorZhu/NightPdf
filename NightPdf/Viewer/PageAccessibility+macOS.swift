@@ -10,8 +10,10 @@ import AppKit
 /// text, links say where they go and follow on press. Only the pages on
 /// screen and one either side have elements; nothing walks the document.
 ///
-/// The frame is worked out on every query from the page's place in the
-/// layout, so it stays right as the reader scrolls and zooms.
+/// The frame, a page's text and a link's label are worked out on every query
+/// (from the page's place in the layout, and the text loaded now), so they
+/// stay right as the reader scrolls and zooms and as text loads, and the
+/// elements, which VoiceOver's focus is on, can stay.
 final class PageAccessibilityElement: NSAccessibilityElement {
     weak var view: DocumentView?
     let page: Int
@@ -26,6 +28,16 @@ final class PageAccessibilityElement: NSAccessibilityElement {
 
     override func accessibilityFrame() -> NSRect {
         view?.screenFrame(page: page, link: link) ?? .zero
+    }
+
+    override func accessibilityValue() -> Any? {
+        guard link == nil else { return nil }
+        return view?.document?.textIfLoaded(onPage: page).map { $0.string as String }
+    }
+
+    override func accessibilityLabel() -> String? {
+        guard let link else { return "Page \(page + 1)" }
+        return DocumentView.label(of: link, text: view?.document?.textIfLoaded(onPage: page))
     }
 
     override func accessibilityParent() -> Any? {
@@ -56,39 +68,45 @@ extension DocumentView {
     }
 
     /// Elements for the pages on screen ± 1 and their links, after the pages
-    /// on screen or their loaded text changed. VoiceOver hears about it
-    /// (once things settle) only while it runs.
+    /// on screen or their loaded text changed. They are made again only when
+    /// those pages (or the document) change. VoiceOver hears about it (once
+    /// things settle) only while it runs.
     func rebuildAccessibilityElements() {
         guard let document, let viewport = platformViewport(), viewport.isUsable else {
             mac.accessibilityElements = []
+            mac.accessibilityKey = nil
             return
         }
         let shown = layout.rows(intersecting: viewport.visible).flatMap { Array(layout.rows[$0].pages) }
             .map { $0 + layoutPages.lowerBound }
         guard let first = shown.min(), let last = shown.max() else {
             mac.accessibilityElements = []
+            mac.accessibilityKey = nil
             return
         }
         // Neighbours only where the layout has them (not in the paged layout).
         let pages = max(first - 1, layoutPages.lowerBound)...min(last + 1, layoutPages.upperBound - 1)
-        var elements: [PageAccessibilityElement] = []
-        for page in pages {
-            let text = document.textIfLoaded(onPage: page)
-            let element = PageAccessibilityElement(view: self, page: page, link: nil)
-            element.setAccessibilityRole(.group)
-            element.setAccessibilityLabel("Page \(page + 1)")
-            element.setAccessibilityIdentifier("page.\(page + 1)")
-            if let text { element.setAccessibilityValue(text.string as String) }
-            elements.append(element)
-            for (index, link) in document.links(onPage: page).enumerated() {
-                let element = PageAccessibilityElement(view: self, page: page, link: link)
-                element.setAccessibilityRole(.link)
-                element.setAccessibilityLabel(Self.label(of: link, text: text))
-                element.setAccessibilityIdentifier("link.\(page + 1).\(index + 1)")
+        let loaded = Set(pages.filter { document.textIfLoaded(onPage: $0) != nil })
+        if let key = mac.accessibilityKey, key.document === document, key.pages == pages {
+            guard key.loaded != loaded else { return }
+            mac.accessibilityKey?.loaded = loaded
+        } else {
+            var elements: [PageAccessibilityElement] = []
+            for page in pages {
+                let element = PageAccessibilityElement(view: self, page: page, link: nil)
+                element.setAccessibilityRole(.group)
+                element.setAccessibilityIdentifier("page.\(page + 1)")
                 elements.append(element)
+                for (index, link) in document.links(onPage: page).enumerated() {
+                    let element = PageAccessibilityElement(view: self, page: page, link: link)
+                    element.setAccessibilityRole(.link)
+                    element.setAccessibilityIdentifier("link.\(page + 1).\(index + 1)")
+                    elements.append(element)
+                }
             }
+            mac.accessibilityElements = elements
+            mac.accessibilityKey = AccessibilityKey(document: document, pages: pages, loaded: loaded)
         }
-        mac.accessibilityElements = elements
 
         guard NSWorkspace.shared.isVoiceOverEnabled else { return }
         mac.accessibilityNotice?.cancel()
@@ -102,21 +120,9 @@ extension DocumentView {
     /// The text under a link; else its web address's host or the page it
     /// goes to.
     static func label(of link: PageLink, text: PageText?) -> String {
-        if let text {
-            var start = Int.max, end = 0
-            for item in text.items where !item.isNewline {
-                let quad = item.quad
-                let centre = CGPoint(x: (quad.p0.x + quad.p2.x) / 2, y: (quad.p0.y + quad.p2.y) / 2)
-                if link.contains(centre) {
-                    start = min(start, item.range.location)
-                    end = max(end, NSMaxRange(item.range))
-                }
-            }
-            if start < end {
-                let words = text.string.substring(with: NSRange(location: start, length: end - start))
-                    .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                if !words.isEmpty { return words }
-            }
+        if let text, let range = text.range(under: link) {
+            let words = text.string.substring(with: range).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !words.isEmpty { return words }
         }
         switch link.action {
         case .url(let url):

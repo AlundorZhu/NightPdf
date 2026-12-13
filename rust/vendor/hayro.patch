@@ -1,6 +1,8 @@
 rust/vendor/hayro = hayro 0.10.0 from crates.io plus this patch: optional emboldening of filled
 outline glyphs (RenderSettings::embolden, src/embolden.rs), used by nightpdf-core's
-NPC_RENDER_EMBOLDEN on the Mac. Apply to a pristine hayro-0.10.0 with `patch -p1`.
+NPC_RENDER_EMBOLDEN on the Mac, and a count of the glyph cache's bytes
+(RenderCache::glyph_cache_bytes), which nightpdf-core's workers hold to GLYPH_BUDGET.
+Apply to a pristine hayro-0.10.0 with `patch -p1`.
 
 diff --git a/Cargo.toml b/Cargo.toml
 index be20a65..cc5775e 100644
@@ -14,7 +16,7 @@ index be20a65..cc5775e 100644
  
  [features]
  default = [
-diff --git b/src/embolden.rs b/src/embolden.rs
+diff --git a/src/embolden.rs b/src/embolden.rs
 new file mode 100644
 index 0000000..e76bbe8
 --- /dev/null
@@ -204,14 +206,20 @@ index 0000000..e76bbe8
 +    }
 +}
 diff --git a/src/glyph.rs b/src/glyph.rs
-index 6fac40f..5d776d6 100644
+index 6fac40f..fba9049 100644
 --- a/src/glyph.rs
 +++ b/src/glyph.rs
-@@ -1,3 +1,4 @@
+@@ -1,8 +1,9 @@
 +use crate::embolden::embolden;
  use crate::{Renderer, convert_fill_rule};
  use hayro_interpret::font::{Glyph, GlyphRun, OutlineGlyph};
  use hayro_interpret::hayro_cmap::WritingMode;
+ use hayro_interpret::{DrawMode, DrawProps, FillRule, Paint, StrokeProps};
+-use kurbo::{Affine, BezPath, Rect, Shape};
++use kurbo::{Affine, BezPath, PathEl, Rect, Shape};
+ use std::rc::Rc;
+ use vello_cpu::color::AlphaColor;
+ 
 @@ -22,9 +23,19 @@ impl Renderer<'_> {
                  let id = glyph.identifier().glyph_key();
                  let (outline, transform, _) =
@@ -234,7 +242,16 @@ index 6fac40f..5d776d6 100644
              }
              Glyph::Type3(glyph) => {
                  self.in_type3_glyph = true;
-@@ -224,10 +235,21 @@ impl Renderer<'_> {
+@@ -113,6 +124,8 @@ impl Renderer<'_> {
+         }
+ 
+         let path = path().map(Rc::new);
++        let bytes = path.as_ref().map_or(0, |p| p.elements().len() * size_of::<PathEl>()) + 64;
++        self.global.cache_bytes.set(self.global.cache_bytes.get() + bytes);
+         self.global
+             .outline_cache
+             .borrow_mut()
+@@ -224,10 +237,21 @@ impl Renderer<'_> {
                      let (path, transform, hinted) =
                          self.fill_outline(outline, id, props.transform * glyph.transform(), hint);
  
@@ -260,7 +277,7 @@ index 6fac40f..5d776d6 100644
                  }
                  self.finish_run(clip_path);
 diff --git a/src/glyph_cache.rs b/src/glyph_cache.rs
-index 0912d9c..5aa5d45 100644
+index 0912d9c..e4c4ba4 100644
 --- a/src/glyph_cache.rs
 +++ b/src/glyph_cache.rs
 @@ -1,4 +1,5 @@
@@ -293,7 +310,7 @@ index 0912d9c..5aa5d45 100644
          };
  
          let cached = self.global.glyph_cache.borrow().get(&key).cloned();
-@@ -53,7 +57,7 @@ impl Renderer<'_> {
+@@ -53,11 +57,15 @@ impl Renderer<'_> {
              Some(cached) => cached,
              None => {
                  let offset = f64::from(subpixel) / SUBPIXEL_STEPS;
@@ -302,7 +319,15 @@ index 0912d9c..5aa5d45 100644
                  else {
                      return false;
                  };
-@@ -102,8 +106,15 @@ impl Renderer<'_> {
+                 let rasterized = rasterized.map(Arc::new);
++                let bytes = rasterized.as_ref().map_or(0, |g| {
++                    usize::from(g.pixmap.width()) * usize::from(g.pixmap.height()) * 4
++                }) + 64;
++                self.global.cache_bytes.set(self.global.cache_bytes.get() + bytes);
+                 self.global
+                     .glyph_cache
+                     .borrow_mut()
+@@ -102,8 +110,15 @@ impl Renderer<'_> {
      }
  }
  
@@ -321,10 +346,15 @@ index 0912d9c..5aa5d45 100644
  
      if bbox.width() > MAX_CACHED_SIZE || bbox.height() > MAX_CACHED_SIZE {
 diff --git a/src/lib.rs b/src/lib.rs
-index f0ddb31..2d0b850 100644
+index f0ddb31..cc4a898 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -50,6 +50,7 @@ use std::cell::RefCell;
+@@ -46,10 +46,11 @@ use hayro_interpret::{ClipPath, interpret_page};
+ use kurbo::{Affine, BezPath, Rect};
+ use pic_scale::Scaler;
+ use rustc_hash::FxHashMap;
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
  use std::ops::RangeInclusive;
  use std::rc::Rc;
  
@@ -340,7 +370,14 @@ index f0ddb31..2d0b850 100644
  mod glyph;
  mod glyph_cache;
  mod image;
-@@ -81,6 +83,7 @@ pub(crate) struct GlobalState {
+@@ -75,12 +77,14 @@ pub(crate) struct GlobalState {
+     level: Level,
+     outline_cache: Rc<RefCell<OutlineCache>>,
+     glyph_cache: Rc<RefCell<GlyphCache>>,
++    cache_bytes: Rc<Cell<usize>>,
+     hinting_cache: HintingCache,
+     scaler: Scaler,
+     force_image_interpolation: bool,
      aliasing_threshold: Option<u8>,
      hinting: bool,
      glyph_caching: bool,
@@ -348,7 +385,14 @@ index f0ddb31..2d0b850 100644
  }
  
  impl GlobalState {
-@@ -95,6 +98,7 @@ impl GlobalState {
+@@ -89,12 +93,14 @@ impl GlobalState {
+             level: Level::new(),
+             outline_cache: cache.outline_cache.clone(),
+             glyph_cache: cache.glyph_cache.clone(),
++            cache_bytes: cache.cache_bytes.clone(),
+             hinting_cache: cache.hinting_cache.clone(),
+             scaler: Scaler::new(image::RESAMPLING_FUNCTION),
+             force_image_interpolation: settings.force_image_interpolation,
              aliasing_threshold: settings.aliasing_threshold,
              hinting: settings.hinting,
              glyph_caching: settings.glyph_caching,
@@ -356,7 +400,34 @@ index f0ddb31..2d0b850 100644
          }
      }
  }
-@@ -228,6 +232,8 @@ pub struct RenderSettings {
+@@ -202,6 +208,8 @@ pub struct RenderCache<'a> {
+     pub(crate) interpreter_cache: InterpreterCache<'a>,
+     pub(crate) outline_cache: Rc<RefCell<OutlineCache>>,
+     pub(crate) glyph_cache: Rc<RefCell<GlyphCache>>,
++    /// Bytes held by `outline_cache` and `glyph_cache` (approximate for outlines).
++    pub(crate) cache_bytes: Rc<Cell<usize>>,
+     pub(crate) hinting_cache: HintingCache,
+ }
+ 
+@@ -212,9 +220,17 @@ impl<'a> RenderCache<'a> {
+             interpreter_cache: InterpreterCache::new(),
+             outline_cache: Rc::new(RefCell::new(FxHashMap::default())),
+             glyph_cache: Rc::new(RefCell::new(GlyphCache::default())),
++            cache_bytes: Rc::new(Cell::new(0)),
+             hinting_cache: HintingCache::new(),
+         }
+     }
++
++    /// The memory the glyph outline and bitmap caches hold, in bytes. They only grow (every
++    /// glyph at every scale it was drawn at), so a caller that renders at many scales drops the
++    /// cache once this passes its budget.
++    pub fn glyph_cache_bytes(&self) -> usize {
++        self.cache_bytes.get()
++    }
+ }
+ 
+ /// Settings for rendering a page.
+@@ -228,6 +244,8 @@ pub struct RenderSettings {
      pub hinting: bool,
      /// Whether rasterized glyphs should be cached and reused.
      pub glyph_caching: bool,
@@ -365,7 +436,7 @@ index f0ddb31..2d0b850 100644
  }
  
  impl Default for RenderSettings {
-@@ -237,6 +243,7 @@ impl Default for RenderSettings {
+@@ -237,6 +255,7 @@ impl Default for RenderSettings {
              aliasing_threshold: None,
              hinting: true,
              glyph_caching: true,

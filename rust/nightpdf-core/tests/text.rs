@@ -1,6 +1,5 @@
 mod support;
 
-use nightpdf_core::*;
 use support::pdf::PdfBuilder;
 use support::*;
 
@@ -10,7 +9,7 @@ fn golden(page: u32) -> String {
 }
 
 #[test]
-fn sample_pages_equal_pdfkit_page_string() {
+fn sample_pages_equal_their_golden_text() {
     let doc = open(sample()).unwrap();
     let w = doc.worker();
     for page in 1..=8 {
@@ -19,7 +18,7 @@ fn sample_pages_equal_pdfkit_page_string() {
         if text != expected {
             let at = text.chars().zip(expected.chars()).position(|(a, b)| a != b).unwrap_or(text.len().min(expected.len()));
             let ctx = |s: &str| s.chars().skip(at.saturating_sub(40)).take(80).collect::<String>();
-            panic!("page {page} differs at char {at}:\nhayro : {:?}\nPDFKit: {:?}", ctx(&text), ctx(&expected));
+            panic!("page {page} differs at char {at}:\ngot     : {:?}\nexpected: {:?}", ctx(&text), ctx(&expected));
         }
     }
 }
@@ -59,7 +58,7 @@ fn offsets_lines_and_characters_are_consistent() {
         assert_eq!(first as usize, items.len());
         for it in &items {
             let ch = units[it.utf16_start as usize];
-            assert_eq!(ch == u16::from(b'\n'), it.flags as u32 & NPC_ITEM_NEWLINE != 0);
+            assert_eq!(ch == u16::from(b'\n'), it.flags as u32 & ITEM_NEWLINE != 0);
         }
     }
 }
@@ -72,21 +71,21 @@ fn find(t: &Text, needle: &str) -> (u32, u32) {
 }
 
 #[test]
-fn lorem_ipsum_rect_matches_pdfkit() {
+fn lorem_ipsum_rect() {
     let doc = open(sample()).unwrap();
     let t = doc.worker().text(1);
     let (s, e) = find(&t, "Lorem ipsum");
     let rects = t.rects(s, e);
     assert_eq!(rects.len(), 1);
     let (x0, y0, x1, y1) = quad_bounds(&rects[0]);
-    // PDFKit: (72.0, 682.6, 135.5, 692.3). Glyph boxes use fixed ascent/descent, so y is ±0.6.
+    // (72.0, 682.6, 135.5, 692.3). Glyph boxes use fixed ascent/descent, so y is ±0.6.
     for (got, want, tol) in [(x0, 72.0, 0.1), (x1, 135.5, 0.1), (y0, 682.6, 0.6), (y1, 692.3, 0.65)] {
         assert!((got - want).abs() <= tol, "{rects:?}");
     }
 }
 
 #[test]
-fn drag_selection_matches_pdfkit() {
+fn drag_selection_gives_the_lines_between_the_points() {
     let doc = open(sample()).unwrap();
     let t = doc.worker().text(1);
     let a = t.hit(150.0, 700.0, true).unwrap();
@@ -95,7 +94,7 @@ fn drag_selection_matches_pdfkit() {
         t.substring(a, b),
         "lor sit amet, consectetuer adipiscing elit. Ut purus elit, vestibulum ut, placerat\nac, adipiscing vitae, felis. Curabitur dictum gravida mauris. Nam arcu libero, nonummy eget,\nconsectetuer id, vulputate a, magna. Donec veh"
     );
-    // PDFKit's line rects: (151.4,682.6,540,692.3), (72,669,540,678.7), (72,655.5,299.5,665.2).
+    // Line rects: (151.4,682.6,540,692.3), (72,669,540,678.7), (72,655.5,299.5,665.2).
     let rects = t.rects(a, b);
     assert_eq!(rects.len(), 3);
     let expected = [(151.4, 540.0), (72.0, 540.0), (72.0, 299.5)];
@@ -118,7 +117,7 @@ fn hit_word_and_line() {
     assert_eq!(t.hit(lx0 + quarter, cy, false), Ok(s));
     assert_eq!(t.hit(lx1 - quarter, cy, false), Ok(s + 1));
     // Nothing under a point in the margin, unless the nearest item is asked for.
-    assert_eq!(t.hit(20.0, 20.0, false), Err(NPC_ERR_NOT_FOUND));
+    assert_eq!(t.hit(20.0, 20.0, false), Err(()));
     assert!(t.hit(20.0, 20.0, true).is_ok());
 
     assert_eq!(t.word(s + 2), (s, e));
@@ -131,6 +130,18 @@ fn hit_word_and_line() {
     // Empty or reversed ranges have no rects.
     assert!(t.rects(5, 5).is_empty());
     assert!(t.rects(9, 3).is_empty());
+}
+
+#[test]
+fn an_empty_page_has_no_text_and_no_hits() {
+    let doc = open(support::pdf::simple(&[support::pdf::PageSpec::new("", "")])).unwrap();
+    let t = doc.worker().text(0);
+    assert!(t.utf16().is_empty() && t.items().is_empty() && t.lines().is_empty());
+    assert_eq!(t.string(), "");
+    assert_eq!(t.hit(10.0, 10.0, true), Err(()));
+    assert_eq!(t.word(0), (0, 0));
+    assert_eq!(t.line_range(3), (0, 0));
+    assert!(t.rects(0, 10).is_empty());
 }
 
 /// A Helvetica font with 500-unit widths for every code, glyph names that carry no Unicode for
@@ -191,7 +202,7 @@ fn whitespace_at_line_ends_is_dropped() {
     assert_eq!(text.replace('\n', " "), "night vision goggles");
     let (items, lines) = (t.items(), t.lines());
     assert_eq!(lines.len(), 3);
-    assert_eq!(items.iter().filter(|it| it.flags as u32 & NPC_ITEM_NEWLINE != 0).count(), 2);
+    assert_eq!(items.iter().filter(|it| it.flags as u32 & ITEM_NEWLINE != 0).count(), 2);
     // The line break sits at the end of "night", not of the dropped space.
     let t_box = quad_bounds(&items[4].quad);
     let newline = quad_bounds(&items[5].quad);
@@ -218,8 +229,8 @@ fn surrogate_pairs_ligatures_unmapped_and_invisible_text() {
     assert!((f.2 - i.0).abs() < 1e-3);
     assert!(((f.2 - f.0) - (i.2 - i.0)).abs() < 1e-3);
     let ocr = &items[items.len() - 3..];
-    assert!(ocr.iter().all(|it| it.flags as u32 & NPC_ITEM_INVISIBLE != 0));
-    assert!(items[0].flags as u32 & NPC_ITEM_INVISIBLE == 0);
+    assert!(ocr.iter().all(|it| it.flags as u32 & ITEM_INVISIBLE != 0));
+    assert!(items[0].flags as u32 & ITEM_INVISIBLE == 0);
 }
 
 #[test]
@@ -253,12 +264,12 @@ fn rotated_text_gives_rotated_quads() {
     assert!(q.x1 - q.x0 > 20.0);
 }
 
-/// PDFKit `page.string` of large.pdf pages 0…199, recorded by a scratch Swift script into
-/// `$NPC_LARGE_GOLDEN/NNNN.txt`. large.pdf is generated and gitignored, so this is opt-in.
+/// The text of large.pdf pages 0…199, recorded into `$NIGHTPDF_LARGE_GOLDEN/NNNN.txt`. large.pdf
+/// is generated and gitignored, so this is opt-in.
 #[test]
 #[ignore]
-fn large_parity() {
-    let dir = std::env::var("NPC_LARGE_GOLDEN").expect("set NPC_LARGE_GOLDEN to the golden directory");
+fn large_pdf_equals_its_golden_text() {
+    let dir = std::env::var("NIGHTPDF_LARGE_GOLDEN").expect("set NIGHTPDF_LARGE_GOLDEN to the golden directory");
     let doc = open(std::fs::read(assets().join("large.pdf")).expect("TestAssets/large.pdf")).unwrap();
     let w = doc.worker();
     let mut checked = 0;

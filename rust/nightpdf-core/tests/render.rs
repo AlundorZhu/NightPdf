@@ -1,7 +1,6 @@
 mod support;
 
 use nightpdf_core::night;
-use nightpdf_core::*;
 use support::pdf::{PageSpec, PdfBuilder, simple};
 use support::*;
 
@@ -20,7 +19,7 @@ fn tiles_stitch_into_the_full_page() {
         for tx in (0..fw).step_by(1024) {
             let (tw, th) = (1024.min(fw - tx), 1024.min(fh - ty));
             let (rc, buf) = w.render(tile(1, 0, 2.0, tx as f64, ty as f64, tw, th));
-            assert_eq!(rc, NPC_OK);
+            assert_eq!(rc, OK);
             for row in 0..th {
                 let src = &buf[(row * tw * 4) as usize..((row + 1) * tw * 4) as usize];
                 let at = (((ty + row) * fw + tx) * 4) as usize;
@@ -35,7 +34,7 @@ fn tiles_stitch_into_the_full_page() {
 
 const MEDIA: &str = "/MediaBox [0 0 612 792]";
 
-fn info_case(entries: &str) -> npc_page_info {
+fn info_case(entries: &str) -> PageInfo {
     let doc = open(simple(&[PageSpec::new(entries, "")])).unwrap();
     doc.infos()[0]
 }
@@ -89,7 +88,7 @@ fn guards_reject_bad_tiles_and_leave_paper() {
         tile(0, 0, 0.0, 0.0, 0.0, 16, 16),
         tile(0, 0, f64::NAN, 0.0, 0.0, 16, 16),
         tile(0, 0, f64::INFINITY, 0.0, 0.0, 16, 16),
-        tile(0, 0, 65.0, 0.0, 0.0, 16, 16),
+        tile(0, 0, 257.0, 0.0, 0.0, 16, 16),
         tile(0, 0, -1.0, 0.0, 0.0, 16, 16),
         tile(0, 0, 1.0, f64::NAN, 0.0, 16, 16),
         tile(0, 0, 1.0, 0.0, 0.0, 0, 16),
@@ -98,26 +97,28 @@ fn guards_reject_bad_tiles_and_leave_paper() {
     ];
     for t in bad {
         let (rc, buf) = w.render(t);
-        assert_eq!(rc, NPC_ERR_ARGUMENT, "{t:?}");
+        assert_eq!(rc, ERR_ARGUMENT, "{t:?}");
         assert!(buf.iter().all(|&b| b == 255), "{t:?}: buffer is white");
     }
-    let (rc, buf) = w.render(tile(0, NPC_RENDER_NIGHT, f64::NAN, 0.0, 0.0, 8, 8));
-    assert_eq!(rc, NPC_ERR_ARGUMENT);
+    // The highest scale is drawn (a 16 × level of a large render base).
+    let (rc, buf) = w.render(tile(0, 0, 256.0, 30000.0, 40000.0, 16, 16));
+    assert_eq!(rc, OK);
+    assert!(buf.iter().any(|&b| b != 7), "the tile is written");
+    let (rc, buf) = w.render(tile(0, RENDER_NIGHT, f64::NAN, 0.0, 0.0, 8, 8));
+    assert_eq!(rc, ERR_ARGUMENT);
     assert!(buf.chunks(4).all(|p| p == [25, 25, 25, 255]), "night paper on error");
     let (rc, buf) = w.render(tile(9, 0, 1.0, 0.0, 0.0, 8, 8));
-    assert_eq!(rc, NPC_ERR_PAGE_RANGE);
+    assert_eq!(rc, ERR_PAGE_RANGE);
     assert!(buf.iter().all(|&b| b == 255));
-    // A buffer shorter than the tile.
-    let mut short = vec![0u8; 15 * 16 * 4];
+    // A buffer shorter or longer than the tile.
     let t = tile(0, 0, 1.0, 0.0, 0.0, 16, 16);
-    assert_eq!(unsafe { npc_render(w.0, &t, short.as_mut_ptr(), short.len()) }, NPC_ERR_ARGUMENT);
-    assert!(short.iter().all(|&b| b == 255));
-    // Null pointers.
-    assert_eq!(unsafe { npc_render(w.0, std::ptr::null(), short.as_mut_ptr(), short.len()) }, NPC_ERR_ARGUMENT);
-    assert_eq!(unsafe { npc_render(w.0, &t, std::ptr::null_mut(), 0) }, NPC_ERR_ARGUMENT);
-    assert_eq!(unsafe { npc_render(std::ptr::null_mut(), &t, short.as_mut_ptr(), short.len()) }, NPC_ERR_ARGUMENT);
+    for len in [15 * 16 * 4, 16 * 16 * 4 + 4] {
+        let mut wrong = vec![0u8; len];
+        assert_eq!(w.0.borrow_mut().render(&t, &mut wrong), Ok(ERR_ARGUMENT));
+        assert!(wrong.iter().all(|&b| b == 255));
+    }
     // Still usable.
-    assert_eq!(w.render(tile(0, 0, 1.0, 0.0, 0.0, 16, 16)).0, NPC_OK);
+    assert_eq!(w.render(tile(0, 0, 1.0, 0.0, 0.0, 16, 16)).0, OK);
 }
 
 #[test]
@@ -126,8 +127,8 @@ fn no_hairline_at_fractional_scales_in_night_mode() {
     let w = doc.worker();
     let scale = 0.3334;
     let (fw, fh) = ((612.0 * scale as f64).ceil() as u32, (792.0 * scale as f64).ceil() as u32);
-    let (rc, buf) = w.render(tile(0, NPC_RENDER_NIGHT, scale, 0.0, 0.0, fw, fh));
-    assert_eq!(rc, NPC_OK);
+    let (rc, buf) = w.render(tile(0, RENDER_NIGHT, scale, 0.0, 0.0, fw, fh));
+    assert_eq!(rc, OK);
     let px = |x: u32, y: u32| &buf[((y * fw + x) * 4) as usize..((y * fw + x) * 4 + 4) as usize];
     for x in 0..fw {
         assert_eq!(px(x, 0), [25, 25, 25, 255]);
@@ -144,7 +145,7 @@ fn night_render_is_the_night_transform_of_the_day_render() {
     let doc = open(sample()).unwrap();
     let w = doc.worker();
     let (_, _, mut day) = w.render_page(&doc, 0, 1.0, 0);
-    let (_, _, night_buf) = w.render_page(&doc, 0, 1.0, NPC_RENDER_NIGHT);
+    let (_, _, night_buf) = w.render_page(&doc, 0, 1.0, RENDER_NIGHT);
     night::apply_exact(&mut day);
     assert!(max_diff(&day, &night_buf) <= 1);
 }
@@ -168,11 +169,11 @@ fn annotations_render_unless_asked_not_to() {
     // Display y of user y 150 is 792 - 150 = 642.
     let at = |flags| {
         let (rc, buf) = w.render(tile(0, flags, 1.0, 150.0, 642.0, 1, 1));
-        assert_eq!(rc, NPC_OK);
+        assert_eq!(rc, OK);
         buf[0]
     };
     assert_eq!(at(0), 0);
-    assert_eq!(at(NPC_RENDER_NO_ANNOTATIONS), 255);
+    assert_eq!(at(RENDER_NO_ANNOTATIONS), 255);
 }
 
 #[test]

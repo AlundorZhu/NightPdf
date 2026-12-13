@@ -1,40 +1,55 @@
 mod support;
 
-use nightpdf_core::*;
+use std::cell::Cell;
+use std::sync::Once;
+
+use nightpdf_core::api::{Action, CoreError};
 use support::pdf::PdfBuilder;
 use support::*;
 
-/// Opens `bytes` and, if that works, exercises every entry point on every page. Returns false
-/// if any call reported a caught panic.
+thread_local! {
+    /// Panics on this thread, caught or not.
+    static PANICS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Opens `bytes` and, if that works, exercises every entry point on every page, all on this
+/// thread: the API's own (open, outline, links, text queries) and a worker's (text, render), as
+/// a pool thread runs them. Returns false if anything panicked, caught or not.
 fn exercise(bytes: Vec<u8>) -> bool {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            PANICS.set(PANICS.get() + 1);
+            previous(info);
+        }));
+    });
+    let before = PANICS.get();
+    fn failed<T>(r: &Result<T, CoreError>) -> bool {
+        matches!(r, Err(CoreError::Failed { .. }))
+    }
     let doc = match open(bytes) {
         Ok(doc) => doc,
-        Err(code) => return code != NPC_ERR_PANIC,
+        Err(error) => return !matches!(error, CoreError::Failed { .. }) && PANICS.get() == before,
     };
-    let mut ok = true;
-    let infos = doc.infos();
-    let mut outline = unsafe { std::mem::zeroed::<npc_outline>() };
-    ok &= unsafe { npc_doc_outline(doc.0, &mut outline) } != NPC_ERR_PANIC;
-    unsafe { npc_blob_free(outline.blob) };
+    let mut ok = !failed(&doc.0.outline());
     let w = doc.worker();
-    for (page, info) in infos.iter().enumerate() {
+    for (page, info) in doc.infos().iter().enumerate() {
         let page = page as u32;
-        let mut links = unsafe { std::mem::zeroed::<npc_links>() };
-        ok &= unsafe { npc_doc_links(doc.0, page, &mut links) } != NPC_ERR_PANIC;
-        unsafe { npc_blob_free(links.blob) };
-        let mut err = 0;
-        let text = unsafe { npc_text_extract(w.0, page, &mut err) };
-        ok &= err != NPC_ERR_PANIC;
-        if !text.is_null() {
-            let mut off = 0;
-            ok &= unsafe { npc_text_hit(text, 100.0, 100.0, NPC_HIT_NEAREST, &mut off) } != NPC_ERR_PANIC;
-            unsafe { npc_text_free(text) };
+        ok &= !failed(&doc.0.links(page));
+        match w.0.borrow_mut().text(page) {
+            Ok(Some(text)) => {
+                let _ = text.hit(100.0, 100.0, true);
+                let _ = text.quads(0, 64);
+            }
+            Ok(None) => ok = false,
+            Err(_) => ok = false,
         }
         let scale = 256.0 / info.width.max(info.height).max(1.0);
-        let t = tile(page, NPC_RENDER_NIGHT, scale, 0.0, 0.0, 256, 256);
-        ok &= w.render(t).0 != NPC_ERR_PANIC;
+        let mut pixels = vec![0; 256 * 256 * 4];
+        ok &= w.0.borrow_mut().render(&tile(page, RENDER_NIGHT, scale, 0.0, 0.0, 256, 256), &mut pixels).is_ok();
     }
-    ok
+    ok && PANICS.get() == before
 }
 
 #[test]
@@ -165,6 +180,9 @@ fn adversarial_files_on_a_256_kib_stack() {
     let cases = adversarial();
     let outline_loop = open(cases.iter().find(|c| c.0 == "outline self-loop").unwrap().1.clone()).unwrap();
     assert_eq!(outline_loop.outline().len(), 1);
+    let tree = outline_loop.0.outline().unwrap();
+    assert!(tree.len() == 1 && tree[0].children.is_empty(), "{tree:?}");
     let name_loop = open(cases.iter().find(|c| c.0 == "name-tree loop").unwrap().1.clone()).unwrap();
-    assert_eq!(name_loop.links(0)[0].link.action.kind, NPC_ACTION_OTHER);
+    assert_eq!(name_loop.links(0)[0].link.action.kind, ACTION_OTHER);
+    assert_eq!(name_loop.0.links(0).unwrap()[0].action, Action::Unsupported);
 }

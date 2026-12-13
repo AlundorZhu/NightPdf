@@ -27,6 +27,17 @@ final class MacState {
     /// for every frame of the animation.
     var settleTask: Task<Void, Never>?
     var appObservers: [NSObjectProtocol] = []
+    /// Animated zooms in progress (zoom commands).
+    var zoomAnimations = 0
+    /// A magnify gesture is in progress.
+    var isMagnifying = false
+    /// The system's memory warnings (`releaseMemory`), until the view goes.
+    nonisolated let memoryPressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical],
+                                                                              queue: .main)
+
+    deinit {
+        memoryPressure.cancel()
+    }
 
     /// Paged layout: how far the reader has pushed past the page's top or
     /// bottom in the current scroll gesture, and whether it already turned.
@@ -45,7 +56,17 @@ final class MacState {
 
     // Accessibility (PageAccessibility+macOS.swift)
     var accessibilityElements: [PageAccessibilityElement] = []
+    /// What the elements were made for.
+    var accessibilityKey: AccessibilityKey?
     var accessibilityNotice: Task<Void, Never>?
+}
+
+/// The document and pages the accessibility elements are for, and which of
+/// those pages' text was loaded when VoiceOver last heard of a change.
+struct AccessibilityKey {
+    weak var document: HayroDocument?
+    var pages: ClosedRange<Int>
+    var loaded: Set<Int>
 }
 
 /// The scroll view around the pages: runs the document view's layout (its
@@ -89,7 +110,9 @@ final class CenteringClipView: NSClipView {
         let zoom = frame.width / rect.width
         let insets = enclosingScrollView?.contentInsets ?? NSEdgeInsetsZero
         let width = rect.width - (insets.left + insets.right) / zoom
-        if document.frame.width <= width {
+        // At the fit the document is as wide as the view, give or take
+        // rounding, which mustn't leave it a sliver to scroll sideways.
+        if document.frame.width <= width + 0.5 / zoom {
             rect.origin.x = -insets.left / zoom - (width - document.frame.width) / 2
         }
         let height = rect.height - (insets.top + insets.bottom) / zoom
@@ -198,7 +221,7 @@ extension DocumentView {
         scrollView.allowsMagnification = true
         scrollView.automaticallyAdjustsContentInsets = true
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = Self.canvasColor
+        platformPageColorsChanged()
         scrollView.verticalScrollElasticity = .allowed
         scrollView.horizontalScrollElasticity = .automatic
         clipView.postsBoundsChangedNotifications = true
@@ -211,11 +234,24 @@ extension DocumentView {
                            object: clipView)
         center.addObserver(self, selector: #selector(userWillScroll), name: NSScrollView.willStartLiveScrollNotification,
                            object: scrollView)
-        center.addObserver(self, selector: #selector(userWillScroll), name: NSScrollView.willStartLiveMagnifyNotification,
+        center.addObserver(self, selector: #selector(userWillMagnify), name: NSScrollView.willStartLiveMagnifyNotification,
                            object: scrollView)
         center.addObserver(self, selector: #selector(userDidMagnify), name: NSScrollView.didEndLiveMagnifyNotification,
                            object: scrollView)
         installAccessibility()
+
+        mac.memoryPressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.releaseMemory() }
+        }
+        mac.memoryPressure.resume()
+    }
+
+    /// Light or night pages: the canvas, the scrollers and the selection
+    /// follow.
+    func platformPageColorsChanged() {
+        mac.scrollView.backgroundColor = Self.canvasColor(night: invertsPages)
+        mac.scrollView.scrollerKnobStyle = invertsPages ? .light : .dark
+        updateSelectionColor()
     }
 
     /// What is on screen: the whole document in scrolling layouts, the
@@ -265,10 +301,19 @@ extension DocumentView {
             point = CGPoint(x: visible.midX, y: visible.midY)
         }
         if animated, window?.isVisible == true {
+            let start = scrollView.magnification, before = platformViewport()?.visible ?? .null
+            mac.zoomAnimations += 1
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.25
                 scrollView.animator().setMagnification(zoom, centeredAt: point)
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.mac.zoomAnimations -= 1
+                    self.didScroll()
+                }
             }
+            didStartZoomAnimation(from: before, zoom: start, to: zoom)
         } else {
             scrollView.setMagnification(zoom, centeredAt: point)
         }
@@ -305,6 +350,14 @@ extension DocumentView {
         mac.backingScale ?? window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     }
 
+    var platformIsAnimatingZoom: Bool {
+        mac.zoomAnimations > 0
+    }
+
+    var platformIsPinching: Bool {
+        mac.isMagnifying
+    }
+
     /// The layer `arrangePages` puts page layers in (the flipped document
     /// view's).
     var platformContainerLayer: CALayer? {
@@ -313,13 +366,20 @@ extension DocumentView {
 
     @objc private func clipViewBoundsDidChange(_ notification: Notification) {
         didScroll()
+        if !mac.isLayingOut { updateScrollers() }
     }
 
     @objc private func userWillScroll(_ notification: Notification) {
         userDidInteract()
     }
 
+    @objc private func userWillMagnify(_ notification: Notification) {
+        mac.isMagnifying = true
+        userDidInteract()
+    }
+
     @objc private func userDidMagnify(_ notification: Notification) {
+        mac.isMagnifying = false
         didEndZooming()
     }
 
@@ -369,6 +429,7 @@ extension DocumentView {
             }
             updateZoomRange()
             didLayout()
+            updateScrollers()
             if scrollGeometry == geometry { break }
         }
         mac.lastArea = contentArea
@@ -384,6 +445,21 @@ extension DocumentView {
     private var scrollGeometry: [CGFloat] {
         let size = mac.clipView.frame.size, insets = mac.scrollView.contentInsets
         return [size.width, size.height, insets.top, insets.left, insets.bottom, insets.right]
+    }
+
+    /// Scrollers only where there is somewhere to scroll: sideways once
+    /// zoomed in past the fit (at the fit, rounding would make AppKit show
+    /// one whose knob fills its track), and in the paged layout up and down
+    /// only for a page taller than the view.
+    private func updateScrollers() {
+        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        let area = contentArea
+        let wide = layout.size.width * viewport.zoom > area.width + 0.5
+        let page = layout.size.height - DocumentLayout.topMargin - DocumentLayout.bottomMargin
+        let tall = layoutMode != .paged || page * viewport.zoom > area.height + 0.5
+        let scrollView = mac.scrollView
+        if scrollView.hasHorizontalScroller != wide { scrollView.hasHorizontalScroller = wide }
+        if scrollView.hasVerticalScroller != tall { scrollView.hasVerticalScroller = tall }
     }
 
     /// The magnifications pinching may reach, around the current fit.
@@ -563,6 +639,10 @@ extension DocumentView {
         mac.appObservers.forEach(NotificationCenter.default.removeObserver)
         mac.appObservers = []
         guard let window else { return }
+        // Core Animation's tile bitmaps take the window's colour space (on a
+        // wide-gamut screen, Display P3); hayro renders straight into them
+        // only when they are sRGB, as its pixels are.
+        if window.colorSpace != .sRGB { window.colorSpace = .sRGB }
         onSceneActivity?(NSApp.isActive)
         let changes: [(Notification.Name, AnyObject?, Bool?)] = [
             (NSApplication.didBecomeActiveNotification, nil, true),

@@ -18,7 +18,7 @@ use hayro::hayro_interpret::{
 };
 use hayro::hayro_syntax::page::Page;
 
-use crate::ffi::{NPC_ITEM_INVISIBLE, NPC_ITEM_NEWLINE, NPC_ITEM_SYNTHETIC, npc_quad, npc_rect, npc_text_item, npc_text_line};
+use crate::types::{ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, QuadF, RectF, TextItem, TextLine};
 
 /// hayro exposes no font ascent/descent, so glyph boxes use typical values (in em).
 const ASCENT: f64 = 0.75;
@@ -133,8 +133,8 @@ fn collect_glyphs<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> Vec<RawG
 #[derive(Default)]
 pub struct TextPage {
     pub utf16: Vec<u16>,
-    pub items: Vec<npc_text_item>,
-    pub lines: Vec<npc_text_line>,
+    pub items: Vec<TextItem>,
+    pub lines: Vec<TextLine>,
     /// The character of each item.
     chars: Vec<char>,
 }
@@ -222,7 +222,7 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
         let broke = if let Some(last) = items.last() {
             // Line break: a zero-width box at the end of the previous line.
             let q = last.quad;
-            items.push(Item { ch: '\n', quad: [q[1], q[1], q[2], q[2]], line, flags: NPC_ITEM_NEWLINE as u16 });
+            items.push(Item { ch: '\n', quad: [q[1], q[1], q[2], q[2]], line, flags: ITEM_NEWLINE as u16 });
             line += 1;
             true
         } else {
@@ -231,12 +231,12 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
         let line_start = items.len();
         for k in i..j {
             let g = &glyphs[k];
-            let flags = if g.invisible { NPC_ITEM_INVISIBLE as u16 } else { 0 };
+            let flags = if g.invisible { ITEM_INVISIBLE as u16 } else { 0 };
             if k > i {
                 let p = &glyphs[k - 1];
                 if gaps[k] > typical + 0.15 && !ends_ws(p) && !starts_ws(g) {
                     let q = [p.quad[1], g.quad[0], g.quad[3], p.quad[2]];
-                    items.push(Item { ch: ' ', quad: q, line, flags: flags | NPC_ITEM_SYNTHETIC as u16 });
+                    items.push(Item { ch: ' ', quad: q, line, flags: flags | ITEM_SYNTHETIC as u16 });
                 }
             }
             let mut chars: Vec<char> = Vec::with_capacity(g.text.len());
@@ -322,8 +322,8 @@ fn reorder_rtl(items: &mut [Item]) {
     }
 }
 
-fn to_quad(q: &[Point; 4]) -> npc_quad {
-    npc_quad {
+fn to_quad(q: &[Point; 4]) -> QuadF {
+    QuadF {
         x0: q[0].x as f32,
         y0: q[0].y as f32,
         x1: q[1].x as f32,
@@ -339,8 +339,8 @@ fn quad_bounds(q: &[Point; 4]) -> Rect {
     Rect::from_points(q[0], q[1]).union_pt(q[2]).union_pt(q[3])
 }
 
-fn quad_rect(q: &npc_quad) -> npc_rect {
-    npc_rect {
+fn quad_rect(q: &QuadF) -> RectF {
+    RectF {
         x0: q.x0.min(q.x1).min(q.x2).min(q.x3),
         y0: q.y0.min(q.y1).min(q.y2).min(q.y3),
         x1: q.x0.max(q.x1).max(q.x2).max(q.x3),
@@ -348,8 +348,8 @@ fn quad_rect(q: &npc_quad) -> npc_rect {
     }
 }
 
-fn union(a: npc_rect, b: npc_rect) -> npc_rect {
-    npc_rect { x0: a.x0.min(b.x0), y0: a.y0.min(b.y0), x1: a.x1.max(b.x1), y1: a.y1.max(b.y1) }
+fn union(a: RectF, b: RectF) -> RectF {
+    RectF { x0: a.x0.min(b.x0), y0: a.y0.min(b.y0), x1: a.x1.max(b.x1), y1: a.y1.max(b.y1) }
 }
 
 /// UTF-16 offsets and the line table.
@@ -365,7 +365,7 @@ fn finish(items: Vec<Item>) -> TextPage {
         let start = page.utf16.len() as u32;
         let units = it.ch.encode_utf16(&mut buf);
         page.utf16.extend_from_slice(units);
-        page.items.push(npc_text_item {
+        page.items.push(TextItem {
             utf16_start: start,
             utf16_len: units.len() as u16,
             flags: it.flags,
@@ -378,30 +378,30 @@ fn finish(items: Vec<Item>) -> TextPage {
     while first < page.items.len() {
         let line = page.items[first].line;
         let mut end = first;
-        let mut bounds: Option<npc_rect> = None;
+        let mut bounds: Option<RectF> = None;
         while end < page.items.len() && page.items[end].line == line {
             let it = &page.items[end];
-            if it.flags & NPC_ITEM_NEWLINE as u16 == 0 {
+            if it.flags & ITEM_NEWLINE as u16 == 0 {
                 let r = quad_rect(&it.quad);
                 bounds = Some(bounds.map_or(r, |b| union(b, r)));
             }
             end += 1;
         }
-        page.lines.push(npc_text_line {
+        page.lines.push(TextLine {
             item_first: first as u32,
             item_count: (end - first) as u32,
-            bounds: bounds.unwrap_or(npc_rect { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }),
+            bounds: bounds.unwrap_or(RectF { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 }),
         });
         first = end;
     }
     page
 }
 
-fn is_newline(it: &npc_text_item) -> bool {
-    it.flags & NPC_ITEM_NEWLINE as u16 != 0
+fn is_newline(it: &TextItem) -> bool {
+    it.flags & ITEM_NEWLINE as u16 != 0
 }
 
-fn quad_contains(q: &npc_quad, x: f32, y: f32) -> bool {
+fn quad_contains(q: &QuadF, x: f32, y: f32) -> bool {
     let p = [(q.x0, q.y0), (q.x1, q.y1), (q.x2, q.y2), (q.x3, q.y3)];
     let mut sign = 0f32;
     for k in 0..4 {
@@ -517,7 +517,7 @@ impl TextPage {
     /// One quad per line touched by [start, end), newlines skipped. Axis-aligned lines give the
     /// bounding rect of the touched items; rotated lines a quad from the first item's left edge
     /// to the last item's right edge.
-    pub fn rects(&self, start: u32, end: u32) -> Vec<npc_quad> {
+    pub fn rects(&self, start: u32, end: u32) -> Vec<QuadF> {
         let mut out = Vec::new();
         if start >= end {
             return out;
@@ -539,9 +539,9 @@ impl TextPage {
             let axis_aligned = dy.abs() <= 1e-3 * dx.abs() || dx.abs() <= 1e-3 * dy.abs();
             if axis_aligned {
                 let r = (a..=b).map(|i| quad_rect(&self.items[i].quad)).reduce(union).unwrap();
-                out.push(npc_quad { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y0, x2: r.x1, y2: r.y1, x3: r.x0, y3: r.y1 });
+                out.push(QuadF { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y0, x2: r.x1, y2: r.y1, x3: r.x0, y3: r.y1 });
             } else {
-                out.push(npc_quad { x0: qa.x0, y0: qa.y0, x1: qb.x1, y1: qb.y1, x2: qb.x2, y2: qb.y2, x3: qa.x3, y3: qa.y3 });
+                out.push(QuadF { x0: qa.x0, y0: qa.y0, x1: qb.x1, y1: qb.y1, x2: qb.x2, y2: qb.y2, x3: qa.x3, y3: qa.y3 });
             }
         }
         out

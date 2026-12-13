@@ -24,11 +24,12 @@ struct ReaderCanvas {
         model.apply(invertsPages: invertsPages)
         model.attach(view, layout: layout)
         #if os(iOS)
-        view.onBackgroundTap = { [weak model] in
+        view.onBackgroundTap = { [weak model, weak view] in
             guard let model else { return }
-            // While searching, a tap just puts the keyboard away so the page can be read.
+            // While searching, a tap just puts the keyboard away so the page
+            // can be read: the page takes it, for the keyboard shortcuts.
             if model.search?.isActive == true {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                view?.takeKeyboard()
                 return
             }
             withAnimation(.easeInOut(duration: 0.2)) {

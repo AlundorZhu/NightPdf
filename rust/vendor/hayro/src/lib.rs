@@ -46,7 +46,7 @@ use hayro_interpret::{ClipPath, interpret_page};
 use kurbo::{Affine, BezPath, Rect};
 use pic_scale::Scaler;
 use rustc_hash::FxHashMap;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -77,6 +77,7 @@ pub(crate) struct GlobalState {
     level: Level,
     outline_cache: Rc<RefCell<OutlineCache>>,
     glyph_cache: Rc<RefCell<GlyphCache>>,
+    cache_bytes: Rc<Cell<usize>>,
     hinting_cache: HintingCache,
     scaler: Scaler,
     force_image_interpolation: bool,
@@ -92,6 +93,7 @@ impl GlobalState {
             level: Level::new(),
             outline_cache: cache.outline_cache.clone(),
             glyph_cache: cache.glyph_cache.clone(),
+            cache_bytes: cache.cache_bytes.clone(),
             hinting_cache: cache.hinting_cache.clone(),
             scaler: Scaler::new(image::RESAMPLING_FUNCTION),
             force_image_interpolation: settings.force_image_interpolation,
@@ -206,6 +208,8 @@ pub struct RenderCache<'a> {
     pub(crate) interpreter_cache: InterpreterCache<'a>,
     pub(crate) outline_cache: Rc<RefCell<OutlineCache>>,
     pub(crate) glyph_cache: Rc<RefCell<GlyphCache>>,
+    /// Bytes held by `outline_cache` and `glyph_cache` (approximate for outlines).
+    pub(crate) cache_bytes: Rc<Cell<usize>>,
     pub(crate) hinting_cache: HintingCache,
 }
 
@@ -216,8 +220,16 @@ impl<'a> RenderCache<'a> {
             interpreter_cache: InterpreterCache::new(),
             outline_cache: Rc::new(RefCell::new(FxHashMap::default())),
             glyph_cache: Rc::new(RefCell::new(GlyphCache::default())),
+            cache_bytes: Rc::new(Cell::new(0)),
             hinting_cache: HintingCache::new(),
         }
+    }
+
+    /// The memory the glyph outline and bitmap caches hold, in bytes. They only grow (every
+    /// glyph at every scale it was drawn at), so a caller that renders at many scales drops the
+    /// cache once this passes its budget.
+    pub fn glyph_cache_bytes(&self) -> usize {
+        self.cache_bytes.get()
     }
 }
 

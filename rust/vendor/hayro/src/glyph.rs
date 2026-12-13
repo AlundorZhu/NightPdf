@@ -3,7 +3,7 @@ use crate::{Renderer, convert_fill_rule};
 use hayro_interpret::font::{Glyph, GlyphRun, OutlineGlyph};
 use hayro_interpret::hayro_cmap::WritingMode;
 use hayro_interpret::{DrawMode, DrawProps, FillRule, Paint, StrokeProps};
-use kurbo::{Affine, BezPath, Rect, Shape};
+use kurbo::{Affine, BezPath, PathEl, Rect, Shape};
 use std::rc::Rc;
 use vello_cpu::color::AlphaColor;
 
@@ -124,6 +124,8 @@ impl Renderer<'_> {
         }
 
         let path = path().map(Rc::new);
+        let bytes = path.as_ref().map_or(0, |p| p.elements().len() * size_of::<PathEl>()) + 64;
+        self.global.cache_bytes.set(self.global.cache_bytes.get() + bytes);
         self.global
             .outline_cache
             .borrow_mut()

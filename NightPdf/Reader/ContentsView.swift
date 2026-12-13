@@ -101,6 +101,14 @@ struct OutlineList: View {
                     #if os(macOS)
                     List(model.outline, children: \.children, selection: selection) { node in
                         row(for: node, isSelected: node.id == selection.wrappedValue)
+                            .contentShape(.rect)
+                            // A click on the selected entry doesn't change the
+                            // selection, but still goes to the entry's start.
+                            .simultaneousGesture(TapGesture().onEnded {
+                                guard let destination = node.destination else { return }
+                                chosen = node.id
+                                select(destination)
+                            })
                             .selectionDisabled(node.destination == nil)
                             .accessibilityIdentifier("outline.\(node.id)")
                             .id(node.id)
@@ -202,6 +210,9 @@ struct PagesGrid: View {
                         .accessibilityIdentifier("thumbnail.\(index + 1)")
                         .frame(maxWidth: 130)
                         .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                        // The current page too: a click goes to its top.
+                        .simultaneousGesture(TapGesture().onEnded { select(index) })
                         .padding(.vertical, 4)
                         .id(index)
                 }

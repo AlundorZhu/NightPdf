@@ -9,7 +9,7 @@ import Testing
 @testable import NightPdf
 
 /// Dark pages must be dark right up to their edges, also at a scale that
-/// leaves the page size mid-pixel (the white hairline PDFKit used to leave).
+/// leaves the page size mid-pixel (no white hairline along the edge).
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct HayroNightTests {
     @Test func invertedThumbnailHasNoWhiteEdge() async throws {

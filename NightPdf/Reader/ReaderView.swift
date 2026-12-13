@@ -45,6 +45,10 @@ struct ReaderView: View {
                 load(data)
             }
         }
+        // Renamed or moved while open.
+        .onChange(of: fileURL) { _, url in
+            model?.fileDidMove(to: url)
+        }
     }
 
     /// Shows `data`, unless it's what's already showing. The new reader opens
@@ -52,16 +56,8 @@ struct ReaderView: View {
     private func load(_ data: Data) {
         let contents = ContentsFingerprint(data)
         guard contents != loadedContents else { return }
-        var zoom: CGFloat?
-        if let model {
-            #if os(iOS)
-            model.listenForKnocks(false)
-            #endif
-            model.savePosition()
-            zoom = model.chosenZoom
-        }
         loadedContents = contents
-        model = ReaderModel(data: data, fileURL: fileURL, zoom: zoom)
+        model = model?.reopened(with: data, fileURL: fileURL) ?? ReaderModel(data: data, fileURL: fileURL)
     }
 
     /// The file's contents, if they're a PDF that opens. A build still writing
@@ -69,7 +65,7 @@ struct ReaderView: View {
     private static func read(_ url: URL) -> Data? {
         var data: Data?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { url in
-            data = try? Data(contentsOf: url)
+            data = try? Data(contentsOf: url, options: .mappedIfSafe)
         }
         guard let data, HayroDocument.isOpenable(data) else { return nil }
         return data
@@ -79,7 +75,7 @@ struct ReaderView: View {
 /// A cheap stand-in for comparing file contents, which can be large: the size
 /// and the bytes at each end. A PDF that's rewritten or appended to changes
 /// at the end.
-private struct ContentsFingerprint: Equatable {
+struct ContentsFingerprint: Equatable {
     let count: Int
     let head: Int
     let tail: Int
@@ -150,6 +146,15 @@ struct DocumentReader: View {
                          bottomObscuredHeight: search.isActive || !model.isChromeHidden ? Self.barHeight : 0)
                 .ignoresSafeArea()
 
+            // ⌘F on a hardware keyboard, also while the bars are hidden or a
+            // search is open (it puts the focus back in the field). Hidden
+            // views lose their shortcuts; an invisible one keeps it.
+            Button("Search", action: startSearch)
+                .keyboardShortcut("f")
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+
             if search.isActive {
                 searchBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -188,8 +193,7 @@ struct DocumentReader: View {
             model.listenForKnocks(model.isSceneActive && (model.knocks.isEnabled || showingKnockSettings))
         }
         .onDisappear {
-            model.listenForKnocks(false)
-            model.savePosition()
+            model.close()
         }
         .goToPageAlert(isPresented: $showingGoToPage, model: model)
     }
@@ -299,7 +303,6 @@ struct DocumentReader: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Search")
                 .accessibilityIdentifier("reader.search")
-                .keyboardShortcut("f")
             }
         }
         .buttonStyle(.plain)

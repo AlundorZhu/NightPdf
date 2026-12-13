@@ -1,44 +1,41 @@
 //! PDF bytes borrowed from Swift without a copy.
 
-use std::ffi::c_void;
+use std::sync::Arc;
 
-pub type ReleaseFn = unsafe extern "C" fn(owner: *mut c_void);
+/// The PDF's bytes, owned by Swift (a memory-mapped `NSData`), never copied. Rust reads the
+/// address and length once, at open, and holds the object for as long as the document or any
+/// of its workers lives. Called on the opening thread only; must not block or call the core.
+#[uniffi::export(with_foreign)]
+pub trait ByteSource: Send + Sync {
+    /// The first byte's address; the bytes stay valid and unchanged while this object lives.
+    fn address(&self) -> u64;
+    fn length(&self) -> u64;
+}
 
-/// `ptr[0..len)` stays valid until `release(owner)`, which runs exactly once, on drop.
-pub struct SwiftBytes {
+/// `ByteSource`'s bytes, borrowed for as long as this lives.
+pub struct Borrowed {
+    _source: Arc<dyn ByteSource>,
     ptr: *const u8,
     len: usize,
-    owner: *mut c_void,
-    release: Option<ReleaseFn>,
 }
 
-// The bytes are immutable while borrowed and the owner may be released from any thread
-// (the header says so), so sharing across threads is fine.
-unsafe impl Send for SwiftBytes {}
-unsafe impl Sync for SwiftBytes {}
+// SAFETY: the bytes are immutable and stay valid while `_source` lives (the trait's contract),
+// and the source itself is Send + Sync.
+unsafe impl Send for Borrowed {}
+unsafe impl Sync for Borrowed {}
 
-impl SwiftBytes {
-    /// # Safety
-    /// `ptr` must be readable for `len` bytes until `release(owner)` is called (or forever when
-    /// `release` is `None`).
-    pub unsafe fn new(ptr: *const u8, len: usize, owner: *mut c_void, release: Option<ReleaseFn>) -> Self {
-        Self { ptr, len, owner, release }
+impl Borrowed {
+    /// None for an empty source or a null address.
+    pub fn new(source: Arc<dyn ByteSource>) -> Option<Self> {
+        let (address, length) = (source.address(), source.length());
+        let (Ok(address), Ok(len)) = (usize::try_from(address), usize::try_from(length)) else { return None };
+        let ptr = address as *const u8;
+        (!ptr.is_null() && len > 0 && len <= isize::MAX as usize).then_some(Self { _source: source, ptr, len })
     }
 }
 
-impl AsRef<[u8]> for SwiftBytes {
+impl AsRef<[u8]> for Borrowed {
     fn as_ref(&self) -> &[u8] {
-        if self.ptr.is_null() || self.len == 0 {
-            return &[];
-        }
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
-    }
-}
-
-impl Drop for SwiftBytes {
-    fn drop(&mut self) {
-        if let Some(release) = self.release.take() {
-            unsafe { release(self.owner) };
-        }
     }
 }

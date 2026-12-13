@@ -10,7 +10,8 @@ import SwiftUI
 final class ReaderModel {
     let document: HayroDocument?
     let search: DocumentSearch?
-    let fileURL: URL?
+    /// Follows the file when it's renamed or moved while open.
+    private(set) var fileURL: URL?
     #if os(iOS)
     let knocks = KnockDetector.shared
     #endif
@@ -29,7 +30,9 @@ final class ReaderModel {
     /// Rendered page thumbnails, by page and size. Costs are pixel counts.
     @ObservationIgnored private let thumbnails: NSCache<NSString, PlatformImage> = {
         let cache = NSCache<NSString, PlatformImage>()
-        cache.totalCostLimit = 12_000_000   // about 48 MB
+        // 4 M pixels (16 MB): more than a screenful of the page grid on the
+        // largest iPad, so scrolling back a little shows them at once.
+        cache.totalCostLimit = 4_000_000
         return cache
     }()
 
@@ -158,6 +161,31 @@ final class ReaderModel {
         ReadingPositions.save(position, for: positionKey)
     }
 
+    /// The file was renamed or moved: share and print it from there, and keep
+    /// the position under its new path.
+    func fileDidMove(to url: URL?) {
+        guard url != fileURL else { return }
+        fileURL = url
+        savePosition()
+    }
+
+    /// The reader is going away, closed or replaced by a reload: saves the
+    /// position and stops what still runs for it.
+    func close() {
+        #if os(iOS)
+        listenForKnocks(false)
+        #endif
+        savePosition()
+        search?.cancel()
+    }
+
+    /// A reader for the file's new contents, opening where this one is, at
+    /// the same zoom. This one is closed.
+    func reopened(with data: Data, fileURL: URL?) -> ReaderModel {
+        close()
+        return ReaderModel(data: data, fileURL: fileURL, zoom: chosenZoom)
+    }
+
     /// The view is about to make a jump that belongs in the history: keep
     /// where it leaves from, if it leaves the page.
     func didJump(from: PageDestination, to: PageDestination) {
@@ -279,8 +307,10 @@ final class ReaderModel {
         return found
     }
 
+    /// The file's path with symbolic links resolved, so that one file has
+    /// one key however it was reached (`/tmp` is `/private/tmp`).
     private var positionKey: String {
-        fileURL?.path(percentEncoded: false) ?? "untitled"
+        fileURL?.resolvingSymlinksInPath().path(percentEncoded: false) ?? "untitled"
     }
 }
 

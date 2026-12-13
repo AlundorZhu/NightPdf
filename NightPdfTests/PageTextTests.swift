@@ -9,26 +9,26 @@ import Testing
 @testable import NightPdf
 
 /// Page text geometry: what search highlights, selection and copy are built on.
-/// Reference values were measured once with PDFKit on the same pages.
+/// Reference values are the sample's glyph positions.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct PageTextTests {
     private func samplePage(_ index: Int) async throws -> PageText {
         try await HayroDocument(data: TestPDF.sample()).text(onPage: index, lane: .interactive)
     }
 
-    @Test func loremIpsumRectIsPDFKits() async throws {
+    @Test func loremIpsumRectIsWhereTheGlyphsAre() async throws {
         let text = try await samplePage(1)
         let range = text.string.range(of: "Lorem ipsum")
         let rects = text.lineRects(for: range)
         #expect(rects.count == 1)
         let rect = try #require(rects.first)
-        // PDFKit: (72.0, 682.6, 135.5, 692.3). Glyph boxes use a fixed ascent
-        // and descent, so the heights differ slightly.
+        // (72.0, 682.6, 135.5, 692.3). Glyph boxes use a fixed ascent and
+        // descent, so the heights may differ slightly.
         #expect(abs(rect.minX - 72.0) <= 0.1 && abs(rect.maxX - 135.5) <= 0.1, "\(rect)")
         #expect(abs(rect.minY - 682.6) <= 0.6 && abs(rect.maxY - 692.3) <= 0.65, "\(rect)")
     }
 
-    @Test func dragSelectionGivesPDFKitsString() async throws {
+    @Test func dragSelectionGivesTheTextBetweenThePoints() async throws {
         let text = try await samplePage(1)
         let start = try #require(text.offset(at: CGPoint(x: 150, y: 700), nearest: true))
         let end = try #require(text.offset(at: CGPoint(x: 300, y: 660), nearest: true))
@@ -38,7 +38,7 @@ nonisolated struct PageTextTests {
             ac, adipiscing vitae, felis. Curabitur dictum gravida mauris. Nam arcu libero, nonummy eget,
             consectetuer id, vulputate a, magna. Donec veh
             """)
-        // PDFKit's line rects: (151.4, …, 540), (72, …, 540), (72, …, 299.5).
+        // Line rects: (151.4, …, 540), (72, …, 540), (72, …, 299.5).
         let rects = text.lineRects(for: range)
         #expect(rects.count == 3)
         for (rect, (minX, maxX)) in zip(rects, [(151.4, 540.0), (72.0, 540.0), (72.0, 299.5)]) {
@@ -58,7 +58,7 @@ nonisolated struct PageTextTests {
         #expect(line.hasPrefix("Lorem ipsum dolor sit amet") && line.hasSuffix("placerat"))
 
         // The caret goes before or after the character by its halves.
-        let l = text.items[lorem.location].quad.bounds
+        let l = try #require(text.quads(for: NSRange(location: lorem.location, length: 1)).first).bounds
         #expect(text.offset(at: CGPoint(x: l.minX + l.width / 4, y: l.midY), nearest: false) == lorem.location)
         #expect(text.offset(at: CGPoint(x: l.maxX - l.width / 4, y: l.midY), nearest: false) == lorem.location + 1)
         // In the margin only the nearest character is found.
@@ -74,29 +74,15 @@ nonisolated struct PageTextTests {
         #expect(NSMaxRange(last) == text.string.length)
     }
 
-    @Test func itemsCoverTheStringInOrder() async throws {
-        let text = try await samplePage(1)
-        var next = 0
-        var lines = 0
-        for item in text.items {
-            #expect(item.range.location == next)
-            next = NSMaxRange(item.range)
-            #expect(item.isNewline == (text.string.character(at: item.range.location) == 10))
-            if item.isNewline { lines += 1 }
-        }
-        #expect(next == text.string.length)
-        #expect(lines == text.string.components(separatedBy: "\n").count - 1)
-        #expect(text.items.contains { $0.isSynthetic })
-    }
-
-    /// A character outside the Basic Multilingual Plane is one item of two
-    /// UTF-16 units; offsets never split it.
+    /// A character outside the Basic Multilingual Plane is one character of
+    /// two UTF-16 units; offsets never split it.
     @Test func surrogatePairsAreOneCharacter() async throws {
         let text = try await HayroDocument(data: Self.surrogatePDF()).text(onPage: 0, lane: .interactive)
         #expect(text.string as String == "\u{1D400}x\u{1D400}y")
-        #expect(text.items.map(\.range) == [NSRange(location: 0, length: 2), NSRange(location: 2, length: 1),
-                                            NSRange(location: 3, length: 2), NSRange(location: 5, length: 1)])
-        let first = text.items[0].quad.bounds
+        let first = try #require(text.quads(for: NSRange(location: 0, length: 2)).first).bounds
+        #expect(text.offset(at: CGPoint(x: first.maxX + 1, y: first.midY), nearest: false) == 2,
+                "the x starts after both units")
+        #expect(text.offset(at: CGPoint(x: first.maxX + 5, y: first.midY), nearest: false) == 3)
         #expect(abs(first.width - 6) < 0.01)
         #expect(text.offset(at: CGPoint(x: first.maxX - 1, y: first.midY), nearest: false) == 2)
         #expect(text.offset(at: CGPoint(x: first.minX + 1, y: first.midY), nearest: false) == 0)
@@ -109,7 +95,6 @@ nonisolated struct PageTextTests {
         let blank = TestPDF.make(pages: ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"])
         let text = try await HayroDocument(data: blank).text(onPage: 0, lane: .interactive)
         #expect(text.string.length == 0)
-        #expect(text.items.isEmpty)
         #expect(text.offset(at: CGPoint(x: 100, y: 100), nearest: true) == nil)
         #expect(text.wordRange(at: 3) == NSRange(location: 0, length: 0))
         #expect(text.lineRects(for: NSRange(location: 0, length: 10)).isEmpty)

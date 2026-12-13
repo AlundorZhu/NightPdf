@@ -1,4 +1,4 @@
-//! Text weight with and without `NPC_RENDER_EMBOLDEN`, against CoreGraphics.
+//! Text weight with and without `RENDER_EMBOLDEN`, against CoreGraphics.
 //!
 //! The references are the mean ink (255 − G, averaged over the page) of sample.pdf page index 1
 //! drawn by CoreGraphics into an sRGB bitmap on macOS, recorded once with a scratch Swift script:
@@ -32,7 +32,7 @@ fn check(flags: u32, reference: [f64; 4], tolerance: f64) {
 
 #[test]
 fn emboldened_text_matches_smoothed_coregraphics() {
-    check(NPC_RENDER_EMBOLDEN, CG_SMOOTHED, 0.05);
+    check(RENDER_EMBOLDEN, CG_SMOOTHED, 0.05);
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn the_flag_leaves_everything_but_filled_text_alone() {
     for page in 0..2 {
         for scale in [1.0, 3.0] {
             let (_, _, plain) = w.render_page(&doc, page, scale, 0);
-            let (_, _, bold) = w.render_page(&doc, page, scale, NPC_RENDER_EMBOLDEN);
+            let (_, _, bold) = w.render_page(&doc, page, scale, RENDER_EMBOLDEN);
             assert!(plain == bold, "page {page} at {scale}× changed with the flag");
             assert!(plain.chunks(4).any(|p| p[0] < 128), "page {page} drew something");
         }
@@ -68,11 +68,11 @@ fn flag_states_never_share_cached_glyphs() {
     let doc = open(sample()).unwrap();
     let w = doc.worker();
     let (_, _, plain) = w.render_page(&doc, 1, 2.0, 0);
-    let (_, _, bold) = w.render_page(&doc, 1, 2.0, NPC_RENDER_EMBOLDEN);
+    let (_, _, bold) = w.render_page(&doc, 1, 2.0, RENDER_EMBOLDEN);
     let (_, _, plain_again) = w.render_page(&doc, 1, 2.0, 0);
     assert!(plain == plain_again);
     assert!(plain != bold);
-    let (_, _, fresh_bold) = doc.worker().render_page(&doc, 1, 2.0, NPC_RENDER_EMBOLDEN);
+    let (_, _, fresh_bold) = doc.worker().render_page(&doc, 1, 2.0, RENDER_EMBOLDEN);
     assert!(bold == fresh_bold);
 }
 
@@ -80,8 +80,8 @@ fn flag_states_never_share_cached_glyphs() {
 fn the_flag_combines_with_night() {
     let doc = open(sample()).unwrap();
     let w = doc.worker();
-    let (_, _, mut expected) = w.render_page(&doc, 1, 2.0, NPC_RENDER_EMBOLDEN);
-    let (_, _, night) = w.render_page(&doc, 1, 2.0, NPC_RENDER_EMBOLDEN | NPC_RENDER_NIGHT);
+    let (_, _, mut expected) = w.render_page(&doc, 1, 2.0, RENDER_EMBOLDEN);
+    let (_, _, night) = w.render_page(&doc, 1, 2.0, RENDER_EMBOLDEN | RENDER_NIGHT);
     night::apply_hybrid(&mut expected);
     assert!(night == expected);
 }

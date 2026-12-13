@@ -12,8 +12,13 @@ import Testing
 /// Page layers: tiles land the right way up whichever way the context's y
 /// axis points, dark pages stay dark to their edges, settings replace tiles,
 /// and the document view keeps a layer for every visible page.
-@Suite(.timeLimit(.minutes(1)))
-nonisolated struct PageLayerTests {
+///
+/// On the main actor, as in the app: a tiled layer changed on a thread
+/// without a run loop stopped Core Animation drawing every other tiled layer
+/// in the process while it kept making tiles for them (a 600-page scroll in
+/// the memory suite reached 10 GB).
+@MainActor @Suite(.timeLimit(.minutes(1)))
+struct PageLayerTests {
     /// 200 x 100 points: a black square at the top left, a gray one at the top right.
     static let markers = TestPDF.make(
         pages: ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents {0} 0 R >>"],
@@ -23,11 +28,16 @@ nonisolated struct PageLayerTests {
 
     /// A bitmap filled with red, its context set up as Core Animation sets up
     /// a layer's: `scale` pixels per point, y down (iOS, flipped Mac hosts)
-    /// or y up (other Mac layers).
-    static func context(width: Int, height: Int, scale: CGFloat, yDown: Bool) throws -> CGContext {
+    /// or y up (other Mac layers). In Core Animation's tile format
+    /// (premultiplied BGRA, which hayro renders into directly) or RGBA
+    /// (drawn as an image).
+    static func context(width: Int, height: Int, scale: CGFloat, yDown: Bool,
+                        tileFormat: Bool = false) throws -> CGContext {
+        let info = tileFormat ? CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            : CGImageAlphaInfo.premultipliedLast.rawValue
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                              bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                                             bitmapInfo: info))
         context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         if yDown {
@@ -45,12 +55,12 @@ nonisolated struct PageLayerTests {
         return (pixels[offset], pixels[offset + 1], pixels[offset + 2])
     }
 
-    @Test(arguments: [true, false])
-    func tileMarkerLandsTopLeft(yDown: Bool) throws {
+    @Test(arguments: [true, false], [true, false])
+    func tileMarkerLandsTopLeft(yDown: Bool, tileFormat: Bool) throws {
         let document = try HayroDocument(data: Self.markers)
         let layer = TiledPageLayer(document: document, pageIndex: 0, night: false)
         layer.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
-        let context = try Self.context(width: 400, height: 200, scale: 2, yDown: yDown)
+        let context = try Self.context(width: 400, height: 200, scale: 2, yDown: yDown, tileFormat: tileFormat)
         layer.draw(in: context)
         let pixels = TestPDF.rgba(try #require(context.makeImage()))
         func isBlack(_ p: (UInt8, UInt8, UInt8)) -> Bool { max(p.0, p.1, p.2) < 40 }
@@ -64,12 +74,12 @@ nonisolated struct PageLayerTests {
 
     /// Core Animation draws one tile at a time, clipped to it: only that
     /// part of the page is rendered, in its place.
-    @Test(arguments: [true, false])
-    func aTileDrawsItsOwnPartInPlace(yDown: Bool) throws {
+    @Test(arguments: [true, false], [true, false])
+    func aTileDrawsItsOwnPartInPlace(yDown: Bool, tileFormat: Bool) throws {
         let document = try HayroDocument(data: Self.markers)
         let layer = TiledPageLayer(document: document, pageIndex: 0, night: false)
         layer.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
-        let context = try Self.context(width: 400, height: 200, scale: 2, yDown: yDown)
+        let context = try Self.context(width: 400, height: 200, scale: 2, yDown: yDown, tileFormat: tileFormat)
         // The top-right quarter of the page, in the layer's own coordinates.
         context.clip(to: CGRect(x: 100, y: yDown ? 0 : 50, width: 100, height: 50))
         layer.draw(in: context)
@@ -80,6 +90,61 @@ nonisolated struct PageLayerTests {
         #expect(Self.pixel(pixels, width: 400, 390, 190) == (255, 0, 0), "bottom right not drawn")
         let inside = Self.pixel(pixels, width: 400, 300, 60)
         #expect(min(inside.0, inside.1, inside.2) > 215, "white page inside the tile")
+    }
+
+    /// Rendered into the tile's bitmap, a tile has the pixels it has drawn as
+    /// an image, partial tiles at the page's edges included.
+    @Test(arguments: [true, false], [false, true])
+    func tilesRenderedIntoTheBitmapMatchTilesDrawnAsImages(yDown: Bool, night: Bool) throws {
+        let document = try HayroDocument(data: Self.markers)
+        let layer = TiledPageLayer(document: document, pageIndex: 0, night: night)
+        layer.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        var images: [[UInt8]] = []
+        for tileFormat in [false, true] {
+            let context = try Self.context(width: 400, height: 200, scale: 2, yDown: yDown, tileFormat: tileFormat)
+            context.clip(to: CGRect(x: 50, y: 25, width: 150, height: 75))
+            let before = TiledPageLayer.allDrawn.withLock { $0.inPlace }
+            layer.draw(in: context)
+            if tileFormat {
+                #expect(TiledPageLayer.allDrawn.withLock { $0.inPlace } > before, "rendered in place")
+            }
+            images.append(TestPDF.rgba(try #require(context.makeImage())))
+        }
+        let differing = zip(images[0], images[1]).filter { abs(Int($0) - Int($1)) > 1 }.count
+        #expect(differing == 0, "\(differing) channel values differ")
+    }
+
+    /// Core Animation makes each level whole pixels both ways, so down the
+    /// page a tile may be scaled a hair differently than across (59.40186
+    /// for 59.40105, seen at a 6K window's zoom): it still renders in place,
+    /// as it draws as an image. Drawn as images, such tiles left 4 MB each
+    /// with Core Graphics for good (128 MB in the 6K zoom cycles).
+    @Test func tilesScaledAHairDifferentlyDownThePageRenderInPlace() throws {
+        let document = try HayroDocument(data: TestPDF.make(
+            pages: ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents {0} 0 R >>"],
+            extras: [[TestPDF.stream("0 g 0 0 20 20 re f 0.5 g 180 0 20 20 re f")]]))
+        let layer = TiledPageLayer(document: document, pageIndex: 0, night: false)
+        layer.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+        var images: [[UInt8]] = []
+        for tileFormat in [false, true] {
+            let info = tileFormat ? CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+                : CGImageAlphaInfo.premultipliedLast.rawValue
+            let context = try #require(CGContext(data: nil, width: 1024, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
+                                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info))
+            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 1024, height: 256))
+            // The page's lower half, y down, at 5.1195 across and 5.12 down.
+            context.concatenate(CGAffineTransform(a: 5.1195, b: 0, c: 0, d: -5.12, tx: 0, ty: 512))
+            let before = TiledPageLayer.allDrawn.withLock { $0.inPlace }
+            layer.draw(in: context)
+            if tileFormat {
+                #expect(TiledPageLayer.allDrawn.withLock { $0.inPlace } > before, "rendered in place")
+            }
+            images.append(TestPDF.rgba(try #require(context.makeImage())))
+        }
+        let differing = zip(images[0], images[1]).filter { abs(Int($0) - Int($1)) > 1 }.count
+        #expect(differing == 0, "\(differing) channel values differ")
+        #expect(Self.pixel(images[1], width: 1024, 50, 200) == (0, 0, 0), "the black square, bottom left")
     }
 
     /// 612 x 792 points at 0.3334 is 204.04 x 264.05 pixels: the last row
@@ -108,7 +173,7 @@ nonisolated struct PageLayerTests {
 
     @Test func settingsReplaceTheTiles() throws {
         let document = try HayroDocument(data: Self.blank)
-        let scale = PageLayer.renderScale(backing: 2, fit: 0.5)
+        let scale = PageLayer.renderScale(backing: 2, zoom: 0.5)
         let layer = PageLayer(document: document, pageIndex: 0, night: false, renderScale: scale)
         let light = try #require(layer.tiles)
         #expect(!light.night && light.contentsScale == scale && light.superlayer === layer)
@@ -149,14 +214,124 @@ nonisolated struct PageLayerTests {
         #expect(layer.matches.path == nil)
     }
 
-    @Test func renderScaleIsBackingTimesFitWithHeadroom() {
-        #expect(abs(PageLayer.renderScale(backing: 3, fit: 0.64) - 1.9392) < 1e-12)
-        #expect(abs(PageLayer.renderScale(backing: 2, fit: 1) - 2.02) < 1e-12)
+    /// Whole tiles at the level Core Animation draws: the smallest at or
+    /// above the scale shown, from 1/128 × the render base up to the base,
+    /// never above it (zoomed further in, the base's tiles are magnified).
+    @Test func tileBytesNeededFollowTheLevelDrawn() throws {
+        let layer = TiledPageLayer(document: try HayroDocument(data: Self.blank), pageIndex: 0, night: false)
+        layer.bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+        layer.contentsScale = 2
+        #expect(layer.levelsOfDetailBias == 0 && layer.levelsOfDetail == 8)
+        let tile = 1024 * 1024 * 4
+        let page = layer.bounds
+        #expect(layer.bytesNeeded(toShow: page, deviceScale: 2) == 4 * tile, "level 0: 512 pt tiles, 2 × 2")
+        #expect(layer.bytesNeeded(toShow: page, deviceScale: 2.1) == 4 * tile, "still level 0, magnified")
+        #expect(layer.bytesNeeded(toShow: page, deviceScale: 1000) == 4 * tile, "no level above the base")
+        #expect(layer.bytesNeeded(toShow: page, deviceScale: 1) == tile, "level -1: one 1024 pt tile")
+        #expect(layer.levelScale(for: 0.001) == 2.0 / 128, "the lowest level")
+        #expect(layer.bytesNeeded(toShow: CGRect(x: 500, y: 0, width: 50, height: 50), deviceScale: 2) == 2 * tile,
+                "a rect across a tile edge")
+        #expect(layer.bytesNeeded(toShow: CGRect(x: 700, y: 0, width: 10, height: 10), deviceScale: 2) == 0,
+                "off the page")
+        layer.contentsScale = 300
+        #expect(layer.levelScale(for: 1000) == 300, "the base, however far in")
+    }
+
+    /// A refresh draws new tiles over the old ones, which go once the new
+    /// ones are drawn; dropping tiles off screen takes them at once.
+    @Test func refreshedTilesReplaceTheOldOnesWhenDrawn() throws {
+        let document = try HayroDocument(data: Self.markers)
+        let layer = PageLayer(document: document, pageIndex: 0, night: false, renderScale: 2)
+        let old = try #require(layer.tiles)
+        let context = try Self.context(width: 400, height: 200, scale: 2, yDown: true)
+        old.draw(in: context)
+        #expect(old.drawnBytes == 400 * 200 * 4 && layer.tileBytes == old.drawnBytes)
+
+        let shown = CGRect(x: 10, y: 20, width: 100, height: 50)
+        layer.refreshTiles(showing: shown)
+        let new = try #require(layer.tiles)
+        let clip = try #require(old.superlayer)
+        #expect(new !== old && new.superlayer === layer && clip.superlayer === layer, "new tiles over the old")
+        #expect((layer.sublayers?.firstIndex(of: clip) ?? .max) < (layer.sublayers?.firstIndex(of: new) ?? -1))
+        #expect(clip.masksToBounds && clip.frame == shown && old.frame.origin == CGPoint(x: -10, y: -20),
+                "the old tiles stay where they were, clipped to what was shown")
+        #expect(layer.isRefreshingTiles && !layer.finishRefreshingTiles(needed: 1), "nothing new drawn yet")
+        new.draw(in: context)
+        #expect(!layer.finishRefreshingTiles(needed: new.drawnBytes + 1), "less than needed, and just drawn")
+        #expect(layer.finishRefreshingTiles(needed: new.drawnBytes) && !layer.isRefreshingTiles, "what's needed is drawn")
+        #expect(old.superlayer == nil || clip.superlayer == nil)
+        #expect(new.superlayer === layer && layer.tileBytes == new.drawnBytes)
+
+        layer.refreshTiles(showing: shown)
+        #expect(!layer.finishRefreshingTiles(needed: 0))
+        layer.tiles?.draw(in: context)
+        Thread.sleep(forTimeInterval: 0.15)
+        #expect(layer.finishRefreshingTiles(needed: 0), "drawn, and nothing since")
+        layer.refreshTiles(showing: CGRect(x: 1000, y: 0, width: 10, height: 10))
+        #expect(!layer.isRefreshingTiles, "nothing of the page on screen: nothing to keep")
+
+        let current = layer.tiles
+        layer.dropTiles()
+        #expect(layer.tiles !== current && current?.superlayer == nil && layer.tileBytes == 0)
+        layer.clear()
+        #expect(layer.tiles == nil && layer.document == nil && layer.sublayers?.contains { $0 is TiledPageLayer } == false)
+    }
+
+    /// The zoom moving on while new tiles are drawn: a page never holds more
+    /// than two sets. New tiles not yet drawn start over at the new scale
+    /// and the drawn ones stay under them; new tiles holding more than the
+    /// old ones take their place under the next.
+    @Test func aRefreshDuringARefreshKeepsTwoSetsOfTilesAtMost() throws {
+        let layer = PageLayer(document: try HayroDocument(data: Self.markers), pageIndex: 0, night: false, renderScale: 2)
+        func tiledLayers() -> [TiledPageLayer] {
+            (layer.sublayers ?? []).flatMap { [$0] + ($0.sublayers ?? []) }.compactMap { $0 as? TiledPageLayer }
+        }
+        let first = try #require(layer.tiles)
+        first.draw(in: try Self.context(width: 400, height: 200, scale: 2, yDown: true))
+        let shown = CGRect(x: 0, y: 0, width: 200, height: 100)
+        layer.refreshTiles(showing: shown, renderScale: 3)
+        let second = try #require(layer.tiles)
+        layer.refreshTiles(showing: shown, renderScale: 4)
+        let third = try #require(layer.tiles)
+        #expect(third !== second && second.superlayer == nil && second.contents == nil, "undrawn tiles start over")
+        #expect(first.superlayer?.superlayer === layer, "the drawn ones stay under the new ones")
+        #expect(layer.isRefreshingTiles && tiledLayers().count == 2 && third.contentsScale == 4)
+
+        third.draw(in: try Self.context(width: 800, height: 400, scale: 4, yDown: true))
+        layer.refreshTiles(showing: shown, renderScale: 5)
+        #expect(first.superlayer == nil && first.contents == nil, "the old ones go")
+        #expect(third.superlayer?.superlayer === layer && tiledLayers().count == 2, "the new ones take their place")
+        #expect(layer.tileBytes == third.drawnBytes)
+
+        layer.dropRetiringTiles()
+        #expect(!layer.isRefreshingTiles && third.superlayer == nil && tiledLayers().count == 1)
+    }
+
+    /// Tiles taken off a page are emptied at once, or Core Animation keeps
+    /// what they drew for an unbounded while, and render nothing more for
+    /// the tiles it still had queued.
+    @Test func droppedTilesAreEmptiedAndRenderNothingMore() throws {
+        let layer = PageLayer(document: try HayroDocument(data: Self.markers), pageIndex: 0, night: false, renderScale: 2)
+        let old = try #require(layer.tiles)
+        let image: CGImage = try #require(try Self.context(width: 4, height: 4, scale: 1, yDown: false).makeImage())
+        old.contents = image
+        layer.dropTiles()
+        #expect(old.contents == nil && old.superlayer == nil && layer.tiles !== old)
+        let context = try Self.context(width: 400, height: 200, scale: 2, yDown: true, tileFormat: true)
+        old.draw(in: context)
+        let pixels = TestPDF.rgba(try #require(context.makeImage()))
+        #expect(Self.pixel(pixels, width: 400, 200, 100) == (255, 0, 0), "not rendered")
+        #expect(old.drawnBytes == 400 * 200 * 4, "but counted: Core Animation keeps the tile")
+    }
+
+    @Test func renderScaleIsBackingTimesZoomWithHeadroom() {
+        #expect(abs(PageLayer.renderScale(backing: 3, zoom: 0.64) - 1.9392) < 1e-12)
+        #expect(abs(PageLayer.renderScale(backing: 2, zoom: 1) - 2.02) < 1e-12)
     }
 
     /// 60 small pages, two-up, 15 rows (30 pages) visible, as when zoomed far
     /// out: every visible page gets a layer, never capped; the margin is.
-    @MainActor @Test func everyVisiblePageGetsALayer() throws {
+    @Test func everyVisiblePageGetsALayer() throws {
         let pages = TestPDF.make(pages: Array(repeating: "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 250] >>",
                                               count: 60))
         let view = DocumentView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
@@ -187,7 +362,7 @@ nonisolated struct PageLayerTests {
         // A new render base re-renders live pages at backing × fit × 1.01.
         view.commitRenderBase(area: CGSize(width: 400, height: 800))
         let fit = try #require(layout.fitScale(viewportWidth: 400))
-        let expected = PageLayer.renderScale(backing: view.platformBackingScale, fit: fit)
+        let expected = PageLayer.renderScale(backing: view.platformBackingScale, zoom: fit)
         for layer in view.livePageLayers.values {
             #expect(abs((layer.tiles?.contentsScale ?? 0) - expected) < 1e-9)
         }

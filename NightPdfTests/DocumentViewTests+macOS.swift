@@ -282,6 +282,123 @@ struct MacDocumentViewTests {
 
     // MARK: - Zoom
 
+    /// Zoomed in, the page on screen gets tiles at the screen's density for
+    /// the zoom (not the fit's magnified, nor over 1.2 × as dense); back at
+    /// the fit, the fit's again.
+    @Test func zoomingRebasesTheTilesToTheScreensDensity() async throws {
+        let harness = try Harness(Self.sample())
+        let view = harness.view
+        let backing = view.platformBackingScale
+        let fit = view.zoom
+        for _ in 0..<6 { view.zoomIn() }
+        harness.layOut()
+        // Nothing draws here: a refresh ends after its second.
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(Self.close(view.zoom, fit * pow(1.25, 6), 1e-6))
+        let zoomed = try #require(view.livePageLayers[view.currentPageIndex]?.tiles)
+        let density = zoomed.levelScale(for: backing * view.zoom) / (backing * view.zoom)
+        #expect((0.99...DocumentView.tileDensityLimit).contains(density), "density \(density) at \(view.zoom / fit) × fit")
+
+        view.zoomToFit()
+        harness.layOut()
+        try await Task.sleep(for: .seconds(1.5))
+        // The fit now: with a mouse attached, the vertical scroller that came
+        // with the zoom takes width from the window.
+        let fitNow = try harness.fit()
+        #expect(Self.close(view.zoom, fitNow, 1e-6))
+        let atFit = try #require(view.livePageLayers[view.currentPageIndex]?.tiles)
+        #expect(Self.close(atFit.contentsScale, backing * fitNow * 1.01, 1e-6), "\(atFit.contentsScale)")
+    }
+
+    /// Paged and zoomed in, the page's tiles stay at the zoom's density when
+    /// a size change settles (no drop to the fit's, blank, then blurry), and
+    /// the next page's first tiles are at it too (not the fit's, replaced at
+    /// once).
+    @Test func pagedZoomKeepsTheTilesAtItsDensity() async throws {
+        let harness = try Harness(Self.sample(), layout: .paged)
+        let view = harness.view
+        let backing = view.platformBackingScale
+        for _ in 0..<6 { view.zoomIn() }
+        harness.layOut()
+        // Nothing draws here: a refresh ends after its second.
+        try await Task.sleep(for: .seconds(1.5))
+        let page = view.currentPageIndex
+        let layer = try #require(view.livePageLayers[page])
+        let tiles = try #require(layer.tiles)
+        #expect(Self.close(tiles.contentsScale, backing * view.zoom * 1.01, 1e-6), "\(tiles.contentsScale)")
+
+        view.commitRenderBase()
+        #expect(layer.tiles === tiles && !layer.isRefreshingTiles, "the zoom's tiles stay")
+
+        view.go(toPage: page + 1, addsToHistory: false)
+        let next = try #require(view.livePageLayers[page + 1])
+        #expect(!next.isRefreshingTiles, "no tiles at the fit's density first")
+        #expect(Self.close(next.tiles?.contentsScale ?? 0, backing * view.zoom * 1.01, 1e-6))
+    }
+
+    #if DEBUG
+    /// Tiles drawn slowly, as on a busy Mac: zooming in and out step by step,
+    /// the pages never hold more than `tileByteCap`, however much is still
+    /// to draw, and at the end the pages on screen are drawn, at the fit's
+    /// density. Core Animation draws through a `CARenderer` (a window that
+    /// is never shown draws nothing).
+    @Test func slowTilesStayWithinTheCapWhileZooming() async throws {
+        let size = CGSize(width: 2880, height: 1800)
+        let screen = try MacMemoryTests.Screen(TestPDF.long(pages: 40), size: size)
+        let view = screen.view
+        let key = ObjectIdentifier(try #require(view.document))
+        TiledPageLayer.renderDelays.withLock { $0[key] = 0.15 }
+        defer { TiledPageLayer.renderDelays.withLock { $0[key] = nil } }
+        let cap = DocumentView.tileByteCap(pixelWidth: size.width, height: size.height)
+        var most = 0
+        func frames(_ seconds: Double) async {
+            let end = Date(timeIntervalSinceNow: seconds)
+            while Date() < end {
+                await screen.frame()
+                most = max(most, view.livePageLayers.values.reduce(0) { $0 + $1.tileBytes })
+            }
+        }
+        await frames(1)
+        for _ in 0..<12 {
+            view.zoomIn()
+            await frames(0.15)
+        }
+        for _ in 0..<24 {
+            view.zoomOut()
+            await frames(0.15)
+        }
+        view.zoomToFit()
+        await frames(3)
+        #expect(most <= cap, "the pages held \(most >> 20) MB, over \(cap >> 20) MB")
+
+        let viewport = try #require(view.platformViewport())
+        #expect(Self.close(viewport.zoom, try #require(viewport.fit), 1e-6))
+        for layer in view.livePageLayers.values where layer.frame.intersects(viewport.visible) {
+            let tiles = try #require(layer.tiles)
+            let shown = layer.frame.intersection(viewport.visible)
+            let level = tiles.levelScale(for: viewport.zoom)
+            #expect(!layer.isRefreshingTiles && tiles.isSettled, "page \(layer.pageIndex) drawn")
+            #expect((0.99...DocumentView.tileDensityLimit).contains(level / viewport.zoom), "crisp: \(level / viewport.zoom)")
+            #expect(CGFloat(tiles.drawnBytes) >= shown.width * shown.height * level * level * 4 * 0.99,
+                    "page \(layer.pageIndex) not blank")
+        }
+    }
+    #endif
+
+    /// Core Animation's tile bitmaps take the window's colour space; hayro
+    /// renders straight into them only when that is sRGB, so the document
+    /// view's window is, on a wide-gamut screen too.
+    @Test func theWindowIsSRGBSoTilesRenderInPlace() throws {
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.colorSpace = .displayP3
+        let view = DocumentView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        view.document = try HayroDocument(data: Self.sample())
+        window.contentView = view
+        #expect(window.colorSpace == .sRGB)
+    }
+
     @Test func smartMagnifyTogglesBetweenFitAndTwiceIt() throws {
         let harness = try Harness(Self.sample())
         let view = harness.view
@@ -375,6 +492,45 @@ struct MacDocumentViewTests {
         #expect(Self.close(view.zoom, refit, 1e-6))
     }
 
+    /// Zoomed in, the paged layout's search shows the match, not the page's
+    /// top-left: on another page, again on the same page, and after a resize.
+    @Test func pagedSearchRevealsTheMatchWhenZoomedIn() async throws {
+        let harness = try Harness(Self.sample(), layout: .paged)
+        let view = harness.view
+        for _ in 0..<4 { view.zoomIn() }
+        harness.layOut()
+        #expect(view.zoom > 2 * (try harness.fit()))
+        let text = try await harness.text(onPage: 2)
+        // Every character but line breaks, and where it sits.
+        let items = (0..<text.string.length).compactMap { offset -> (range: NSRange, quad: Quad)? in
+            let range = NSRange(location: offset, length: 1)
+            guard text.string.character(at: offset) != 0x0A, let quad = text.quads(for: range).first else { return nil }
+            return (range, quad)
+        }
+        // The lowest item on the page, and the highest.
+        let low = try #require(items.min { $0.quad.bounds.midY < $1.quad.bounds.midY })
+        let high = try #require(items.max { $0.quad.bounds.midY < $1.quad.bounds.midY })
+
+        func shows(_ item: (range: NSRange, quad: Quad)) throws -> Bool {
+            let viewport = try harness.viewport
+            return viewport.unobscured.contains(viewport.documentRect(item.quad.bounds, page: 0))
+        }
+        func reveal(_ item: (range: NSRange, quad: Quad)) async throws -> Bool {
+            view.reveal(page: 2, range: item.range)
+            for _ in 0..<100 {
+                if view.currentPageIndex == 2, try shows(item) { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return false
+        }
+        #expect(try await reveal(low), "another page")
+        #expect(view.layoutPages == 2..<3)
+        #expect(try await reveal(high), "the same page, higher up")
+        #expect(try await reveal(low), "the same page, lower down")
+        harness.resize(CGSize(width: 820, height: 620))
+        #expect(try shows(low), "a layout pass keeps it (no anchor at the page's top)")
+    }
+
     // MARK: - Mouse: links and selection
 
     /// The link to section 3 in the sample's table of contents.
@@ -430,6 +586,33 @@ struct MacDocumentViewTests {
         // A click clears it.
         try harness.click(harness.windowPoint(page: 1, CGPoint(x: 300, y: 400)))
         #expect(view.selectedText == nil && view.livePageLayers[1]?.selection.path == nil)
+    }
+
+    /// A drag onto a page whose text isn't loaded doesn't wait for it on the
+    /// main thread: it asks for it and extends the selection once it's there.
+    @Test func dragOntoAPageWithoutTextNeverWaitsForIt() async throws {
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 150] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents {0} 0 R >>"
+        let pages = (1...4).map { TestPDF.stream("BT /F1 24 Tf 72 70 Td (Page \($0) words) Tj ET") }
+        let harness = try Harness(TestPDF.make(pages: Array(repeating: page, count: 4), extras: pages.map { [$0] }))
+        let view = harness.view
+        let document = try #require(view.document)
+        let content = view.mac.contentView
+        let start = try harness.windowPoint(page: 0, CGPoint(x: 80, y: 78))
+        let end = try harness.windowPoint(page: 1, CGPoint(x: 150, y: 78))
+        #expect(view.mac.clipView.bounds.contains(content.convert(end, from: nil)), "both pages on screen")
+        #expect(document.textIfLoaded(onPage: 1) == nil)
+
+        content.mouseDown(with: try harness.mouse(.leftMouseDown, at: start))
+        content.mouseDragged(with: try harness.mouse(.leftMouseDragged, at: end))
+        #expect(document.textIfLoaded(onPage: 1) == nil, "the drag didn't load the text on the main thread")
+        #expect(view.mac.selection?.end.page == 0)
+
+        for _ in 0..<500 where view.mac.selection?.end.page != 1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(view.mac.selection?.end.page == 1, "extended once the text came")
+        content.mouseUp(with: try harness.mouse(.leftMouseUp, at: end))
+        #expect(view.selectedText?.hasPrefix("Page 1 words\nPage 2") == true, "\(view.selectedText ?? "nil")")
     }
 
     @Test func doubleAndTripleClicksSelectWordsAndLines() async throws {
@@ -488,6 +671,26 @@ struct MacDocumentViewTests {
         #expect(view.mac.contentView.validRequestor(forSendType: .string, returnType: nil) == nil)
     }
 
+    /// Services load the selection's text on the main thread at once, so a
+    /// longer selection (Select All in a long document) is for Copy only.
+    @Test func servicesTakeSelectionsOfAtMostFiftyPages() throws {
+        let harness = try Harness(TestPDF.text(pages: (1...60).map { "Page \($0)" }))
+        let view = harness.view, content = view.mac.contentView
+        let services = NSPasteboard(name: .init("NightPdfTests.\(UUID().uuidString)"))
+        defer { services.releaseGlobally() }
+        content.selectAll(nil)
+        #expect(view.canCopy)
+        #expect(content.validRequestor(forSendType: .string, returnType: nil) == nil)
+        #expect(!content.writeSelection(to: services, types: [.string]))
+
+        let start = TextPosition(page: 0, offset: 0), end = TextPosition(page: 49, offset: .max)
+        view.setSelection(MacTextSelection(anchor: start...start, head: end...end, granularity: .character))
+        #expect(content.validRequestor(forSendType: .string, returnType: nil) != nil)
+        #expect(content.writeSelection(to: services, types: [.string]))
+        let sent = try #require(services.string(forType: .string))
+        #expect(sent.contains("Page 1") && sent.contains("Page 50") && !sent.contains("Page 51"))
+    }
+
     @Test func contextMenuOffersCopyLookUpAndZoom() async throws {
         let harness = try Harness(Self.sample())
         let view = harness.view
@@ -499,6 +702,7 @@ struct MacDocumentViewTests {
         #expect(menu.items.map(\.title) == ["Copy", "Look Up “Lorem”", "", "Zoom In", "Zoom Out", "Actual Size", "Zoom to Fit"])
     }
 
+    #if DEBUG
     /// `-debugSelection "<page>:<start>-<end>"` (DEBUG builds), here through
     /// the argument domain the launch argument lands in.
     @Test func debugSelectionArgumentSelectsAndReveals() async throws {
@@ -521,6 +725,65 @@ struct MacDocumentViewTests {
         let viewport = try harness.viewport
         let line = try #require(text.quads(for: NSRange(location: 100, length: 300)).first)
         #expect(viewport.unobscured.intersects(viewport.documentRect(line.bounds, page: 2)))
+    }
+    #endif
+
+    // MARK: - Scrollers and colors
+
+    /// At the fit nothing scrolls sideways and no horizontal scroller shows,
+    /// whatever the width (rounding used to leave one in some); zoomed in,
+    /// it comes back. The paged layout's page that fits has no vertical one.
+    @Test func scrollersOnlyWhereThereIsSomewhereToScroll() throws {
+        let harness = try Harness(Self.sample())
+        let view = harness.view, scrollView = view.mac.scrollView
+        for width in stride(from: 560, through: 1200, by: 20) {
+            harness.resize(CGSize(width: width, height: 700))
+            #expect(!scrollView.hasHorizontalScroller && scrollView.hasVerticalScroller, "at \(width)")
+            let x = view.mac.clipView.bounds.minX
+            try harness.key(124, NSRightArrowFunctionKey)
+            #expect(Self.close(view.mac.clipView.bounds.minX, x, 1e-6), "nothing to scroll sideways at \(width)")
+        }
+        view.zoomIn()
+        #expect(scrollView.hasHorizontalScroller)
+        view.zoomToFit()
+        #expect(!scrollView.hasHorizontalScroller)
+
+        let paged = try Harness(Self.sample(), layout: .paged)
+        let pagedScrollView = paged.view.mac.scrollView
+        #expect(!pagedScrollView.hasVerticalScroller && !pagedScrollView.hasHorizontalScroller)
+        paged.view.zoomIn()
+        paged.layOut()
+        #expect(pagedScrollView.hasVerticalScroller)
+    }
+
+    /// The selection over each paper, composited: clearly off the paper,
+    /// with the text under it still far from both. On light pages in a key
+    /// window, white paper turns exactly the system's highlight color.
+    @Test func selectionColorsStandOutOnLightAndNightPaper() throws {
+        func over(_ color: CGColor, _ base: CGFloat) throws -> CGFloat {
+            let c = try #require(color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent,
+                                                 options: nil)?.components)
+            let mixed = (0..<3).map { c[$0] * c[3] + base * (1 - c[3]) }
+            return 0.2126 * mixed[0] + 0.7152 * mixed[1] + 0.0722 * mixed[2]
+        }
+        // Night paper and ink as the night transform gives them.
+        let nightPaper: CGFloat = 25 / 255, nightInk: CGFloat = 230 / 255
+        for emphasized in [true, false] {
+            let light = DocumentView.selectionColor(night: false, emphasized: emphasized)
+            #expect(try 1 - over(light, 1) >= 0.12, "light paper, emphasized \(emphasized)")
+            #expect(try over(light, 1) - over(light, 0) >= 0.5, "black text, emphasized \(emphasized)")
+            let night = DocumentView.selectionColor(night: true, emphasized: emphasized)
+            #expect(try over(night, nightPaper) - nightPaper >= 0.15, "night paper, emphasized \(emphasized)")
+            #expect(try over(night, nightInk) - over(night, nightPaper) >= 0.35, "night text, emphasized \(emphasized)")
+        }
+        var system = NSColor.selectedTextBackgroundColor
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            system = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB) ?? system
+        }
+        let light = try #require(DocumentView.selectionColor(night: false, emphasized: true).components)
+        for (channel, value) in [system.redComponent, system.greenComponent, system.blueComponent].enumerated() {
+            #expect(abs(light[channel] * light[3] + 1 - light[3] - value) < 2 / 255, "channel \(channel)")
+        }
     }
 
     // MARK: - Accessibility
@@ -552,6 +815,85 @@ struct MacDocumentViewTests {
         #expect(Self.close(after.minY - before.minY, 40, 0.5), "\(before) \(after)")
         #expect(figures.accessibilityPerformPress())
         #expect(view.currentPageIndex > 0)
+    }
+
+    /// The elements stay while the pages on screen ± 1 do, so VoiceOver's
+    /// focus stays on them; a page's value is its text as soon as it loads.
+    @Test func accessibilityElementsStayWhileTheirPagesDo() async throws {
+        let harness = try Harness(Self.sample())
+        let view = harness.view
+        let content = view.mac.contentView
+        // Before the prefetch has loaded anything.
+        let elements = try #require(content.accessibilityChildren() as? [PageAccessibilityElement])
+        let page1 = try #require(elements.first { $0.accessibilityIdentifier() == "page.1" })
+        let figures = try #require(elements.first { $0.accessibilityIdentifier() == "link.1.1" })
+        _ = figures.accessibilityLabel()
+        let text = try await harness.text(onPage: 0)
+        #expect((page1.accessibilityValue() as? String) == text.string as String, "the loaded text, at once")
+
+        for _ in 0..<100 where view.document?.textIfLoaded(onPage: 1) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        func same() throws -> Bool {
+            let now = try #require(content.accessibilityChildren() as? [PageAccessibilityElement])
+            return now.count == elements.count && zip(now, elements).allSatisfy { $0 === $1 }
+        }
+        #expect(try same(), "text loaded")
+        try harness.key(125, NSDownArrowFunctionKey)
+        view.platformAccessibilityChanged()
+        #expect(try same(), "scrolled by a line")
+
+        view.go(toPage: 5, addsToHistory: false)
+        let moved = try #require(content.accessibilityChildren() as? [PageAccessibilityElement])
+        #expect(moved.contains { $0.accessibilityIdentifier() == "page.6" })
+        #expect(!moved.contains { $0 === page1 })
+    }
+
+    // MARK: - Memory
+
+    /// A memory warning empties the text cache; the pages on screen load
+    /// theirs again (cursor, Look Up, selection and accessibility need it).
+    @Test func visibleTextComesBackAfterAMemoryWarning() async throws {
+        let harness = try Harness(Self.sample())
+        let view = harness.view
+        let document = try #require(view.document)
+        for _ in 0..<100 where document.textIfLoaded(onPage: 0) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(document.textIfLoaded(onPage: 0) != nil)
+        view.releaseMemory()
+        #expect(document.textIfLoaded(onPage: 0) == nil, "trimmed")
+        for _ in 0..<100 where document.textIfLoaded(onPage: 0) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(document.textIfLoaded(onPage: 0) != nil)
+    }
+
+    /// Copying more pages than the text cache holds leaves the pages on
+    /// screen with their text.
+    @Test func aLongCopyKeepsTheTextOfThePagesOnScreen() async throws {
+        let pageCount = HayroDocument.textCacheLimit + 16
+        let harness = try Harness(TestPDF.text(pages: (1...pageCount).map { "Page \($0)" }))
+        let view = harness.view
+        let document = try #require(view.document)
+        let pasteboard = NSPasteboard(name: .init("NightPdfTests.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        view.mac.pasteboard = pasteboard
+        // The first prefetch is done.
+        for _ in 0..<100 where document.textIfLoaded(onPage: 1) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        view.mac.contentView.selectAll(nil)
+        view.mac.contentView.copy(nil)
+        for _ in 0..<200 where pasteboard.string(forType: .string) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(pasteboard.string(forType: .string)?.contains("Page \(pageCount)") == true)
+        for _ in 0..<100 where document.textIfLoaded(onPage: 0) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(document.textIfLoaded(onPage: 0) != nil)
     }
 
     // MARK: - The launch cases, drawn
@@ -589,21 +931,30 @@ struct MacDocumentViewTests {
         return (Int(shot.pixels[offset]), Int(shot.pixels[offset + 1]), Int(shot.pixels[offset + 2]))
     }
 
-    /// Continuous light and dark, two-up dark, paged dark, and a selection
-    /// on a dark page: paper, night paper and canvas where they belong, and
-    /// the selection lifting the night paper with the text under it still
-    /// standing out. (The offscreen window is never key, so the selection
-    /// has the unemphasized color.)
-    @Test(arguments: ["continuous-light", "continuous-dark", "twoUp-dark", "paged-dark", "selection-dark"])
+    /// Continuous light and dark, two-up dark, paged dark, a selection on a
+    /// dark and on a light page, and pages against the system appearance:
+    /// paper, night paper and canvas where they belong (the canvas between
+    /// pages follows the pages, not the system), and the selection standing
+    /// out from the paper with the text under it still readable. (The
+    /// offscreen window is never key, so the selection has its unemphasized
+    /// color.)
+    @Test(arguments: ["continuous-light", "continuous-dark", "twoUp-dark", "paged-dark", "selection-dark",
+                      "selection-light", "continuous-dark-lightSystem", "continuous-light-darkSystem"])
     func launchCasesDrawTheirColors(_ name: String) async throws {
-        let dark = name.hasSuffix("dark")
+        let parts = name.split(separator: "-")
+        let dark = parts[1] == "dark"
+        let darkSystem = parts.count > 2 ? parts[2] == "darkSystem" : dark
         let mode: PageLayout = name.hasPrefix("twoUp") ? .twoUp : name.hasPrefix("paged") ? .paged : .continuous
         let harness = try Harness(Self.sample(), size: CGSize(width: 820, height: 840), layout: mode) { view in
             view.invertsPages = dark
         }
-        harness.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        harness.window.appearance = NSAppearance(named: darkSystem ? .darkAqua : .aqua)
         harness.layOut()
         let view = harness.view
+        if mode == .continuous {
+            // Page 2 at the top, under the gap that separates it from page 1.
+            view.go(toPage: 1, addsToHistory: false)
+        }
         if name.hasPrefix("selection") {
             view.go(toPage: 1, addsToHistory: false)
             _ = try await harness.text(onPage: 1)
@@ -618,33 +969,50 @@ struct MacDocumentViewTests {
         let shot = try Self.snapshot(harness, name: name)
 
         let paper = Self.pixel(shot, top.minX + 10, top.midY)
-        // Beside the page where there is room, else in the margin above it.
+        // Beside the page where there is room, else in the gap or margin above it.
         let canvas = top.minX > 5 ? Self.pixel(shot, top.minX - 3, top.midY) : Self.pixel(shot, top.midX, top.minY - 3)
         if dark {
             #expect(paper.0 < 40 && paper.1 < 40 && paper.2 < 40, "night paper \(paper)")
             #expect(canvas.0 < 10 && canvas.1 < 10 && canvas.2 < 10, "black canvas \(canvas)")
         } else {
             #expect(paper.0 > 245 && paper.1 > 245 && paper.2 > 245, "paper \(paper)")
+            #expect(canvas.0 > 225 && canvas.1 > 225 && canvas.2 > 225, "light canvas \(canvas)")
         }
-        if name.hasPrefix("selection") {
-            let text = try await harness.text(onPage: 1)
-            let quad = try #require(text.quads(for: text.string.range(of: "adipiscing vitae")).first)
+        guard name.hasPrefix("selection") else { return }
+        let text = try await harness.text(onPage: 1)
+        let quad = try #require(text.quads(for: text.string.range(of: "adipiscing vitae")).first)
+        let origin = try harness.viewport.documentPoint(CGPoint(x: quad.bounds.minX, y: quad.bounds.maxY), page: 1)
+        let end = try harness.viewport.documentPoint(CGPoint(x: quad.bounds.maxX, y: quad.bounds.minY), page: 1)
+        let a = view.mac.contentView.convert(origin, to: view), b = view.mac.contentView.convert(end, to: view)
+        let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+        let box = view.isFlipped ? rect : CGRect(x: rect.minX, y: view.bounds.height - rect.maxY,
+                                                 width: rect.width, height: rect.height)
+        let paperSum = paper.0 + paper.1 + paper.2
+        // As drawn in the (never key) window, then in a key window's colors.
+        for emphasized in [false, true] {
+            let selected: (pixels: [UInt8], width: Int)
+            if emphasized {
+                let color = DocumentView.selectionColor(night: dark, emphasized: true)
+                view.livePageLayers.values.forEach { $0.selection.fillColor = color }
+                selected = try Self.snapshot(harness, name: name + "-key")
+            } else {
+                selected = shot
+            }
             var darkest = 765, brightest = 0
-            let origin = try harness.viewport.documentPoint(CGPoint(x: quad.bounds.minX, y: quad.bounds.maxY), page: 1)
-            let end = try harness.viewport.documentPoint(CGPoint(x: quad.bounds.maxX, y: quad.bounds.minY), page: 1)
-            let a = view.mac.contentView.convert(origin, to: view), b = view.mac.contentView.convert(end, to: view)
-            let rect = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
-            let box = view.isFlipped ? rect : CGRect(x: rect.minX, y: view.bounds.height - rect.maxY,
-                                                     width: rect.width, height: rect.height)
             for y in stride(from: box.minY + 1, to: box.maxY - 1, by: 0.5) {
                 for x in stride(from: box.minX + 1, to: box.maxX - 1, by: 0.5) {
-                    let p = Self.pixel(shot, x, y)
+                    let p = Self.pixel(selected, x, y)
                     darkest = min(darkest, p.0 + p.1 + p.2)
                     brightest = max(brightest, p.0 + p.1 + p.2)
                 }
             }
-            #expect(darkest > paper.0 + paper.1 + paper.2 + 15, "the selection lifts the paper: \(darkest)")
-            #expect(brightest > darkest + 150, "the text stands out: \(darkest)…\(brightest)")
+            if dark {
+                #expect(darkest > paperSum + 90, "the selection lifts the paper: \(darkest) over \(paperSum)")
+                #expect(brightest > darkest + 150, "the text stands out: \(darkest)…\(brightest)")
+            } else {
+                #expect(brightest < paperSum - 60, "the selection tints the paper: \(brightest) under \(paperSum)")
+                #expect(brightest > darkest + 300, "the text stands out: \(darkest)…\(brightest)")
+            }
         }
     }
 
@@ -683,6 +1051,38 @@ struct MacDocumentViewTests {
         #expect(darkPixels > 1000)
     }
 
+    /// A print sheet up in one window doesn't stop Print in another; a
+    /// second Print in the same window is ignored.
+    @Test func printSheetsArePerWindow() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "print-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let info = NSPrintInfo(dictionary: [.jobSavingURL: url])
+        info.jobDisposition = .save
+        // Far off every screen, never shown.
+        let windows = (0..<2).map { index in
+            let window = NSWindow(contentRect: CGRect(x: -30000 - 1000 * index, y: -30000, width: 600, height: 400),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }
+        let data = try Self.sample()
+        MacPrinting.print(data: data, jobName: "A", window: windows[0], printInfo: info)
+        let first = try #require(windows[0].attachedSheet)
+        MacPrinting.print(data: data, jobName: "B", window: windows[1], printInfo: info)
+        let second = try #require(windows[1].attachedSheet, "the other window prints")
+        MacPrinting.print(data: data, jobName: "A again", window: windows[0], printInfo: info)
+        #expect(windows[0].attachedSheet === first && windows[0].sheets.count == 1)
+
+        for (window, sheet) in zip(windows, [first, second]) {
+            window.endSheet(sheet, returnCode: .cancel)
+        }
+        for _ in 0..<100 where windows.contains(where: MacPrinting.isPrinting(in:)) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!windows.contains(where: MacPrinting.isPrinting(in:)))
+        #expect(!FileManager.default.fileExists(atPath: url.path()), "cancelled, nothing printed")
+    }
+
     static let square = "1 0 0 rg 0 0 100 100 re f"
 
     @Test func pagesWithAnnotationsPrintFromHayro() throws {
@@ -690,7 +1090,7 @@ struct MacDocumentViewTests {
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
-            "<< /Type /Annot /Subtype /Square /Rect [50 50 150 150] /AP << /N 5 0 R >> >>",
+            "<< /Type /Annot /Subtype /Square /Rect [50 50 150 150] /F 4 /AP << /N 5 0 R >> >>",
             "<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Length \(Self.square.utf8.count) >>\nstream\n\(Self.square)\nendstream",
         ])
         let pdf = try #require(CGDataProvider(data: annotated as CFData).flatMap(CGPDFDocument.init))
@@ -699,6 +1099,17 @@ struct MacDocumentViewTests {
         let sample = try #require(CGDataProvider(data: try Self.sample() as CFData).flatMap(CGPDFDocument.init))
         let samplePage = try #require(sample.page(at: 1))
         #expect(!PrintPagesView.hasAnnotations(samplePage), "links only")
+        // Only annotations with the Print flag print; Hidden ones never do.
+        for (flags, prints) in [(0, false), (2 | 4, false), (32, false), (32 | 4, true)] {
+            let data = TestPDF.make(objects: [
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
+                "<< /Type /Annot /Subtype /Square /Rect [50 50 150 150] /F \(flags) >>",
+            ])
+            let page = try #require(CGDataProvider(data: data as CFData).flatMap(CGPDFDocument.init)?.page(at: 1))
+            #expect(PrintPagesView.hasAnnotations(page) == prints, "/F \(flags)")
+        }
 
         let url = FileManager.default.temporaryDirectory.appending(path: "print-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: url) }
