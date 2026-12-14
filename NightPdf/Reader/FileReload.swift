@@ -6,25 +6,36 @@
 import Foundation
 
 /// When a watched file changes, what to reload the reader with: the file
-/// once the tool rewriting it has finished.
+/// once the tool rewriting it has finished, opened.
 ///
 /// The core opens what it can of a cut-off PDF, so a file read mid-write can
 /// open, with blank pages and no outline. A file whose size or date is still
-/// changing isn't read; one that doesn't end with the PDF end marker, or
-/// that has fewer pages than the reader shows, is taken for unfinished and
-/// read again when it changes. If it then stays as it is for `patience`,
-/// it is what the tool wrote, and it is taken if it opens.
+/// changing isn't read. One that doesn't end with the PDF end marker is
+/// unfinished: it never replaces a document the reader shows, which stays
+/// until the file changes again. A whole file with fewer pages than the
+/// reader shows may still be growing, and is taken once it has stayed as it
+/// is for `patience`; so is an unfinished one when the reader shows nothing.
+///
+/// Runs off the main actor, all of it: the read is coordinated, and the
+/// coordinator first asks the file's presenters to save, among them the
+/// reader's own document, which saves on the main thread.
 nonisolated enum FileReload {
     static let patience: Duration = .seconds(2)
 
-    /// The file's contents once settled, or nil if they don't open, the file
-    /// is gone, or the task was cancelled. `pageCount` is the open
-    /// document's.
-    static func settledContents(of url: URL, pageCount: Int) async -> Data? {
+    /// A file's contents and the document they open as.
+    struct Contents: Sendable {
+        let data: Data
+        let document: HayroDocument
+    }
+
+    /// The file's contents once settled, or nil if they don't open or are
+    /// unfinished, the file is gone, or the task was cancelled. `pageCount`
+    /// is the open document's, 0 when the reader shows none.
+    @concurrent static func settledContents(of url: URL, pageCount: Int) async -> Contents? {
         var stamp = stamp(of: url)
         var stillSince = ContinuousClock.now
         var checked: Stamp?
-        var openable: Data?
+        var openable: Contents?
         while !Task.isCancelled {
             try? await Task.sleep(for: FileWatcher.settleDelay)
             let now = Self.stamp(of: url)
@@ -37,9 +48,11 @@ nonisolated enum FileReload {
             if checked != stamp {
                 checked = stamp
                 openable = nil
-                if let data = read(url), let pages = HayroDocument.pageCount(of: data) {
-                    if pages >= pageCount && isWhole(data) { return data }
-                    openable = data
+                if let data = await read(url), isWhole(data) || pageCount == 0,
+                   let document = try? HayroDocument(data: data), document.pageCount > 0 {
+                    let contents = Contents(data: data, document: document)
+                    if isWhole(data) && document.pageCount >= pageCount { return contents }
+                    openable = contents
                 }
             }
             if ContinuousClock.now - stillSince >= patience { return openable }
@@ -59,12 +72,31 @@ nonisolated enum FileReload {
         return Stamp(date: date, size: size)
     }
 
-    private static func read(_ url: URL) -> Data? {
-        var data: Data?
-        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: nil) { url in
-            data = try? Data(contentsOf: url, options: .mappedIfSafe)
+    private static let readQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "NightPdf.FileReload"
+        return queue
+    }()
+
+    /// Reads the file as a coordinated reader, so a writer that coordinates
+    /// (a sync client, another app) is done first. Doesn't wait on a thread
+    /// for the file's presenters, and gives up when the task is cancelled.
+    /// The bytes are copied, not mapped: a tool that cuts the file short in
+    /// place would pull mapped pages out from under the reader.
+    @concurrent private static func read(_ url: URL) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        // The coordinator's calls may come from any thread.
+        nonisolated(unsafe) let coordinator = NSFileCoordinator(filePresenter: nil)
+        let intent = NSFileAccessIntent.readingIntent(with: url)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                coordinator.coordinate(with: [intent], queue: readQueue) { error in
+                    continuation.resume(returning: error == nil ? try? Data(contentsOf: intent.url) : nil)
+                }
+            }
+        } onCancel: {
+            coordinator.cancel()
         }
-        return data
     }
 
     /// A PDF ends with `%%EOF`, which readers look for in the last 1 KB.

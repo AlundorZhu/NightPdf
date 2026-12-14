@@ -55,16 +55,13 @@ final class ReaderModel {
 
     static let returnStackLimit = 50
 
-    /// `zoom` is a scale the reader chose in an earlier reader of the same
-    /// file, nil for fit to width.
-    init(data: Data, fileURL: URL?, zoom: CGFloat? = nil) {
+    /// `document` is `data` opened (off the main actor), nil if it doesn't
+    /// open. `zoom` is a scale the reader chose in an earlier reader of the
+    /// same file, nil for fit to width.
+    init(data: Data, document: HayroDocument?, fileURL: URL?, zoom: CGFloat? = nil) {
         self.data = data
         self.fileURL = fileURL
         restoreZoom = zoom
-        // Damaged, password-protected and empty files all show as unopenable.
-        let document = Signposts.signposter.withIntervalSignpost("Load Document") {
-            try? HayroDocument(data: data)
-        }
         self.document = document
         search = document.map { DocumentSearch(document: $0) }
         guard let document else { return }
@@ -81,6 +78,11 @@ final class ReaderModel {
             currentPageIndex = min(max(position.pageIndex, 0), pageCount - 1)
             restorePoint = position.pageIndex == currentPageIndex ? position.point : nil
         }
+    }
+
+    /// Opens `data` on the caller's thread (tests).
+    convenience init(data: Data, fileURL: URL?, zoom: CGFloat? = nil) {
+        self.init(data: data, document: try? HayroDocument(data: data), fileURL: fileURL, zoom: zoom)
     }
 
     /// Hands the document to a new view and reopens it where the reader left
@@ -193,9 +195,9 @@ final class ReaderModel {
 
     /// A reader for the file's new contents, opening where this one is, at
     /// the same zoom. This one is closed.
-    func reopened(with data: Data, fileURL: URL?) -> ReaderModel {
+    func reopened(with data: Data, document: HayroDocument?, fileURL: URL?) -> ReaderModel {
         close()
-        return ReaderModel(data: data, fileURL: fileURL, zoom: chosenZoom)
+        return ReaderModel(data: data, document: document, fileURL: fileURL, zoom: chosenZoom)
     }
 
     /// The view is about to make a jump that belongs in the history: keep

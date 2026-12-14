@@ -106,7 +106,8 @@ final class DocumentSearch {
     @ObservationIgnored let strings = PageStrings()
     /// Nil once closed.
     @ObservationIgnored private var document: HayroDocument?
-    @ObservationIgnored private var firstPage = 0
+    /// The page the search started at.
+    @ObservationIgnored private(set) var firstPage = 0
     /// A search ran since the last `end()`, so there are page texts to let go of.
     @ObservationIgnored private var hasSearched = false
     @ObservationIgnored private var findTask: Task<Void, Never>?

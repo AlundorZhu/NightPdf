@@ -3,6 +3,7 @@
 //  NightPdf
 //
 
+import os
 import SwiftUI
 
 struct ReaderView: View {
@@ -12,6 +13,8 @@ struct ReaderView: View {
     @State private var model: ReaderModel?
     /// Identifies the contents `model` was built from.
     @State private var loadedContents: ContentsFingerprint?
+    /// Opening the contents DocumentGroup handed over, off the main actor.
+    @State private var opening: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -37,14 +40,19 @@ struct ReaderView: View {
             load(data)
         }
         // It doesn't hear of a file rewritten by a tool, like a LaTeX build,
-        // so watch the file as well.
+        // so watch the file as well. The file is read and opened off the
+        // main actor; closing the reader cancels it.
         .task(id: fileURL) {
             guard let fileURL else { return }
             for await _ in FileWatcher.changes(at: fileURL) {
                 let pageCount = model?.document?.pageCount ?? 0
-                guard let data = await FileReload.settledContents(of: fileURL, pageCount: pageCount),
+                guard let reload = await FileReload.settledContents(of: fileURL, pageCount: pageCount),
                       !Task.isCancelled else { continue }
-                load(data)
+                let contents = ContentsFingerprint(reload.data)
+                guard contents != loadedContents else { continue }
+                loadedContents = contents
+                opening?.cancel()
+                show(reload.data, document: reload.document)
             }
         }
         // Renamed or moved while open.
@@ -57,19 +65,39 @@ struct ReaderView: View {
             load(data)
         }
         .onDisappear {
+            opening?.cancel()
+            opening = nil
             model?.close()
             model = nil
             loadedContents = nil
         }
     }
 
-    /// Shows `data`, unless it's what's already showing. The new reader opens
-    /// where the old one was, at the same zoom.
+    /// Opens `data` off the main actor and shows it, unless it's what's
+    /// already showing.
     private func load(_ data: Data) {
         let contents = ContentsFingerprint(data)
         guard contents != loadedContents else { return }
         loadedContents = contents
-        model = model?.reopened(with: data, fileURL: fileURL) ?? ReaderModel(data: data, fileURL: fileURL)
+        opening?.cancel()
+        opening = Task {
+            let document = await Self.open(data)
+            guard !Task.isCancelled else { return }
+            show(data, document: document)
+        }
+    }
+
+    /// The new reader opens where the old one was, at the same zoom.
+    private func show(_ data: Data, document: HayroDocument?) {
+        model = model?.reopened(with: data, document: document, fileURL: fileURL)
+            ?? ReaderModel(data: data, document: document, fileURL: fileURL)
+    }
+
+    /// Damaged, password-protected and empty files all open as nil.
+    @concurrent private static func open(_ data: Data) async -> HayroDocument? {
+        Signposts.signposter.withIntervalSignpost("Load Document") {
+            try? HayroDocument(data: data)
+        }
     }
 }
 

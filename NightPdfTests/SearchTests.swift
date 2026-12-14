@@ -114,7 +114,7 @@ nonisolated struct SearchCapTests {
 }
 
 /// The results list's pages: around the current match, and more before or
-/// after on request, about `rowLimit` matches at a time.
+/// after on request, about `rowLimit` rows at a time.
 @MainActor
 @Suite struct SearchResultsListTests {
     @Test func listsPagesAroundTheCurrentMatch() {
@@ -128,5 +128,108 @@ nonisolated struct SearchCapTests {
         let later = SearchResultsView.extend(around, in: pages, before: false)
         #expect(later.lowerBound == around.lowerBound && later.upperBound > around.upperBound)
         #expect(SearchResultsView.extend(0..<1, in: Array(pages.prefix(3)), before: nil) == 0..<3, "a short list is whole")
+    }
+
+    /// The pages with matches as a scan from `firstPage` has found them
+    /// after `steps` pages, in page order, as `DocumentSearch.resultsPages`
+    /// gives them. `matches(page)` is the number of matches on a page.
+    private static func found(steps: Int, of pageCount: Int, from firstPage: Int,
+                              matches: (Int) -> Int) -> [DocumentSearch.ResultsPage] {
+        var pages: [DocumentSearch.ResultsPage] = []
+        var first = 0
+        for step in 0..<steps {
+            let page = (firstPage + step) % pageCount
+            guard matches(page) > 0 else { continue }
+            pages.append(DocumentSearch.ResultsPage(pageIndex: page, first: first, count: matches(page)))
+            first += matches(page)
+        }
+        return pages.sorted { $0.pageIndex < $1.pageIndex }
+    }
+
+    /// QM3: the list opened while the scan runs, at any point of it, keeps
+    /// the pages above the current match as they are while the rest of the
+    /// scan comes in, wrapped pages included (they used to be pushed in above
+    /// it), takes in later pages below it up to about `rowLimit` rows, and
+    /// once the scan is over offers the earlier pages.
+    @Test func aListOpenedDuringTheScanKeepsThePagesAboveTheCurrentMatch() throws {
+        let pageCount = 2_000, firstPage = 1_000, chunk = 50
+        let matches = { (page: Int) in page % 7 == 0 ? 0 : 1 + page % 3 }
+        // The current match: the first (on the reader's page), and one on a
+        // wrapped page, once found.
+        for currentPage in [firstPage, 150] {
+            for opened in stride(from: chunk, through: pageCount, by: chunk) {
+                let atOpening = Self.found(steps: opened, of: pageCount, from: firstPage, matches: matches)
+                guard let currentRun = atOpening.first(where: { $0.pageIndex == currentPage }) else { continue }
+                let current = currentRun.first
+                var window = try #require(SearchResultsList.window(around: current, in: atOpening, firstPage: firstPage,
+                                                                   isFinding: opened < pageCount))
+                var above: [Int]?
+                for steps in stride(from: opened, through: pageCount, by: chunk) {
+                    let isFinding = steps < pageCount
+                    let all = Self.found(steps: steps, of: pageCount, from: firstPage, matches: matches)
+                    let listed = SearchResultsList.listed(window, in: all, firstPage: firstPage, isFinding: isFinding)
+                    window = listed.window
+                    let pages = all[listed.range]
+                    let shown = pages.map(\.pageIndex)
+                    let place = try #require(shown.firstIndex(of: currentPage), "opened at \(opened), \(steps) searched")
+                    let before = Array(shown[...place])
+                    if above == nil { above = before }
+                    #expect(before == above, "nothing comes in above the current match: opened at \(opened), \(steps) searched")
+                    let rows = pages.reduce(0) { $0 + $1.count + 1 }
+                    #expect(rows <= SearchResultsView.rowLimit + 2 * 4, "\(rows) rows: about the limit, give or take a page")
+                    if !isFinding {
+                        #expect(window.last != nil, "closed once the scan is over")
+                        let hasEarlier = listed.range.lowerBound > listed.segment.lowerBound
+                        #expect(hasEarlier == (shown.first != all.first?.pageIndex))
+                    }
+                }
+            }
+        }
+    }
+
+    /// A list opened once the scan is over has pages on both sides of the
+    /// current match, about `rowLimit` rows; Show Earlier and Show Later add
+    /// to it and keep what was listed.
+    @Test func aListAfterTheScanGrowsBothWays() throws {
+        let all = Self.found(steps: 2_000, of: 2_000, from: 1_000, matches: { _ in 50 })
+        let current = try #require(all.first { $0.pageIndex == 500 }).first
+        let window = try #require(SearchResultsList.window(around: current, in: all, firstPage: 1_000, isFinding: false))
+        let listed = SearchResultsList.listed(window, in: all, firstPage: 1_000, isFinding: false)
+        let shown = all[listed.range].map(\.pageIndex)
+        #expect(shown.first! < 500 && shown.last! > 500 && shown == Array(shown.first!...shown.last!))
+        #expect(shown.count <= SearchResultsView.rowLimit / 50 + 2)
+        let earlier = SearchResultsView.extend(listed.range, in: all[listed.segment], before: true)
+        #expect(earlier.lowerBound < listed.range.lowerBound && earlier.upperBound == listed.range.upperBound)
+    }
+
+    /// QM4: a list open during a scan takes in what the scan found a few
+    /// times a second, not with every batch, and stays about `rowLimit` rows.
+    @Test func aListTakesInAScanAFewTimesASecond() async throws {
+        let line = Array(repeating: "night", count: 5).joined(separator: " ")
+        let document = try HayroDocument(data: TestPDF.text(pages: Array(repeating: line, count: 1_200)))
+        let search = DocumentSearch(document: document)
+        search.startPage = { 799 }
+        search.begin()
+        search.query = "night"
+        search.submit()
+        let list = SearchResultsList(search: search)
+        let start = ContinuousClock.now
+        await list.follow()
+        let elapsed = ContinuousClock.now - start
+        #expect(!search.isFinding && search.count == 6_000)
+        #expect(list.refreshes <= Int(elapsed / SearchResultsList.interval) + 2,
+                "\(list.refreshes) looks at the search in \(elapsed) of scanning")
+        let rows = list.pages.reduce(0) { $0 + $1.results.count + 1 }
+        let most = list.pages.map(\.results.count).max() ?? 0
+        #expect(rows > 0 && rows <= SearchResultsView.rowLimit + 2 * (most + 1),
+                "\(rows) rows on pages \(list.pages.first?.pageIndex ?? -1)...\(list.pages.last?.pageIndex ?? -1)")
+        #expect(list.pages.contains { $0.pageIndex == 799 })
+        #expect(list.pages.flatMap(\.results).allSatisfy { search.result(at: $0.id) == $0 })
+
+        let first = try #require(list.pages.first?.pageIndex)
+        #expect(list.hasEarlier && list.showsEarlierRow)
+        list.showEarlier()
+        #expect(list.pages.first!.pageIndex < first && list.pages.contains { $0.pageIndex == first })
+        search.end()
     }
 }

@@ -191,7 +191,7 @@ struct ReaderModelTests {
             oldSearch.query = "the"
             oldSearch.submit()
             #expect(oldSearch.isFinding)
-            let reloaded = old.reopened(with: try TestPDF.sample(), fileURL: Self.fileURL)
+            let reloaded = old.reopened(with: try TestPDF.sample(), document: try HayroDocument(data: TestPDF.sample()), fileURL: Self.fileURL)
             #expect(!oldSearch.isFinding && old.document == nil)
             #expect(reloaded.currentPageIndex == 3)
             reloaded.close()
@@ -219,7 +219,7 @@ struct ReaderModelTests {
             #expect(spot.pageIndex == 4)
 
             // Nothing saved yet but the 1 s debounce: the reload saves first.
-            let second = first.reopened(with: data, fileURL: Self.fileURL)
+            let second = first.reopened(with: data, document: try HayroDocument(data: data), fileURL: Self.fileURL)
             let secondHarness = try Harness(data) { second.attach($0, layout: .continuous) }
             let secondView = secondHarness.view
             #expect(!second.isRestoring, "restored on the first layout")
@@ -230,7 +230,7 @@ struct ReaderModelTests {
 
             second.zoomToFit()
             #expect(second.chosenZoom == nil)
-            let third = second.reopened(with: data, fileURL: Self.fileURL)
+            let third = second.reopened(with: data, document: try HayroDocument(data: data), fileURL: Self.fileURL)
             let thirdHarness = try Harness(data) { third.attach($0, layout: .continuous) }
             let thirdFit = try thirdHarness.fit()
             #expect(thirdHarness.view.autoScales && abs(thirdHarness.view.zoom - thirdFit) < 1e-6)
