@@ -28,7 +28,7 @@ fn peak_rss() -> u64 {
 #[test]
 fn many_scales_do_not_grow_the_glyph_cache_without_bound() {
     let doc = open(sample()).unwrap();
-    // Unbounded, one cache over these 400 scales peaked at 868 MB (02 §4). Plain (iOS) and
+    // Unbounded, one cache over these 400 scales peaked at 868 MB. Plain (iOS) and
     // emboldened (Mac) glyphs, one worker each, as in the apps.
     for flags in [0, RENDER_EMBOLDEN] {
         let w = doc.worker();

@@ -1,5 +1,5 @@
 //
-//  Reader2Tests.swift
+//  ReloadAndResultsTests.swift
 //  NightPdfUITests
 //
 //  The open file rewritten on disk by another tool, and the results list
@@ -11,7 +11,7 @@
 
 import XCTest
 
-final class Reader2Tests: XCTestCase {
+final class ReloadAndResultsTests: XCTestCase {
     private var app: XCUIApplication!
     /// Whether the test made the copy of large.pdf it rewrites.
     private var madeReloadFile = false
@@ -155,7 +155,7 @@ final class Reader2Tests: XCTestCase {
     /// Writes `data` over the test's file in place, the way a slow tool does.
     private static func overwrite(with data: Data) throws {
         let file = try documentsFolder().appending(path: reloadName)
-        print("Reader2Tests: writing \(data.count) bytes to \(file.path)")
+        print("ReloadAndResultsTests: writing \(data.count) bytes to \(file.path)")
         let handle = try FileHandle(forWritingTo: file)
         try handle.truncate(atOffset: 0)
         try handle.write(contentsOf: data)

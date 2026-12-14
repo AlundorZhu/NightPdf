@@ -2,12 +2,11 @@
 //! selection UI needs (hit, word, line, rects).
 //!
 //! Coordinates are PDF user space (unrotated, y up, not crop-relative): the page is interpreted
-//! with an identity initial transform. That is the space PDFKit's `PDFPage` uses.
+//! with an identity initial transform.
 //!
 //! The rules (line grouping, spaces, ligatures, RTL, whitespace collapse, dropping unmapped
-//! glyphs) were tuned until `string` equalled PDFKit's `page.string` on sample.pdf and all of
-//! large.pdf (tests/text.rs keeps that true). On top of that, whitespace at either end of a line
-//! is dropped, so search can read each line break as one space.
+//! glyphs) are pinned by tests/text.rs on sample.pdf and large.pdf. Whitespace at either end of
+//! a line is dropped, so search can read each line break as one space.
 
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::{BfString, WritingMode};
@@ -68,7 +67,7 @@ impl<'a> Device<'a> for Collector {
         let vertical = matches!(run.writing_mode(), WritingMode::Vertical);
 
         for g in glyphs {
-            // PDFKit leaves out glyphs it cannot map to Unicode.
+            // Glyphs that cannot be mapped to Unicode are left out.
             let text: String = match g.as_unicode() {
                 Some(BfString::Char(c)) => c.to_string(),
                 Some(BfString::String(s)) => s,
@@ -120,7 +119,7 @@ impl<'a> Device<'a> for Collector {
 }
 
 fn collect_glyphs<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> Vec<RawGlyph> {
-    // Annotation appearance streams are not page text (PDFKit's page.string skips them too).
+    // Annotation appearance streams are not page text.
     let settings = InterpreterSettings { render_content: RenderContent::PAGE, ..Default::default() };
     let bbox = page.media_box();
     let mut ctx = Context::new(Affine::IDENTITY, Rect::new(bbox.x0, bbox.y0, bbox.x1, bbox.y1), cache, page.xref(), settings);
@@ -148,7 +147,7 @@ struct Item {
 
 pub fn extract_page<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> TextPage {
     let mut glyphs = collect_glyphs(page, cache);
-    // Like PDFKit, drop text whose centre lies outside the visible (crop ∩ media) box.
+    // Drop text whose centre lies outside the visible (crop ∩ media) box.
     let crop = page.intersected_crop_box();
     glyphs.retain(|g| {
         let b = quad_bounds(&g.quad);
@@ -172,7 +171,7 @@ fn lerp(a: Point, b: Point, t: f64) -> Point {
     Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-/// Latin presentation-form ligatures, expanded the way PDFKit's text does.
+/// Latin presentation-form ligatures, expanded to their letters.
 fn expand_ligature(c: char) -> Option<&'static str> {
     Some(match c {
         '\u{FB00}' => "ff",
@@ -257,7 +256,7 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
                     lerp(g.quad[3], g.quad[2], t0),
                 ];
                 if c.is_whitespace() {
-                    // PDFKit turns tabs into spaces and a run of whitespace into one space.
+                    // Tabs become spaces and a run of whitespace one space.
                     if let Some(last) = items.last_mut()
                         && last.line == line
                         && last.ch == ' '
@@ -292,7 +291,7 @@ fn is_rtl(c: char) -> bool {
 }
 
 /// Producers draw right-to-left scripts in visual order. Turn each RTL run within a line back
-/// into logical order, as PDFKit reports it; spaces and punctuation between RTL chars belong
+/// into logical order; spaces and punctuation between RTL chars belong
 /// to the run.
 fn reorder_rtl(items: &mut [Item]) {
     if !items.iter().any(|i| is_rtl(i.ch)) {
