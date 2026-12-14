@@ -4,7 +4,9 @@ use crate::pattern::Pattern;
 use crate::util::hash128;
 use crate::x_object::ImageXObject;
 use crate::x_object::soft_mask::SoftMask;
+use hayro_syntax::Filter;
 use hayro_syntax::object::Stream;
+use hayro_syntax::object::dict::keys::{BITS_PER_COMPONENT, BPC};
 use kurbo::{Affine, BezPath, Cap, Join};
 use smallvec::{SmallVec, smallvec};
 
@@ -82,6 +84,22 @@ impl RasterImage<'_> {
     /// Return the underlying image stream.
     pub fn stream(&self) -> &Stream<'_> {
         self.0.stream()
+    }
+
+    /// Bits per component as the image dictionary gives them. Without the entry: 1 for the
+    /// bilevel filters (CCITTFaxDecode, JBIG2Decode), else 8 (JPXDecode keeps it in the codestream).
+    pub fn bits_per_component(&self) -> u8 {
+        let stream = self.0.stream();
+        let dict = stream.dict();
+        dict.get::<u8>(BPC)
+            .or_else(|| dict.get::<u8>(BITS_PER_COMPONENT))
+            .unwrap_or_else(|| {
+                let bilevel = stream
+                    .filters()
+                    .iter()
+                    .any(|f| matches!(f, Filter::CcittFaxDecode | Filter::Jbig2Decode));
+                if bilevel { 1 } else { 8 }
+            })
     }
 
     // Hidden: clients should use the dimensions of the decoded data.

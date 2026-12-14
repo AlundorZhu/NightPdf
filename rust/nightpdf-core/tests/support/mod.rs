@@ -2,6 +2,7 @@
 //! and workers on the calling thread, which render with any `RENDER_*` flags.
 #![allow(dead_code, unused_imports)]
 
+pub mod images;
 pub mod pdf;
 
 use std::cell::RefCell;

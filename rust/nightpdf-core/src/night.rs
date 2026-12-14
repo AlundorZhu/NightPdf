@@ -164,3 +164,44 @@ pub fn apply_hybrid(px: &mut [u8]) {
         p[..3].copy_from_slice(&o);
     }
 }
+
+/// Night mode that keeps images: `cover` (premultiplied RGBA8, the same size as `px`) is where
+/// hayro painted them. Where its alpha is 0 a pixel gets `apply_hybrid`, where it is 255 the
+/// pixel is kept, in between `orig·a + night(orig)·(1 − a)`. Runs of uncovered 8-pixel chunks go
+/// through `apply_hybrid` as they are, so they come out byte for byte the same; fully covered
+/// chunks are skipped.
+pub fn apply_hybrid_masked(px: &mut [u8], cover: &[u8]) {
+    const CHUNK: usize = 4 * 8;
+    assert_eq!(px.len(), cover.len());
+    let whole = px.len() / CHUNK * CHUNK;
+    let covered = |at: usize| (0..8).fold(0u8, |m, i| m | cover[at + 4 * i + 3]);
+    let full = |at: usize| (0..8).all(|i| cover[at + 4 * i + 3] == 255);
+    let mut at = 0;
+    while at < whole {
+        let start = at;
+        while at < whole && covered(at) == 0 {
+            at += CHUNK;
+        }
+        if at > start {
+            apply_hybrid(&mut px[start..at]);
+            continue;
+        }
+        if !full(at) {
+            let mut orig = [0u8; CHUNK];
+            orig.copy_from_slice(&px[at..at + CHUNK]);
+            apply_hybrid(&mut px[at..at + CHUNK]);
+            for i in 0..CHUNK {
+                let a = cover[at + i / 4 * 4 + 3] as u32;
+                px[at + i] = ((orig[i] as u32 * a + px[at + i] as u32 * (255 - a) + 127) / 255) as u8;
+            }
+        }
+        at += CHUNK;
+    }
+    for (p, c) in px[whole..].chunks_exact_mut(4).zip(cover[whole..].chunks_exact(4)) {
+        let a = c[3] as u32;
+        let o = night_pixel_fast(p[0], p[1], p[2]);
+        for i in 0..3 {
+            p[i] = ((p[i] as u32 * a + o[i] as u32 * (255 - a) + 127) / 255) as u8;
+        }
+    }
+}

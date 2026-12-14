@@ -41,7 +41,7 @@ use hayro_interpret::font::{GlyphRun, HintingCache};
 use hayro_interpret::hayro_syntax::Pdf;
 use hayro_interpret::hayro_syntax::page::Page;
 use hayro_interpret::util::{RectExt, TransformExt};
-use hayro_interpret::{BlendMode, Context, DrawMode, DrawProps, ImageDrawProps, SoftMask};
+use hayro_interpret::{BlendMode, CacheKey, Context, DrawMode, DrawProps, ImageDrawProps, SoftMask};
 use hayro_interpret::{ClipPath, interpret_page};
 use kurbo::{Affine, BezPath, Rect};
 use pic_scale::Scaler;
@@ -111,6 +111,26 @@ pub(crate) struct Renderer<'a> {
     pub(crate) inside_pattern: bool,
     pub(crate) soft_mask_cache: FxHashMap<u128, Mask>,
     pub(crate) in_type3_glyph: bool,
+    /// Only on the page's own renderer, when `RenderSettings::image_coverage` is set.
+    pub(crate) coverage: Option<ImageCoverage>,
+}
+
+/// Where kept images were painted (see `RenderSettings::image_coverage`).
+#[derive(Default)]
+pub(crate) struct ImageCoverage {
+    /// Tile-sized; made at the first kept image.
+    pub(crate) ctx: Option<RenderContext>,
+    /// The clips active on the page's context, replayed around each kept image.
+    pub(crate) clips: Vec<CoverClip>,
+    /// The soft masks of the open transparency groups, replayed like the clips.
+    pub(crate) groups: Vec<Option<Mask>>,
+}
+
+pub(crate) enum CoverClip {
+    /// A device-space path.
+    Path(BezPath, Fill),
+    /// A rectangle under a transform.
+    Rect(Rect, Affine),
 }
 
 impl<'r> Renderer<'r> {
@@ -121,6 +141,7 @@ impl<'r> Renderer<'r> {
             inside_pattern: false,
             soft_mask_cache: FxHashMap::default(),
             in_type3_glyph: false,
+            coverage: None,
         }
     }
 
@@ -172,7 +193,11 @@ impl<'a, 'r> Device<'a> for Renderer<'r> {
         _: bool,
         _: bool,
     ) {
+        let key = mask.as_ref().map(|m| m.cache_key());
         Self::push_transparency_group(self, opacity, mask, blend_mode);
+        if let Some(coverage) = self.coverage.as_mut() {
+            coverage.groups.push(key.and_then(|k| self.soft_mask_cache.get(&k).cloned()));
+        }
     }
 
     fn pop_clip(&mut self) {
@@ -180,6 +205,9 @@ impl<'a, 'r> Device<'a> for Renderer<'r> {
     }
 
     fn pop_transparency_group(&mut self) {
+        if let Some(coverage) = self.coverage.as_mut() {
+            coverage.groups.pop();
+        }
         Self::pop_transparency_group(self);
     }
 
@@ -246,6 +274,15 @@ pub struct RenderSettings {
     pub glyph_caching: bool,
     /// Emboldening of solid-filled outline glyphs (off by default).
     pub embolden: Embolden,
+    /// Whether `render_into` also returns where images were painted, so that night mode can
+    /// keep them as they are (off by default). Kept: every sampled image of more than 1 bit per
+    /// component, whatever its filter (DCT, JPX, Flate, LZW, ...), inline ones included. Not
+    /// kept, so treated like ink: stencil masks (/ImageMask, painted with the fill colour, like
+    /// text) and bilevel images (1 bit per component, e.g. CCITT or JBIG2 scans of text). Nor
+    /// are images inside tiling patterns, Type 3 glyphs or soft masks. Coverage is the image's
+    /// own alpha under the clips and soft masks of its draw (its own and those of the groups it
+    /// is in); group opacity and blend modes are ignored.
+    pub image_coverage: bool,
 }
 
 impl Default for RenderSettings {
@@ -256,6 +293,7 @@ impl Default for RenderSettings {
             hinting: true,
             glyph_caching: true,
             embolden: Embolden::default(),
+            image_coverage: false,
         }
     }
 }
@@ -320,7 +358,9 @@ pub fn render<'a>(
     pixmap
 }
 
-/// Render a page into the given [`RenderContext`] with the given transform.
+/// Render a page into the given [`RenderContext`] with the given transform. With
+/// `RenderSettings::image_coverage`, returns a pixmap of the context's size whose alpha is where
+/// kept images were painted, or `None` if none was.
 pub fn render_into<'a>(
     page: &'a Page<'a>,
     cache: &RenderCache<'a>,
@@ -328,7 +368,7 @@ pub fn render_into<'a>(
     render_settings: &RenderSettings,
     ctx: &mut RenderContext,
     transform: Affine,
-) {
+) -> Option<Pixmap> {
     let target = Rect::new(0.0, 0.0, ctx.width() as f64, ctx.height() as f64);
     let mut state = Context::new(
         transform,
@@ -344,6 +384,9 @@ pub fn render_into<'a>(
 
     let global = GlobalState::new(cache, render_settings);
     let mut device = Renderer::new(ctx, &global);
+    if render_settings.image_coverage {
+        device.coverage = Some(ImageCoverage::default());
+    }
     let crop_box = page.intersected_crop_box().to_kurbo();
     let [a, b, c, d, _, _] = transform.as_coeffs();
     let axis_aligned = (b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0);
@@ -355,6 +398,9 @@ pub fn render_into<'a>(
     if clip_crop_box {
         device.ctx.set_transform(transform);
         device.ctx.push_clip_rect(&crop_box);
+        if let Some(coverage) = device.coverage.as_mut() {
+            coverage.clips.push(CoverClip::Rect(crop_box, transform));
+        }
     }
 
     interpret_page(page, &mut state, &mut device);
@@ -362,6 +408,12 @@ pub fn render_into<'a>(
     if clip_crop_box {
         device.pop_clip();
     }
+
+    let mut cover = device.coverage.take()?.ctx?;
+    cover.flush();
+    let mut pixmap = Pixmap::new(cover.width(), cover.height());
+    cover.render(&mut pixmap, &mut vello_cpu::Resources::default());
+    Some(pixmap)
 }
 
 #[doc(hidden)]

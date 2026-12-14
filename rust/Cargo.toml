@@ -1,11 +1,13 @@
 [workspace]
-# vendor/hayro: hayro 0.10.0 plus glyph emboldening and glyph cache byte counting (vendor/hayro.patch);
+# vendor/hayro: hayro 0.10.0 plus glyph emboldening, glyph cache byte counting and night-mode image
+# coverage (vendor/hayro.patch);
 # a member so its tests run. uniffi-bindgen: the host tool that writes the Swift bindings
 # (scripts/build-rust.sh builds it by name), left out of a plain `cargo build` or `cargo test`.
 members = ["nightpdf-core", "uniffi-bindgen", "vendor/hayro"]
 default-members = ["nightpdf-core", "vendor/hayro"]
-# vendor/hayro-interpret: hayro-interpret 0.10.0 plus a print mode for annotations
-# (vendor/hayro-interpret.patch); only patched in, not a member (nightpdf-core tests the patch).
+# vendor/hayro-interpret: hayro-interpret 0.10.0 plus a print mode for annotations and the bits per
+# component of raster images (vendor/hayro-interpret.patch); only patched in, not a member
+# (nightpdf-core tests the patch).
 exclude = ["vendor/hayro-interpret"]
 resolver = "3"
 

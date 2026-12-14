@@ -64,13 +64,16 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
     if tile.flags & RENDER_EMBOLDEN != 0 {
         render_settings.embolden = MAC_EMBOLDEN;
     }
+    // Night keeps images as they are: hayro says where it painted them (the rule is on
+    // `RenderSettings::image_coverage`), and the night transform leaves those pixels alone.
+    render_settings.image_coverage = tile.flags & RENDER_NIGHT != 0;
     let drawn = cell.with_dependent(|pdf, caches| {
         let Some(page) = pdf.pages().get(tile.page as usize) else { return None };
         ctx.reset_and_resize(w, h);
         let transform = Affine::translate((-tile.origin_x, -tile.origin_y))
             * Affine::scale(tile.scale)
             * page.initial_transform(true).to_kurbo();
-        render_into(page, &caches.render, &settings, &render_settings, ctx, transform);
+        let cover = render_into(page, &caches.render, &settings, &render_settings, ctx, transform);
         if content.contains(RenderContent::ANNOTATIONS) {
             annots::paint_fallbacks(page, ctx, transform, print);
         }
@@ -81,14 +84,17 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
             resources,
             RasterizerSettings { target_init: TargetInit::Clear(WHITE), ..Default::default() },
         );
-        Some(decoded_len(page))
+        Some((decoded_len(page), cover))
     });
-    let Some(decoded) = drawn else {
+    let Some((decoded, cover)) = drawn else {
         return ERR_ARGUMENT;
     };
     worker.note_decoded(tile.page, decoded);
     if tile.flags & RENDER_NIGHT != 0 {
-        night::apply_hybrid(out);
+        match cover {
+            Some(cover) => night::apply_hybrid_masked(out, cover.data_as_u8_slice()),
+            None => night::apply_hybrid(out),
+        }
     }
     OK
 }

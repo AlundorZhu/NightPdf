@@ -1,14 +1,15 @@
-use crate::Renderer;
+use crate::{CoverClip, Renderer, derive_settings};
 use fearless_simd::{Level, Select, Simd, SimdBase, SimdInto, mask8x32, u8x32, u16x16};
 use hayro_interpret::util::x_y_advances;
-use hayro_interpret::{FillRule, ImageData, ImageDrawProps, LumaData, Paint, RgbData};
+use hayro_interpret::{CacheKey, FillRule, ImageData, ImageDrawProps, LumaData, Paint, RgbData};
 use kurbo::{Affine, Rect};
 use pic_scale::{
     ImageSize, ImageStore, ImageStoreMut, PicScaleError, Resampling, ResamplingFunction, Scaler,
 };
 use std::sync::Arc;
 use vello_cpu::peniko::{Compose, Fill, ImageQuality, ImageSampler, Mix};
-use vello_cpu::{Image, ImageSource, Mask, PixelMetadata, Pixmap, peniko};
+use vello_cpu::color::palette::css::BLACK;
+use vello_cpu::{Image, ImageSource, Mask, PixelMetadata, Pixmap, RenderContext, peniko};
 
 // Hermite has no negative weights, so resampled premultiplied color never exceeds alpha.
 pub(super) const RESAMPLING_FUNCTION: ResamplingFunction = ResamplingFunction::Hermite;
@@ -412,6 +413,73 @@ impl Renderer<'_> {
             .fill_rect(&Rect::new(0.0, 0.0, width as f64, height as f64));
     }
 
+    /// Paints a kept image's footprint into the coverage context: its rectangle under
+    /// `transform`, or its alpha if it has one, inside the clips and soft masks of the real draw.
+    fn cover_image(
+        &mut self,
+        transform: Affine,
+        image: &ImageData,
+        alpha: Option<LumaData>,
+        soft_mask: Option<Mask>,
+    ) {
+        let global = self.global;
+        let (width, height) = (self.ctx.width(), self.ctx.height());
+        let settings = derive_settings(self.ctx.render_settings());
+        let Some(coverage) = self.coverage.as_mut() else {
+            return;
+        };
+        let ctx = coverage
+            .ctx
+            .get_or_insert_with(|| RenderContext::new_with(width, height, settings));
+        ctx.set_aliasing_threshold(global.aliasing_threshold);
+        for clip in &coverage.clips {
+            match clip {
+                CoverClip::Path(path, fill) => {
+                    ctx.set_fill_rule(*fill);
+                    ctx.set_transform(Affine::IDENTITY);
+                    ctx.push_clip_path(path);
+                }
+                CoverClip::Rect(rect, rect_transform) => {
+                    ctx.set_fill_rule(Fill::NonZero);
+                    ctx.set_transform(*rect_transform);
+                    ctx.push_clip_rect(rect);
+                }
+            }
+        }
+        for mask in coverage.groups.iter().flatten() {
+            ctx.push_layer(None, None, None, Some(mask.clone()), None);
+        }
+        match soft_mask {
+            Some(mask) => ctx.set_mask(mask),
+            None => ctx.reset_mask(),
+        }
+        ctx.set_aliasing_threshold(Some(1));
+        ctx.set_transform(transform);
+        match alpha {
+            None => {
+                ctx.set_paint(BLACK);
+                ctx.fill_rect(&Rect::new(0.0, 0.0, image.width() as f64, image.height() as f64));
+            }
+            Some(alpha) => {
+                let mut sub_renderer = Renderer::new(ctx, global);
+                let solid = SolidColorImage {
+                    color: [0; 3],
+                    width: image.width(),
+                    height: image.height(),
+                    interpolate: image.interpolate(),
+                };
+                sub_renderer.draw_image(RenderImageData::Solid(solid), Some(alpha));
+            }
+        }
+        ctx.reset_mask();
+        for _ in coverage.groups.iter().flatten() {
+            ctx.pop_layer();
+        }
+        for _ in &coverage.clips {
+            ctx.pop_clip();
+        }
+    }
+
     pub(super) fn draw_pdf_image<'a>(
         &mut self,
         image: hayro_interpret::Image<'a, '_>,
@@ -535,10 +603,19 @@ impl Renderer<'_> {
                 );
             }
             hayro_interpret::Image::Raster(r) => {
+                let keep = self.coverage.is_some()
+                    && !self.in_type3_glyph
+                    && r.bits_per_component() > 1;
                 r.with_rgba(
                     |image, alpha| {
                         let (sx, sy) = image.scale_factors();
                         transform *= Affine::scale_non_uniform(sx as f64, sy as f64);
+                        if keep {
+                            let soft_mask = props.soft_mask.as_ref().and_then(|m| {
+                                self.soft_mask_cache.get(&m.cache_key()).cloned()
+                            });
+                            self.cover_image(transform, &image, alpha.clone(), soft_mask);
+                        }
                         self.ctx.set_transform(transform);
                         self.draw_image(image, alpha);
                     },
