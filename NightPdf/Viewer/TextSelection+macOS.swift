@@ -234,9 +234,6 @@ extension DocumentView {
     /// hue, stronger, lifting the dark paper. While the window isn't key, a
     /// gray that still stands out on either paper.
     static func selectionColor(night: Bool, emphasized: Bool) -> CGColor {
-        guard emphasized else {
-            return night ? CGColor(gray: 1, alpha: 0.28) : CGColor(gray: 0, alpha: 0.14)
-        }
         var tint = CGColor(srgbRed: 179 / 255, green: 215 / 255, blue: 1, alpha: 1)
         NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
             if let color = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB) {
@@ -244,11 +241,28 @@ extension DocumentView {
                                alpha: 1)
             }
         }
-        let channels = (tint.components ?? [0.7, 0.84, 1]).prefix(3)
+        return selectionColor(night: night, emphasized: emphasized, highlight: tint)
+    }
+
+    /// The fill for a given highlight color (the system's, in sRGB).
+    static func selectionColor(night: Bool, emphasized: Bool, highlight: CGColor) -> CGColor {
+        guard emphasized else {
+            return night ? CGColor(gray: 1, alpha: 0.28) : CGColor(gray: 0, alpha: 0.14)
+        }
+        let channels = (highlight.components ?? [0.7, 0.84, 1]).prefix(3)
         // White under alpha a of c gives 1 − a(1 − c): the tint, for c = 1 − (1 − tint) / a.
         let alpha = min(max(1 - (channels.min() ?? 0.7), 0.3), 0.6)
         let vivid = channels.map { min(max(1 - (1 - $0) / alpha, 0), 1) }
-        return CGColor(srgbRed: vivid[0], green: vivid[1], blue: vivid[2], alpha: night ? 0.5 : alpha)
+        guard night else {
+            return CGColor(srgbRed: vivid[0], green: vivid[1], blue: vivid[2], alpha: alpha)
+        }
+        // A gray or dark highlight (Graphite) gives a fill that barely lifts
+        // the night paper: it's lightened toward white until it does.
+        let floor: CGFloat = 0.4
+        let levels = [0.2126 * vivid[0] + 0.7152 * vivid[1] + 0.0722 * vivid[2], (vivid[0] + vivid[1] + vivid[2]) / 3]
+        let lift = levels.map { $0 < floor ? (floor - $0) / (1 - $0) : 0 }.max() ?? 0
+        let lit = vivid.map { $0 + (1 - $0) * lift }
+        return CGColor(srgbRed: lit[0], green: lit[1], blue: lit[2], alpha: 0.5)
     }
 
     func updateSelectionColor() {

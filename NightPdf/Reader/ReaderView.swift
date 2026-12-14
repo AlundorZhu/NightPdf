@@ -199,6 +199,10 @@ struct DocumentReader: View {
                     .transition(.opacity)
             }
         }
+        // The search bar's width, known before search starts: the bar picks
+        // one row or two from it as it appears, so the field it focuses
+        // isn't made again a moment later (on an iPad, without the keyboard).
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { searchBarWidth = $0 }
         .toolbar { toolbar }
         .focusedSceneValue(\.readerActions, actions)
         // (`.statusBarHidden` has no effect under DocumentGroup's navigation controller.)
@@ -423,10 +427,7 @@ struct DocumentReader: View {
         // Once, as search starts: the field is made again when the bar goes
         // from two rows to one, which mustn't bring the keyboard back.
         .onAppear { searchFieldFocused = true }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            searchBarWidth = size.width
-            searchBarHeight = size.height + 4
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { searchBarHeight = $0 + 4 }
     }
 
     private var doneButton: some View {
@@ -525,7 +526,9 @@ struct DocumentReader: View {
         .font(.body)
         .padding(.leading, 16)
         .padding(.trailing, search.query.isEmpty ? 16 : 2)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        // Tinted with the background: through clear glass, the page's text
+        // shows behind the query and the count and takes their contrast.
+        .glassEffect(.regular.tint(Color(.systemBackground).opacity(0.6)).interactive(), in: .capsule)
     }
 
     @ViewBuilder

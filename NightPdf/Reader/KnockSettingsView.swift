@@ -16,6 +16,10 @@ struct KnockSettingsView: View {
     let isRegularWidth: Bool
     @Environment(\.dismiss) private var dismiss
 
+    /// Headers and footers: darker than their usual gray, which is short of
+    /// the text contrast on the grouped background.
+    private static let footnoteColor = Color.primary.opacity(0.7)
+
     var body: some View {
         VStack(spacing: 0) {
             // A NavigationStack here would inherit DocumentGroup's back button.
@@ -42,6 +46,7 @@ struct KnockSettingsView: View {
                     Text(knocks.tripleKnockGoesBack
                          ? "Lay your device on a table and knock beside it. Two knocks scroll forward, three scroll back."
                          : "Lay your device on a table and knock beside it. Two knocks scroll forward.")
+                    .foregroundStyle(Self.footnoteColor)
                 }
 
                 if !knocks.isAvailable {
@@ -65,21 +70,33 @@ struct KnockSettingsView: View {
                     LabeledContent("Last Knock", value: lastKnock)
                 } header: {
                     Text("Knock Strength")
+                        .foregroundStyle(Self.footnoteColor)
                 } footer: {
                     Text("Knock and watch the meter. Jolts past the line count as knocks. Slide toward Light until a gentle knock crosses the line, and toward Firm if the page scrolls on its own.")
+                        .foregroundStyle(Self.footnoteColor)
                 }
 
                 Section {
                     Toggle("Triple Knock Scrolls Back", isOn: $knocks.tripleKnockGoesBack)
                 } footer: {
                     Text("Listening for a third knock makes double knocks wait a moment.")
+                        .foregroundStyle(Self.footnoteColor)
                 }
 
-                Section("Try It") {
-                    Button("Double Knock", systemImage: "arrow.down") { knocks.simulate(.double) }
-                        .accessibilityIdentifier("knock.double")
-                    Button("Triple Knock", systemImage: "arrow.up") { knocks.simulate(.triple) }
-                        .accessibilityIdentifier("knock.triple")
+                // Titles in the primary color: the tint is short of the text
+                // contrast on the dark rows; the arrows keep it.
+                Section {
+                    Button { knocks.simulate(.double) } label: {
+                        Label { Text("Double Knock").foregroundStyle(Color.primary) } icon: { Image(systemName: "arrow.down") }
+                    }
+                    .accessibilityIdentifier("knock.double")
+                    Button { knocks.simulate(.triple) } label: {
+                        Label { Text("Triple Knock").foregroundStyle(Color.primary) } icon: { Image(systemName: "arrow.up") }
+                    }
+                    .accessibilityIdentifier("knock.triple")
+                } header: {
+                    Text("Try It")
+                        .foregroundStyle(Self.footnoteColor)
                 }
             }
         }

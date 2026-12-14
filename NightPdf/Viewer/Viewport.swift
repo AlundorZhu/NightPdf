@@ -34,8 +34,6 @@ nonisolated struct Viewport: Sendable {
     /// How much of the unobscured height one step scrolls, leaving a few
     /// lines of overlap to read on from.
     static let stepFraction: CGFloat = 0.8
-    /// Room kept around a match scrolled into view without a band (Mac).
-    static let revealMargin: CGFloat = 8
 
     init(layout: DocumentLayout, pages: [PageGeometry], zoom: CGFloat, origin: CGPoint, size: CGSize,
          insets: (top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat) = (0, 0, 0, 0)) {
@@ -185,40 +183,25 @@ nonisolated struct Viewport: Sendable {
     /// Where to scroll to bring a document rectangle into view; nil when it
     /// already is (or can't be placed).
     ///
-    /// With a band (iOS: the screen-point y range clear of the bars and the
-    /// keyboard), a match outside it is moved so its centre sits 40 % of the
-    /// way down the band, and centred horizontally if it isn't fully in view.
-    /// Without one (Mac), the view scrolls as little as it can to show the
-    /// rectangle and `revealMargin` around it.
-    func origin(revealing rect: CGRect, band: ClosedRange<CGFloat>?) -> CGPoint? {
+    /// `band` is the screen-point y range a match reads comfortably in (clear
+    /// of the bars, and on iOS the keyboard): a match outside it is moved so
+    /// its centre sits 40 % of the way down the band, and centred
+    /// horizontally if it isn't fully in view.
+    func origin(revealing rect: CGRect, band: ClosedRange<CGFloat>) -> CGPoint? {
         guard isUsable, !rect.isNull,
               [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite) else { return nil }
-        let result: CGPoint
-        if let band {
-            let view = CGRect(x: (rect.minX - origin.x) * zoom, y: (rect.minY - origin.y) * zoom,
-                              width: rect.width * zoom, height: rect.height * zoom)
-            let fitsHorizontally = view.minX >= insets.left && view.maxX <= size.width - insets.right
-            if band.contains(view.minY) && band.contains(view.maxY) && fitsHorizontally { return nil }
-            var moved = origin
-            let anchor = band.lowerBound + (band.upperBound - band.lowerBound) * 0.4
-            moved.y += (view.midY - anchor) / zoom
-            if !fitsHorizontally {
-                let centre = insets.left + (size.width - insets.left - insets.right) / 2
-                moved.x += (view.midX - centre) / zoom
-            }
-            result = clamped(moved)
-        } else {
-            let target = rect.insetBy(dx: -Self.revealMargin / zoom, dy: -Self.revealMargin / zoom)
-            let shown = unobscured
-            if shown.contains(target) { return nil }
-            func shift(_ low: CGFloat, _ high: CGFloat, _ shownLow: CGFloat, _ shownHigh: CGFloat) -> CGFloat {
-                if high - low > shownHigh - shownLow || low < shownLow { return low - shownLow }
-                if high > shownHigh { return high - shownHigh }
-                return 0
-            }
-            result = clamped(CGPoint(x: origin.x + shift(target.minX, target.maxX, shown.minX, shown.maxX),
-                                     y: origin.y + shift(target.minY, target.maxY, shown.minY, shown.maxY)))
+        let view = CGRect(x: (rect.minX - origin.x) * zoom, y: (rect.minY - origin.y) * zoom,
+                          width: rect.width * zoom, height: rect.height * zoom)
+        let fitsHorizontally = view.minX >= insets.left && view.maxX <= size.width - insets.right
+        if band.contains(view.minY) && band.contains(view.maxY) && fitsHorizontally { return nil }
+        var moved = origin
+        let anchor = band.lowerBound + (band.upperBound - band.lowerBound) * 0.4
+        moved.y += (view.midY - anchor) / zoom
+        if !fitsHorizontally {
+            let centre = insets.left + (size.width - insets.left - insets.right) / 2
+            moved.x += (view.midX - centre) / zoom
         }
+        let result = clamped(moved)
         return result == clamped(origin) ? nil : result
     }
 

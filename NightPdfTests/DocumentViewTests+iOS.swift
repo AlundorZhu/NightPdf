@@ -160,6 +160,45 @@ struct DocumentViewTests {
         }
     }
 
+    /// After a zoom, a scroll, a jump and a zoom back to the fit, in every
+    /// layout, the view goes quiet: no check or refresh of the tiles is left
+    /// to come, and nothing is drawn or asked for again while nothing
+    /// changes. On screen, and in a window that draws nothing (hidden, as
+    /// in the background), where asking Core Animation again for what is
+    /// missing comes to nothing.
+    @Test(arguments: [true, false], [PageLayout.continuous, .twoUp, .paged])
+    func theViewGoesQuietAfterAZoomAScrollAndAJump(shown: Bool, mode: PageLayout) async throws {
+        let host = try Host(document: HayroDocument(data: TestPDF.long(pages: 12)), mode: mode)
+        let view = host.view
+        func activity() -> [Int] {
+            view.livePageLayers.values.sorted { $0.pageIndex < $1.pageIndex }.flatMap {
+                [$0.pageIndex, $0.tileBytes, $0.tiles?.redrawRequests ?? 0, $0.isRefreshingTiles ? 1 : 0]
+            }
+        }
+        func settle(_ step: String) async {
+            for _ in 0..<400 where view.platformIsAnimatingZoom || view.isTendingTiles { await Self.wait(0.05) }
+            #expect(!view.isTendingTiles, "\(mode), shown \(shown), \(step): the tiles are still being seen to")
+            let before = activity()
+            await Self.wait(1)
+            #expect(!view.isTendingTiles, "\(mode), shown \(shown), \(step): seeing to the tiles again")
+            #expect(activity() == before, "\(mode), shown \(shown), \(step): drawing on: \(before) then \(activity())")
+        }
+        await settle("opened")
+        host.window.isHidden = !shown
+        view.zoomIn()
+        await settle("zoomed in")
+        if mode == .paged {
+            view.platformShowPage(view.currentPageIndex + 1, animated: false)
+        } else {
+            view.ios.scrollView.contentOffset.y += view.bounds.height * 0.8
+        }
+        await settle("scrolled")
+        view.go(toPage: 7, addsToHistory: true)
+        await settle("jumped")
+        view.zoomToFit()
+        await settle("zoomed out")
+    }
+
     #if DEBUG
     /// Tiles drawn slowly, as on a busy device: zooming in and out step by
     /// step (as a pinch does, not animated), the pages never hold more than
@@ -213,6 +252,103 @@ struct DocumentViewTests {
             #expect((0.99...DocumentView.tileDensityLimit).contains(level / deviceScale), "crisp: \(level / deviceScale)")
             #expect(CGFloat(tiles.drawnBytes) >= shown.width * shown.height * level * level * 4 * 0.99,
                     "page \(layer.pageIndex) not blank")
+        }
+    }
+    #endif
+
+    #if DEBUG
+    /// Points of `rect` (a page layer's points) no rendered tile shows: none
+    /// of the page's own, nor of those it is replacing where they still show.
+    static func bareSpots(_ layer: PageLayer, in rect: CGRect) -> Int {
+        let current = layer.tiles?.drawing.withLock { $0.rendered.values.map(\.rect) } ?? []
+        let old = layer.retiringTiles.map { retiring in
+            (retiring.shown, retiring.tiles.drawing.withLock { $0.rendered.values.map(\.rect) })
+        }
+        var bare = 0
+        for y in stride(from: rect.minY + 2, to: rect.maxY - 1, by: 8) {
+            for x in stride(from: rect.minX + 2, to: rect.maxX - 1, by: 8) {
+                let point = CGPoint(x: x, y: y)
+                guard !current.contains(where: { $0.contains(point) }) else { continue }
+                if let (shown, rects) = old, shown.contains(point), rects.contains(where: { $0.contains(point) }) { continue }
+                bare += 1
+            }
+        }
+        return bare
+    }
+
+    /// Zooming out from a high zoom (to the fit, by a double tap, to Actual
+    /// Size, from 6, 8 and 12 × the fit), in light and night pages, with
+    /// tiles drawn slowly and some of them lost (a render that failed, or a
+    /// tile Core Animation never asked for): what was drawn on screen when
+    /// the zoom started stays drawn (the old tiles stay under the new ones
+    /// until those cover it), then everything on screen gets drawn at the
+    /// new zoom without a scroll asking for it, and the view goes quiet.
+    /// The tiles stay within `tileByteCap` all along.
+    @Test(arguments: [false, true], ["fit", "double tap", "actual size"])
+    func zoomingOutLeavesNothingBlank(night: Bool, way: String) async throws {
+        let host = try Host()
+        let view = host.view
+        view.invertsPages = night
+        let key = ObjectIdentifier(host.document)
+        defer {
+            TiledPageLayer.renderDelays.withLock { $0[key] = nil }
+            TiledPageLayer.lostTiles.withLock { $0[key] = nil }
+        }
+        let backing = view.platformBackingScale
+        let cap = DocumentView.tileByteCap(pixelWidth: view.bounds.width * backing, height: view.bounds.height * backing)
+        func onScreen() -> [(layer: PageLayer, shown: CGRect)] {
+            guard let visible = view.platformViewport()?.visible else { return [] }
+            return view.livePageLayers.values.filter { $0.frame.intersects(visible) }.map {
+                ($0, $0.frame.intersection(visible).offsetBy(dx: -$0.frame.minX, dy: -$0.frame.minY))
+            }
+        }
+        // What is still to be drawn on screen, if anything.
+        func pending() -> String? {
+            guard let viewport = view.platformViewport(), !view.platformIsAnimatingZoom else { return "zooming" }
+            let deviceScale = view.platformBackingScale * viewport.zoom
+            let pending = onScreen().compactMap { layer, shown -> String? in
+                let missing = layer.tiles?.missing(in: shown, deviceScale: deviceScale) ?? [shown]
+                guard layer.isRefreshingTiles || !missing.isEmpty else { return nil }
+                return "page \(layer.pageIndex): refreshing \(layer.isRefreshingTiles), missing \(missing)"
+            }
+            return pending.isEmpty ? nil : pending.joined(separator: "; ")
+        }
+        func held() -> Int { view.livePageLayers.values.reduce(0) { $0 + $1.tileBytes } }
+        for factor: CGFloat in [6, 8, 12] {
+            // As reopening a document at that zoom, a little way into the page.
+            view.restore(to: PageDestination(pageIndex: 0, left: 150, top: 600), zoom: host.fit * factor) {}
+            for _ in 0..<400 where pending() != nil || view.isTendingTiles || abs(view.zoom - host.fit * factor) > 1e-3 {
+                await Self.wait(0.05)
+            }
+            #expect(pending() == nil, "\(way) from \(factor) ×: drawn at the high zoom: \(pending() ?? "")")
+            let before = try #require(view.platformViewport()).visible
+            let shownBefore = onScreen().map { ($0.layer, $0.layer.frame.intersection(before)
+                .offsetBy(dx: -$0.layer.frame.minX, dy: -$0.layer.frame.minY)) }
+
+            TiledPageLayer.renderDelays.withLock { $0[key] = 0.1 }
+            TiledPageLayer.lostTiles.withLock { $0[key] = 2 }
+            switch way {
+            case "fit": view.zoomToFit()
+            case "double tap": view.toggleZoom(at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+            default: view.zoomToActualSize()
+            }
+            var most = 0, bare = 0
+            for _ in 0..<400 where view.platformIsAnimatingZoom {
+                await Self.wait(1.0 / 60)
+                most = max(most, held())
+            }
+            for _ in 0..<400 where pending() != nil || view.isTendingTiles {
+                bare = max(bare, shownBefore.reduce(0) { $0 + Self.bareSpots($1.0, in: $1.1) })
+                most = max(most, held())
+                await Self.wait(0.05)
+            }
+            #expect(bare == 0, "\(way) from \(factor) ×: \(bare) spots shown before the zoom went blank")
+            #expect(most <= cap, "\(way) from \(factor) ×: the pages held \(most >> 20) MB, over \(cap >> 20) MB")
+            #expect(pending() == nil, "\(way) from \(factor) ×: all on screen drawn: \(pending() ?? "")")
+            #expect(!view.isTendingTiles, "\(way) from \(factor) ×: quiet once drawn")
+            #expect(view.zoom < 2 * host.fit)
+            TiledPageLayer.renderDelays.withLock { $0[key] = nil }
+            TiledPageLayer.lostTiles.withLock { $0[key] = nil }
         }
     }
     #endif
@@ -493,21 +629,46 @@ struct DocumentViewTests {
         }
     }
 
-    @Test func layoutSwitchKeepsThePage() throws {
+    /// Switching layouts keeps the page, the right page of a two-page row
+    /// too, both ways.
+    @Test(arguments: [3, 4]) func layoutSwitchKeepsThePage(_ page: Int) throws {
         let host = try Host()
         let view = host.view
-        view.go(toPage: 3, addsToHistory: false)
+        view.go(toPage: page, addsToHistory: false)
         view.layoutMode = .paged
         host.layout()
-        #expect(view.currentPageIndex == 3)
+        #expect(view.currentPageIndex == page)
         view.layoutMode = .twoUp
         host.layout()
-        #expect(view.currentPageIndex == 3)
+        #expect(view.currentPageIndex == page)
         #expect(view.ios.pager == nil)
         view.layoutMode = .continuous
         host.layout()
-        #expect(view.currentPageIndex == 3)
-        #expect(view.readingDestination?.pageIndex == 3)
+        #expect(view.currentPageIndex == page)
+        #expect(view.readingDestination?.pageIndex == page)
+        view.layoutMode = .twoUp
+        host.layout()
+        view.layoutMode = .continuous
+        host.layout()
+        #expect(view.currentPageIndex == page, "two pages and back")
+    }
+
+    /// After a jump, until the reader scrolls, the page indicator and the
+    /// place Back returns to name the page jumped to: the last page too,
+    /// which can't come up to the reading line in a view taller than a page.
+    @Test func aJumpNamesThePageJumpedTo() throws {
+        let host = try Host()
+        let view = host.view
+        host.resize(CGSize(width: 400, height: 900))
+        let last = try #require(host.view.document?.pageCount) - 1
+        var jumps: [(from: PageDestination, to: PageDestination)] = []
+        view.onJump = { jumps.append(($0, $1)) }
+        view.go(toPage: last, addsToHistory: true)
+        host.layout()
+        #expect(view.currentPageIndex == last)
+        view.go(toPage: 0, addsToHistory: true)
+        host.layout()
+        #expect(jumps.last?.from.pageIndex == last, "Back names \(jumps.last?.from.pageIndex ?? -1)")
     }
 
     // MARK: - Accessibility

@@ -216,7 +216,7 @@ struct TextSelectionTests {
         var backgroundTaps = 0
         view.onBackgroundTap = { backgroundTaps += 1 }
         #expect(selection.accessibilityElementsHidden && !selection.isAccessibilityElement)
-        #expect(selection.inputView?.bounds.height == 0)
+        #expect(!selection.isEditable && selection.inputView == nil)
         #expect(selection.inputAssistantItem.leadingBarButtonGroups.isEmpty
                 && selection.inputAssistantItem.trailingBarButtonGroups.isEmpty)
         #expect(view.ios.singleTap.state == .possible)
@@ -302,6 +302,65 @@ struct TextSelectionTests {
 
     final class KeyboardHolder: UIView {
         override var canBecomeFirstResponder: Bool { true }
+    }
+
+    /// A system text field presented over the reader (here an alert's),
+    /// after a selection made and cleared: while it takes the keyboard and
+    /// gives it up, no view of the reader's holds the keyboard with an input
+    /// view of its own (the system installs a responder's input view as the
+    /// keyboard comes and goes), and the view takes the keyboard back only
+    /// once the presentation has gone.
+    @Test func anAlertsFieldGetsTheKeyboardWithNothingOfOursInTheWay() async throws {
+        for mode in [PageLayout.continuous, .twoUp, .paged] {
+            let host = try Host(mode: mode)
+            host.window.makeKey()
+            let view = host.view
+            let selection = try Self.selectionView(host)
+            let page = view.layoutPages.lowerBound
+            _ = try await host.document.text(onPage: page, lane: .interactive)
+            selection.setSelection(Self.range(page: page, NSRange(location: 0, length: 8)))
+            #expect(selection.becomeFirstResponder())
+            #expect(!selection.isEditable && selection.inputView == nil, "\(mode): the selection brings no keyboard")
+            view.handleTap(at: try host.viewPoint(CGPoint(x: 600, y: 400), page: page))
+            #expect(view.isFirstResponder && !selection.isFirstResponder, "\(mode): a tap cleared the selection")
+
+            var holders: [String] = []
+            func note() {
+                for responder in [view, selection] as [UIResponder]
+                where responder.isFirstResponder && (responder.inputView != nil || responder.inputViewController != nil) {
+                    holders.append("\(type(of: responder))")
+                }
+            }
+            let center = NotificationCenter.default
+            let observers = [UITextField.textDidBeginEditingNotification, UITextField.textDidEndEditingNotification,
+                             UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification,
+                             UIResponder.keyboardDidHideNotification].map { name in
+                center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { note() } }
+            }
+            defer { observers.forEach(center.removeObserver) }
+
+            let alert = UIAlertController(title: "Go to Page", message: nil, preferredStyle: .alert)
+            alert.addTextField { $0.keyboardType = .numberPad }
+            alert.addAction(UIAlertAction(title: "Go", style: .default))
+            host.controller.present(alert, animated: true)
+            for _ in 0..<100 where alert.textFields?.first?.isFirstResponder != true { await DocumentViewTests.wait(0.02) }
+            #expect(alert.textFields?.first?.isFirstResponder == true, "\(mode): the alert's field has the keyboard")
+            #expect(!view.isFirstResponder)
+
+            // Go: the alert goes, its field lets go of the keyboard, and the
+            // view hears that the field stopped editing while the alert is
+            // still on its way out.
+            alert.dismiss(animated: true)
+            alert.textFields?.first?.resignFirstResponder()
+            view.takeKeyboardIfFree()
+            #expect(!view.isFirstResponder, "\(mode): not while the alert goes")
+            for _ in 0..<100 where host.controller.presentedViewController != nil || !view.isFirstResponder {
+                await DocumentViewTests.wait(0.02)
+            }
+            #expect(view.isFirstResponder, "\(mode): back once the alert has gone")
+            note()
+            #expect(holders.isEmpty, "\(mode): held the keyboard with an input view: \(holders)")
+        }
     }
 
     @Test func pagedLayoutSelectsOnThePageShown() async throws {

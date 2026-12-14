@@ -310,6 +310,116 @@ struct MacDocumentViewTests {
         #expect(Self.close(atFit.contentsScale, backing * fitNow * 1.01, 1e-6), "\(atFit.contentsScale)")
     }
 
+    /// Draws the tiles of the pages on screen, at the zoom's level, as Core
+    /// Animation would (a window that is never shown draws nothing).
+    static func drawOnScreen(_ view: DocumentView) throws {
+        let viewport = try #require(view.platformViewport())
+        let deviceScale = view.platformBackingScale * viewport.zoom
+        for layer in view.livePageLayers.values where layer.frame.intersects(viewport.visible) {
+            let tiles = try #require(layer.tiles)
+            let shown = layer.frame.intersection(viewport.visible).offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY)
+            let level = tiles.levelScale(for: deviceScale)
+            let context = try #require(CGContext(data: nil, width: Int((shown.width * level).rounded(.up)),
+                                                 height: Int((shown.height * level).rounded(.up)), bitsPerComponent: 8,
+                                                 bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                                     | CGBitmapInfo.byteOrder32Little.rawValue))
+            // y down, the shown part's top left at the bitmap's.
+            context.translateBy(x: 0, y: CGFloat(context.height))
+            context.scaleBy(x: level, y: -level)
+            context.translateBy(x: -shown.minX, y: -shown.minY)
+            tiles.draw(in: context)
+        }
+    }
+
+    /// A trackpad magnify event (a gesture event, as the trackpad sends) at
+    /// the middle of the scroll view, `phase` 1 began, 2 changed, 4 ended.
+    static func magnifyEvent(_ view: DocumentView, _ amount: Double, phase: Int64) throws -> NSEvent {
+        let event = try #require(CGEvent(source: nil))
+        event.type = try #require(CGEventType(rawValue: 29))
+        event.setIntegerValueField(try #require(CGEventField(rawValue: 110)), value: 8)
+        event.setDoubleValueField(try #require(CGEventField(rawValue: 113)), value: amount)
+        event.setIntegerValueField(try #require(CGEventField(rawValue: 132)), value: phase)
+        let scrollView = view.mac.scrollView
+        let middle = scrollView.convert(CGPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY), to: nil)
+        let screen = try #require(view.window).convertPoint(toScreen: middle)
+        event.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.height ?? 0) - screen.y)
+        return try #require(NSEvent(cgEvent: event))
+    }
+
+    /// Pinches with real magnify events, each step `amount`, laying out
+    /// between them as AppKit does.
+    static func pinch(_ harness: Harness, by amount: Double, steps: Int = 20) async throws {
+        let scrollView = harness.view.mac.scrollView
+        scrollView.magnify(with: try magnifyEvent(harness.view, 0, phase: 1))
+        for _ in 0..<steps {
+            scrollView.magnify(with: try magnifyEvent(harness.view, amount, phase: 2))
+            harness.layOut()
+        }
+        scrollView.magnify(with: try magnifyEvent(harness.view, 0, phase: 4))
+        harness.layOut()
+        for _ in 0..<250 where harness.view.mac.isMagnifying { try await Task.sleep(for: .milliseconds(20)) }
+        harness.layOut()
+    }
+
+    /// From the fit, pinching zooms in and out (the layout passes on the way
+    /// don't fit the pages again), live magnification too, and the view stops
+    /// following the fit; a pinch ending within 1 % of the fit follows it
+    /// again. Smart magnify and the zoom commands work from the fit as well.
+    /// Each gesture in a view of its own: AppKit keeps state between
+    /// gestures that events made up like these upset.
+    @Test func pinchingFromTheFitZooms() async throws {
+        var harness = try Harness(Self.sample())
+        var fit = try harness.fit()
+        #expect(harness.view.autoScales)
+        try await Self.pinch(harness, by: 0.04)
+        #expect(harness.view.zoom > fit * 1.3 && !harness.view.autoScales, "pinched in: \(harness.view.zoom / fit) × fit")
+        let pinched = harness.view.zoom
+        harness.resize(CGSize(width: 820, height: 600))
+        #expect(Self.close(harness.view.zoom, pinched, 1e-6), "the pinched zoom stays")
+
+        harness = try Harness(Self.sample())
+        fit = try harness.fit()
+        try await Self.pinch(harness, by: -0.01)
+        #expect(harness.view.zoom < fit * 0.9 && !harness.view.autoScales, "pinched out: \(harness.view.zoom / fit) × fit")
+
+        harness = try Harness(Self.sample())
+        try await Self.pinch(harness, by: 0.0002, steps: 5)
+        fit = try harness.fit()
+        #expect(Self.close(harness.view.zoom, fit, 1e-6) && harness.view.autoScales, "within 1 %: the fit again")
+
+        harness = try Harness(Self.sample())
+        var view = harness.view
+        let scrollView = view.mac.scrollView
+        let center = CGPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY)
+        fit = try harness.fit()
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveMagnifyNotification, object: scrollView)
+        for step in 1...5 {
+            scrollView.setMagnification(fit * (1 + 0.1 * CGFloat(step)), centeredAt: center)
+            harness.layOut()
+        }
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveMagnifyNotification, object: scrollView)
+        #expect(Self.close(view.zoom, fit * 1.5, 1e-3) && !view.autoScales, "live: \(view.zoom / fit) × fit")
+
+        harness = try Harness(Self.sample())
+        view = harness.view
+        fit = try harness.fit()
+        // Zoom commands animate: until they land.
+        func settle() async throws {
+            for _ in 0..<100 where view.platformIsAnimatingZoom { try await Task.sleep(for: .seconds(0.02)) }
+            harness.layOut()
+        }
+        view.toggleZoom(at: center)
+        try await settle()
+        #expect(Self.close(view.zoom, fit * 2, 1e-3) && !view.autoScales, "smart magnify")
+        view.zoomToFit()
+        try await settle()
+        fit = try harness.fit()
+        view.zoomIn()
+        try await settle()
+        #expect(Self.close(view.zoom, fit * 1.25, 1e-3) && !view.autoScales, "zoom in")
+    }
+
     /// Paged and zoomed in, the page's tiles stay at the zoom's density when
     /// a size change settles (no drop to the fit's, blank, then blurry), and
     /// the next page's first tiles are at it too (not the fit's, replaced at
@@ -320,8 +430,17 @@ struct MacDocumentViewTests {
         let backing = view.platformBackingScale
         for _ in 0..<6 { view.zoomIn() }
         harness.layOut()
-        // Nothing draws here: a refresh ends after its second.
-        try await Task.sleep(for: .seconds(1.5))
+        // Nothing draws here: the refresh ends once the test has drawn what
+        // is on screen.
+        func atTheZoom() -> Bool {
+            !view.platformIsAnimatingZoom && view.livePageLayers[view.currentPageIndex]?.tiles
+                .map { Self.close($0.contentsScale, backing * view.zoom * 1.01, 1e-6) } == true
+        }
+        for _ in 0..<250 where !atTheZoom() { try await Task.sleep(for: .milliseconds(20)) }
+        try Self.drawOnScreen(view)
+        for _ in 0..<250 where view.livePageLayers.values.contains(where: \.isRefreshingTiles) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         let page = view.currentPageIndex
         let layer = try #require(view.livePageLayers[page])
         let tiles = try #require(layer.tiles)
@@ -384,6 +503,58 @@ struct MacDocumentViewTests {
         }
     }
     #endif
+
+    /// After a zoom, a scroll, a jump and a zoom back to the fit, in every
+    /// layout, the view goes quiet: no check or refresh of the tiles is left
+    /// to come, and nothing is drawn or asked for again while nothing
+    /// changes. Drawn through a `CARenderer`, and in a window that draws
+    /// nothing (never shown, as a hidden or minimised one), where asking
+    /// Core Animation again for what is missing comes to nothing.
+    @Test(arguments: [true, false], [PageLayout.continuous, .twoUp, .paged])
+    func theViewGoesQuietAfterAZoomAScrollAndAJump(drawn: Bool, mode: PageLayout) async throws {
+        let size = CGSize(width: 900, height: 700)
+        let screen = drawn ? try MacMemoryTests.Screen(TestPDF.long(pages: 12), size: size, layout: mode) : nil
+        let harness = drawn ? nil : try Harness(TestPDF.long(pages: 12), size: size, layout: mode)
+        let view = try #require(screen?.view ?? harness?.view)
+        func frame() async throws {
+            if let screen {
+                await screen.frame()
+            } else {
+                view.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        func activity() -> [Int] {
+            view.livePageLayers.values.sorted { $0.pageIndex < $1.pageIndex }.flatMap {
+                [$0.pageIndex, $0.tileBytes, $0.tiles?.redrawRequests ?? 0, $0.isRefreshingTiles ? 1 : 0]
+            }
+        }
+        func settle(_ step: String) async throws {
+            let deadline = Date(timeIntervalSinceNow: 20)
+            while Date() < deadline, view.platformIsAnimatingZoom || view.isTendingTiles { try await frame() }
+            #expect(!view.isTendingTiles, "\(mode), drawn \(drawn), \(step): the tiles are still being seen to")
+            let before = activity()
+            let quiet = Date(timeIntervalSinceNow: 1)
+            while Date() < quiet { try await frame() }
+            #expect(!view.isTendingTiles, "\(mode), drawn \(drawn), \(step): seeing to the tiles again")
+            #expect(activity() == before, "\(mode), drawn \(drawn), \(step): drawing on: \(before) then \(activity())")
+        }
+        try await settle("opened")
+        view.zoomIn()
+        try await settle("zoomed in")
+        if mode == .paged {
+            view.platformShowPage(view.currentPageIndex + 1, animated: false)
+        } else {
+            view.userDidInteract()
+            let clip = view.mac.clipView
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + clip.bounds.height * 0.8))
+        }
+        try await settle("scrolled")
+        view.go(toPage: 7, addsToHistory: true)
+        try await settle("jumped")
+        view.zoomToFit()
+        try await settle("zoomed out")
+    }
 
     /// Core Animation's tile bitmaps take the window's colour space; hayro
     /// renders straight into them only when that is sRGB, so the document
@@ -492,6 +663,38 @@ struct MacDocumentViewTests {
         #expect(Self.close(view.zoom, refit, 1e-6))
     }
 
+    /// A match below the window comes up into the upper part of it, not to
+    /// its bottom edge, and its page is the current one.
+    @Test func searchRevealsTheMatchHighInTheWindow() async throws {
+        let harness = try Harness(Self.sample())
+        let view = harness.view
+        let text = try await harness.text(onPage: 2)
+        let height = try #require(view.document?.pages[2].size.height)
+        // A character in the page's upper half.
+        let item = try #require((0..<text.string.length).lazy.compactMap { offset -> (range: NSRange, quad: Quad)? in
+            let range = NSRange(location: offset, length: 1)
+            guard text.string.character(at: offset) != 0x0A, let quad = text.quads(for: range).first,
+                  quad.bounds.midY > height * 0.6 else { return nil }
+            return (range, quad)
+        }.first)
+        view.reveal(page: 2, range: item.range)
+        // The text loads, then the scroll animates.
+        func top() throws -> (top: CGFloat, viewport: Viewport) {
+            let viewport = try harness.viewport
+            let rect = viewport.documentRect(item.quad.bounds, page: 2)
+            return ((rect.minY - viewport.origin.y) * viewport.zoom, viewport)
+        }
+        func isHigh() throws -> Bool {
+            let (top, viewport) = try top()
+            return top >= viewport.insets.top + Viewport.readingMargin && top <= viewport.size.height * 0.6
+        }
+        for _ in 0..<250 where try !isHigh() { try await Task.sleep(for: .milliseconds(20)) }
+        let (top, viewport) = try top()
+        #expect(try isHigh(), "the match \(top) points down a window \(viewport.size.height) high")
+        for _ in 0..<250 where view.currentPageIndex != 2 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(view.currentPageIndex == 2)
+    }
+
     /// Zoomed in, the paged layout's search shows the match, not the page's
     /// top-left: on another page, again on the same page, and after a resize.
     @Test func pagedSearchRevealsTheMatchWhenZoomedIn() async throws {
@@ -553,6 +756,45 @@ struct MacDocumentViewTests {
         #expect(jumps.count == 1 && jumps.first?.1.pageIndex == target.pageIndex)
         #expect(view.currentPageIndex == target.pageIndex)
         #expect(view.selectedText == nil)
+    }
+
+    /// Until the reader scrolls, the page jumped to is the current page and
+    /// where the next jump comes back from: the right page of a two-page
+    /// row, the last page (which can't come up to the reading line). A
+    /// layout switch keeps it, both ways.
+    @Test func theJumpedToPageStaysTheCurrentOneUntilAScroll() throws {
+        let harness = try Harness(TestPDF.long(pages: 12), layout: .twoUp)
+        let view = harness.view
+        let right = try #require(view.layout.rows.first { $0.pages.count == 2 && $0.pages.lowerBound > 0 }?.pages.upperBound) - 1
+        var jumps: [(from: PageDestination, to: PageDestination)] = []
+        view.onJump = { jumps.append(($0, $1)) }
+        view.go(toPage: right, addsToHistory: true)
+        harness.layOut()
+        #expect(view.currentPageIndex == right, "the indicator names the page jumped to")
+        view.go(toPage: 0, addsToHistory: true)
+        #expect(jumps.last?.from.pageIndex == right, "Back returns to it")
+
+        view.go(toPage: right, addsToHistory: false)
+        view.layoutMode = .continuous
+        harness.layOut()
+        #expect(view.currentPageIndex == right, "two pages to one")
+        view.layoutMode = .twoUp
+        harness.layOut()
+        #expect(view.currentPageIndex == right, "one to two pages")
+        view.layoutMode = .continuous
+        harness.layOut()
+        #expect(view.currentPageIndex == right, "and back")
+
+        view.go(toPage: 11, addsToHistory: false)
+        harness.layOut()
+        #expect(view.currentPageIndex == 11, "the last page")
+
+        // A scroll: the reading line's page again.
+        view.userDidInteract()
+        let clip = view.mac.clipView
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: view.layout.frames[10].midY))
+        harness.layOut()
+        #expect(view.currentPageIndex == 10)
     }
 
     @Test func dragSelectsAndCopyWritesTheText() async throws {
@@ -775,6 +1017,17 @@ struct MacDocumentViewTests {
             let night = DocumentView.selectionColor(night: true, emphasized: emphasized)
             #expect(try over(night, nightPaper) - nightPaper >= 0.15, "night paper, emphasized \(emphasized)")
             #expect(try over(night, nightInk) - over(night, nightPaper) >= 0.35, "night text, emphasized \(emphasized)")
+        }
+        // Whatever highlight color the system has: gray (Graphite), dark, saturated.
+        let highlights: [(CGFloat, CGFloat, CGFloat)] = [(0.78, 0.78, 0.78), (0.7, 0.7, 0.7), (0.3, 0.3, 0.3), (0, 0, 0),
+                                                         (0, 0, 0.6), (0, 0.5, 0), (1, 0.6, 0.6), (179 / 255, 215 / 255, 1)]
+        for (red, green, blue) in highlights {
+            let highlight = CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+            let night = DocumentView.selectionColor(night: true, emphasized: true, highlight: highlight)
+            let c = try #require(night.components)
+            #expect(try over(night, nightPaper) - nightPaper >= 0.15, "night paper, highlight \(red) \(green) \(blue)")
+            #expect((c[0] + c[1] + c[2]) / 3 * c[3] - nightPaper * c[3] > 90.0 / 765, "night paper sum, highlight \(red) \(green) \(blue)")
+            #expect(try over(night, nightInk) - over(night, nightPaper) >= 0.35, "night text, highlight \(red) \(green) \(blue)")
         }
         var system = NSColor.selectedTextBackgroundColor
         NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {

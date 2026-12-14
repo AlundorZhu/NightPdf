@@ -38,15 +38,33 @@ nonisolated final class TiledPageLayer: CATiledLayer {
     /// Tests: documents whose tiles take this much longer to render, as on
     /// a busy device.
     static let renderDelays = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: TimeInterval]())
+    /// Tests: documents whose next so many tiles come out blank, as a
+    /// failed render (or one Core Animation threw away) would.
+    static let lostTiles = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: Int]())
     #endif
+
+    /// A tile: its pixels at its level of detail.
+    struct Tile: Hashable {
+        let pixels: CGRect
+        let scale: CGFloat
+    }
 
     /// What this layer has drawn. Core Animation keeps every tile it draws,
     /// at every level, for as long as the layer lives: the page layer
-    /// replaces it when that grows past what the screen needs.
+    /// replaces it when that grows past what the screen needs. A tile drawn
+    /// again (`redraw`) takes the place of the one before.
     struct Drawing {
+        /// The tiles drawn, and their pixels.
+        var tiles: Set<Tile> = []
         var pixels = 0
         var inFlight = 0
         var last: CFTimeInterval = 0
+        /// The tiles rendered: where (in the layer's points, see `draw`) and
+        /// at which level (device pixels per point). A tile hayro couldn't
+        /// render shows the paper and isn't one of them.
+        var rendered: [Tile: (rect: CGRect, scale: CGFloat)] = [:]
+        /// Whether the layer's space is y down, as `draw` last found it.
+        var flipped = true
         /// Tiles rendered straight into Core Animation's bitmap.
         var inPlace = 0
         /// Off the page for good (`discard`): tiles Core Animation still
@@ -56,6 +74,16 @@ nonisolated final class TiledPageLayer: CATiledLayer {
 
     /// Shared with Core Animation's copies, which may be the ones drawing.
     let drawing: OSAllocatedUnfairLock<Drawing>
+
+    /// How often `redraw` asked for parts still missing since the view last
+    /// moved, and when it last did (or the layer was made); the document
+    /// view's, on the main thread.
+    var redrawRequests = 0
+    private var redrawnAt = CACurrentMediaTime()
+    /// The most times the parts still missing are asked for again: Core
+    /// Animation asks a window that draws nothing (hidden, minimised, in the
+    /// background) for no tiles, however often.
+    static let maxRedrawRequests = 3
 
     override class func fadeDuration() -> CFTimeInterval { 0.1 }
 
@@ -130,6 +158,62 @@ nonisolated final class TiledPageLayer: CATiledLayer {
         return contentsScale * pow(2, level)
     }
 
+    /// The parts of `rect` (in the page's display space, y down, in
+    /// points) that no tile of the level Core Animation draws for
+    /// `deviceScale` (of any level, if nil) covers yet: nothing is on screen
+    /// there at that sharpness. Empty once it is all rendered.
+    func missing(in rect: CGRect, deviceScale: CGFloat?) -> [CGRect] {
+        let rect = rect.intersection(bounds)
+        guard !rect.isNull, !rect.isEmpty, deviceScale.map({ $0 > 0 }) ?? true, contentsScale > 0 else { return [] }
+        let level = deviceScale.map(levelScale(for:))
+        // Rendered rectangles are whole pixels of their level.
+        let rendered = drawing.withLock { Array($0.rendered.values) }
+            .filter { tile in level.map { abs(tile.scale - $0) <= $0 * 0.01 } ?? true }
+            .map { $0.rect.insetBy(dx: -1 / $0.scale, dy: -1 / $0.scale).intersection(rect) }
+            .filter { !$0.isNull && !$0.isEmpty }
+        // The cells between every rendered rectangle's edges: each is wholly
+        // inside or outside each rectangle.
+        let xs = Set([rect.minX, rect.maxX] + rendered.flatMap { [$0.minX, $0.maxX] }).sorted()
+        let ys = Set([rect.minY, rect.maxY] + rendered.flatMap { [$0.minY, $0.maxY] }).sorted()
+        var missing: [CGRect] = []
+        for (top, bottom) in zip(ys, ys.dropFirst()) {
+            for (left, right) in zip(xs, xs.dropFirst()) {
+                let middle = CGPoint(x: (left + right) / 2, y: (top + bottom) / 2)
+                guard !rendered.contains(where: { $0.contains(middle) }) else { continue }
+                let cell = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+                // Joined to the cell before it on the same row.
+                if let last = missing.last, last.minY == cell.minY, last.maxX == cell.minX, last.height == cell.height {
+                    missing[missing.count - 1] = last.union(cell)
+                } else {
+                    missing.append(cell)
+                }
+            }
+        }
+        return missing
+    }
+
+    /// Whether Core Animation has asked this layer for nothing for a while
+    /// (since it was made, last drew, or was asked to draw again): 0.2 s,
+    /// twice as long after each time it was asked again, up to 0.8 s.
+    var isIdle: Bool {
+        let now = CACurrentMediaTime()
+        let wait = 0.2 * pow(2, CGFloat(min(redrawRequests, 2))), asked = redrawnAt
+        return drawing.withLock { $0.inFlight == 0 && now - max($0.last, asked) > wait }
+    }
+
+    /// Asks Core Animation again for parts of the page (in display space,
+    /// as `missing` gives them): it asks for no tile twice by itself, so one
+    /// it never asked for, or whose render failed, stays blank until then.
+    func redraw(_ rects: [CGRect]) {
+        redrawRequests += 1
+        redrawnAt = CACurrentMediaTime()
+        let flipped = drawing.withLock { $0.flipped }
+        for rect in rects {
+            setNeedsDisplay(flipped ? rect : CGRect(x: rect.minX, y: bounds.height - rect.maxY,
+                                                    width: rect.width, height: rect.height))
+        }
+    }
+
     /// Runs on Core Animation's drawing threads and blocks there until
     /// hayro has rendered the tile.
     override func draw(in context: CGContext) {
@@ -160,12 +244,18 @@ nonisolated final class TiledPageLayer: CATiledLayer {
         // context flips it (iOS, flipped Mac hosts), y-up otherwise.
         let flipped = context.ctm.d < 0
         let top = flipped ? clip.minY : bounds.height - clip.maxY
+        // What Core Animation asked for, in the page's display space.
+        let asked = CGRect(x: clip.minX, y: top, width: clip.width, height: clip.height)
         let pixels = CGRect(x: clip.minX * scale, y: top * scaleY,
                             width: clip.width * scale, height: clip.height * scaleY).integral
         let tile = HayroDocument.Tile(pageIndex: pageIndex, scale: scale, origin: pixels.origin,
                                       width: Int(pixels.width), height: Int(pixels.height), night: night)
         // Core Animation keeps the tile whether or not hayro fills it.
-        drawing.withLock { $0.pixels += tile.width * tile.height }
+        let key = Tile(pixels: pixels, scale: scale)
+        drawing.withLock {
+            if $0.tiles.insert(key).inserted { $0.pixels += tile.width * tile.height }
+            $0.flipped = flipped
+        }
         Self.allDrawn.withLock {
             $0.tiles += 1
             $0.pixels += tile.width * tile.height
@@ -175,6 +265,15 @@ nonisolated final class TiledPageLayer: CATiledLayer {
         if let delay = Self.renderDelays.withLock({ $0[ObjectIdentifier(document)] }) {
             Thread.sleep(forTimeInterval: delay)
             guard !drawing.withLock({ $0.isDiscarded }) else { return }
+        }
+        let lost = Self.lostTiles.withLock { lost in
+            guard let count = lost[ObjectIdentifier(document)], count > 0 else { return false }
+            lost[ObjectIdentifier(document)] = count - 1
+            return true
+        }
+        if lost {
+            drawing.withLock { $0.rendered[key] = nil }
+            return
         }
         #endif
 
@@ -209,13 +308,21 @@ nonisolated final class TiledPageLayer: CATiledLayer {
                 let target = HayroDocument.TileTarget(data: data + row * context.bytesPerRow + Int(shown.minX) * 4,
                                                       bytesPerRow: context.bytesPerRow)
                 if document.renderTile(part, into: target) {
-                    drawing.withLock { $0.inPlace += 1 }
+                    drawing.withLock {
+                        $0.inPlace += 1
+                        $0.rendered[key] = (asked, scale)
+                    }
                     Self.allDrawn.withLock { $0.inPlace += 1 }
+                } else {
+                    drawing.withLock { $0.rendered[key] = nil }
                 }
                 return
             }
         }
-        guard let image = document.renderTile(tile) else { return }
+        guard let image = document.renderTile(tile) else {
+            drawing.withLock { $0.rendered[key] = nil }
+            return
+        }
         context.saveGState()
         if flipped {
             // `draw(_:in:)` puts the image's first row at the rect's maxY.
@@ -227,5 +334,6 @@ nonisolated final class TiledPageLayer: CATiledLayer {
                                            width: display.width, height: display.height))
         }
         context.restoreGState()
+        drawing.withLock { $0.rendered[key] = (asked, scale) }
     }
 }
