@@ -1,5 +1,5 @@
 //
-//  ViewerQATests.swift
+//  KeyboardHandOffTests.swift
 //  NightPdfUITests
 //
 //  The reader's keyboard hand-offs between the page and the system's text
@@ -9,7 +9,7 @@
 
 import XCTest
 
-final class ViewerQATests: XCTestCase {
+final class KeyboardHandOffTests: XCTestCase {
     private var app: XCUIApplication!
 
     override func setUp() {

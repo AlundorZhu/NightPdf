@@ -95,7 +95,7 @@ nonisolated struct FileReloadTests {
     }
 
     /// A file left unfinished, however long it stands still, never replaces
-    /// the document the reader shows (QM2: it was taken after `patience`,
+    /// the document the reader shows (it used to be taken after `patience`,
     /// its later pages blank and its outline gone).
     @Test func anUnfinishedFileNeverReplacesTheShownDocument() async throws {
         let folder = try Self.folder()
@@ -169,7 +169,7 @@ nonisolated struct FileReloadTests {
         }
     }
 
-    /// Q2-IPH-1: a reload started from the main actor, as the reader's is,
+    /// A reload started from the main actor, as the reader's is,
     /// reads the file off it. Its coordinated read waits for the file's
     /// presenters to save, and the reader's document saves on the main
     /// thread: a read on the main thread waited for itself, for good.

@@ -146,7 +146,7 @@ nonisolated struct SearchCapTests {
         return pages.sorted { $0.pageIndex < $1.pageIndex }
     }
 
-    /// QM3: the list opened while the scan runs, at any point of it, keeps
+    /// The list opened while the scan runs, at any point of it, keeps
     /// the pages above the current match as they are while the rest of the
     /// scan comes in, wrapped pages included (they used to be pushed in above
     /// it), takes in later pages below it up to about `rowLimit` rows, and
@@ -202,7 +202,7 @@ nonisolated struct SearchCapTests {
         #expect(earlier.lowerBound < listed.range.lowerBound && earlier.upperBound == listed.range.upperBound)
     }
 
-    /// QM4: a list open during a scan takes in what the scan found a few
+    /// A list open during a scan takes in what the scan found a few
     /// times a second, not with every batch, and stays about `rowLimit` rows.
     @Test func aListTakesInAScanAFewTimesASecond() async throws {
         let line = Array(repeating: "night", count: 5).joined(separator: " ")

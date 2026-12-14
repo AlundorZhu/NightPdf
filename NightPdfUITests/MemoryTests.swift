@@ -252,7 +252,7 @@ final class MemoryTests: MemoryTestCase {
     }
 }
 
-/// Every scenario of the memory review (12-MEMORY.md). Several minutes per
+/// Every memory scenario on the real app. Several minutes per
 /// device; run with scripts/run-memory-tests.sh.
 final class MemoryScenarioTests: MemoryTestCase {
     func testOpenSampleIdle() {
