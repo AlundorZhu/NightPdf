@@ -638,6 +638,7 @@ extension DocumentView {
         onSceneActivity?(false)
         onClose?()
         document = nil
+        CATransaction.flush()
     }
 
     /// Sheets and other windows take key status, so it's the app's activity

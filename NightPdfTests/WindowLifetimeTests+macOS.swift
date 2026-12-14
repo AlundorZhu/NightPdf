@@ -206,10 +206,12 @@ struct WindowLifetimeMemoryTests {
         DocumentWindows.closePanels()
     }
 
-    /// The footprint (relieved) and the allocator's live bytes.
+    /// The footprint (relieved), the allocator's live bytes and the tile
+    /// bitmaps (purgeable, in use).
     struct Reading {
         var footprint: Int
         var live: Int
+        var tiles: Int
 
         static func now() async -> Reading {
             await DocumentWindows.settle(0.5)
@@ -218,11 +220,18 @@ struct WindowLifetimeMemoryTests {
             let footprint = Footprint.relieved
             var stats = malloc_statistics_t()
             malloc_zone_statistics(nil, &stats)
-            return Reading(footprint: footprint, live: stats.size_in_use)
+            var info = task_vm_info_data_t()
+            var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+            _ = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+                }
+            }
+            return Reading(footprint: footprint, live: stats.size_in_use, tiles: Int(info.ledger_purgeable_nonvolatile))
         }
 
         static func - (lhs: Reading, rhs: Reading) -> Reading {
-            Reading(footprint: lhs.footprint - rhs.footprint, live: lhs.live - rhs.live)
+            Reading(footprint: lhs.footprint - rhs.footprint, live: lhs.live - rhs.live, tiles: lhs.tiles - rhs.tiles)
         }
     }
 
@@ -250,6 +259,7 @@ struct WindowLifetimeMemoryTests {
             remains.append(try await DocumentWindows.openReadClose(url))
             after = await Reading.now() - base
             log.note("\(count) windows: closed \(round + 1), live \(Footprint.megabytes(after.live)), "
+                     + "tiles \(Footprint.megabytes(after.tiles)), "
                      + "alive \(remains.filter { $0.window != nil }.count) windows, "
                      + "\(remains.filter { $0.view != nil }.count) views, \(remains.filter { $0.document != nil }.count) documents",
                      now: after.footprint, peak: after.footprint)
@@ -278,7 +288,8 @@ struct WindowLifetimeMemoryTests {
         }
         // From the first on: the first window after others closed shares their leftovers.
         let added = readings.last! - readings[0]
-        return (Reading(footprint: max(added.footprint, 0) / (count - 1), live: max(added.live, 0) / (count - 1)),
+        return (Reading(footprint: max(added.footprint, 0) / (count - 1), live: max(added.live, 0) / (count - 1),
+                        tiles: max(added.tiles, 0) / (count - 1)),
                 windows.filter { $0.object != nil }.count)
     }
 
@@ -309,11 +320,12 @@ struct WindowLifetimeMemoryTests {
         // footprint, also what the allocator can't give back of pages a
         // document's allocations shared with the window's. Its document, the
         // pages and their tiles are not in it: large.pdf's alone are 20–30 MB.
-        let window = Reading(footprint: empty.each.footprint + (6 << 20), live: empty.each.live + (3 << 20))
+        let window = Reading(footprint: empty.each.footprint + (6 << 20), live: empty.each.live + (3 << 20), tiles: 0)
         log.note("empty windows kept \(empty.keptWindows) of 5, each live \(mb(empty.each.live))",
                  now: empty.each.footprint, peak: empty.each.footprint)
         for (count, rounds) in [(3, three), (10, ten)] {
             let kept = rounds.keptWindows
+            #expect(rounds.after.tiles <= 1 << 20, "\(count) closed: \(mb(rounds.after.tiles)) MB of tiles")
             #expect(rounds.after.live <= (4 << 20) + kept * window.live,
                     "\(count) closed: \(mb(rounds.after.live)) MB live, \(kept) windows kept")
             #expect(rounds.after.footprint <= (8 << 20) + kept * window.footprint,
