@@ -78,7 +78,7 @@ final class PerformanceTests: XCTestCase {
         }
     }
 
-    /// "night" matches about 90,000 times; the search stops at 5,000.
+    /// "night" matches about 120,000 times, on every page.
     func testSearchLargeDocument() {
         app.launch()
         open("Large")
@@ -89,9 +89,9 @@ final class PerformanceTests: XCTestCase {
             field.typeText("night\n")
             let status = app.staticTexts["search.status"]
             XCTAssert(status.waitForExistence(timeout: 30))
-            // "Match 1 of 1,234+" while searching; no "+" when done, or "5,000+" at the cap.
-            let deadline = Date.now.addingTimeInterval(60)
-            while Date.now < deadline, status.label.hasSuffix("+"), !status.label.hasSuffix("5,000+") {
+            // "1 of 1,234+" while searching; no "+" when done.
+            let deadline = Date.now.addingTimeInterval(120)
+            while Date.now < deadline, status.label.hasSuffix("+") {
                 RunLoop.current.run(until: Date.now.addingTimeInterval(0.2))
             }
             app.buttons["search.done"].tap()

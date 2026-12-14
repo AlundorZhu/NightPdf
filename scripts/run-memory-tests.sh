@@ -24,10 +24,13 @@ if [[ "${1:-}" == mac ]]; then
     # One test host per test: memory the allocator keeps from one test and hands back during the
     # next would make the next one's readings low (or negative).
     TESTS=(${=${ONLY:-}})
-    (( ${#TESTS} )) || for NAME in 'scrollEndToEnd(_:)' 'zoomCycles(_:)' 'twoUp(_:)' 'pageByPage()' \
-                                  'selectAllAndScroll()' 'resizeRepeatedly()' 'reopenTenTimes()'; do
-        TESTS+=(NightPdfTests/MacMemoryTests/$NAME)
-    done
+    if (( ! ${#TESTS} )); then
+        for NAME in 'scrollEndToEnd(_:)' 'zoomCycles(_:)' 'twoUp(_:)' 'pageByPage()' \
+                    'selectAllAndScroll()' 'resizeRepeatedly()' 'reopenTenTimes()'; do
+            TESTS+=(NightPdfTests/MacMemoryTests/$NAME)
+        done
+        TESTS+=(NightPdfTests/WindowLifetimeMemoryTests)
+    fi
     FAILED=()
     for TEST in $TESTS; do
         "${XCODE[@]}" test-without-building -only-testing:"$TEST" || FAILED+=("$TEST")

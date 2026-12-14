@@ -631,6 +631,15 @@ extension DocumentView {
 
     // MARK: - Window
 
+    /// The reader saves its place and lets go (`onClose`), then the pages,
+    /// their tiles and the document go at once: SwiftUI and AppKit may keep
+    /// a closed window, and so this view, for a long while.
+    private func windowWillClose() {
+        onSceneActivity?(false)
+        onClose?()
+        document = nil
+    }
+
     /// Sheets and other windows take key status, so it's the app's activity
     /// that counts, not the window's; otherwise opening the contents would
     /// save the position as if the reader had left.
@@ -648,7 +657,6 @@ extension DocumentView {
             (NSApplication.didBecomeActiveNotification, nil, true),
             (NSApplication.willResignActiveNotification, nil, false),
             (NSApplication.willTerminateNotification, nil, false),
-            (NSWindow.willCloseNotification, window, false),
             (NSWindow.didBecomeKeyNotification, window, nil),
             (NSWindow.didResignKeyNotification, window, nil),
         ]
@@ -665,6 +673,10 @@ extension DocumentView {
                 }
             })
         }
+        mac.appObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.windowWillClose() }
+        })
         updateSelectionColor()
         registerServices()
         // The pages take the keyboard unless something else has it.

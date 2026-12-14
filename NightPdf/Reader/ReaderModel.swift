@@ -8,14 +8,15 @@ import SwiftUI
 
 @Observable
 final class ReaderModel {
-    let document: HayroDocument?
+    /// Nil once closed.
+    @ObservationIgnored private(set) var document: HayroDocument?
     let search: DocumentSearch?
     /// Follows the file when it's renamed or moved while open.
     private(set) var fileURL: URL?
     #if os(iOS)
     let knocks = KnockDetector.shared
     #endif
-    private let data: Data
+    private var data: Data
 
     @ObservationIgnored private(set) weak var view: DocumentView?
     /// Where on the restored page to scroll to when the view attaches.
@@ -92,6 +93,9 @@ final class ReaderModel {
         view.onPageChange = { [weak self] page in self?.pageDidChange(page) }
         view.onJump = { [weak self] from, to in self?.didJump(from: from, to: to) }
         view.onSceneActivity = { [weak self] isActive in self?.sceneActivityChanged(isActive) }
+        #if os(macOS)
+        view.onClose = { [weak self] in self?.close() }
+        #endif
         #if os(iOS)
         view.onTouch = { [weak self] isDown in self?.knocks.touchChanged(isDown: isDown) }
         #endif
@@ -170,13 +174,21 @@ final class ReaderModel {
     }
 
     /// The reader is going away, closed or replaced by a reload: saves the
-    /// position and stops what still runs for it.
+    /// position, stops what still runs for it, and lets go of the document
+    /// (the core's parse and caches, the file's bytes), the search's page
+    /// texts and the thumbnails at once, whatever still holds the reader (a
+    /// closed window's views can outlive it). Closing again does nothing.
     func close() {
         #if os(iOS)
         listenForKnocks(false)
         #endif
         savePosition()
-        search?.cancel()
+        search?.close()
+        document = nil
+        data = Data()
+        thumbnails.removeAllObjects()
+        outline = []
+        outlinePageIndices = [:]
     }
 
     /// A reader for the file's new contents, opening where this one is, at

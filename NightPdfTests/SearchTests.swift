@@ -65,7 +65,9 @@ nonisolated struct SearchCapTests {
         var results: [SearchResult] = []
         var isCapped = false
         for await batch in DocumentSearch.matches(of: query, in: document, strings: PageStrings(), limit: limit) {
-            results += batch.results
+            for page in batch.pages {
+                results += page.ranges.map { SearchResult(id: results.count, pageIndex: page.pageIndex, range: $0) }
+            }
             isCapped = isCapped || batch.isCapped
         }
         return (results, isCapped)
@@ -92,9 +94,39 @@ nonisolated struct SearchCapTests {
         #expect(!exact.isCapped)
     }
 
-    @Test func snippetsComeWithResults() async throws {
-        let found = try await search("conclusion", limit: 10)
-        let first = try #require(found.results.first)
-        #expect(first.snippet.match.lowercased() == "conclusion")
+    /// The results list makes a match's snippet from the page's text.
+    @MainActor
+    @Test func snippetsAreMadeForResults() async throws {
+        let search = DocumentSearch(document: try HayroDocument(data: TestPDF.sample()))
+        search.begin()
+        search.query = "conclusion"
+        search.submit()
+        let deadline = ContinuousClock.now + .seconds(30)
+        while search.isFinding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let first = try #require(search.result(at: 0))
+        let snippet = try #require(await search.snippet(for: first))
+        let bold = snippet.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+        #expect(bold.map { String(snippet[$0.range].characters).lowercased() } == ["conclusion"])
+        search.strings.trim()
+        #expect(await search.snippet(for: first) == snippet, "read again once search let go of the text")
+        search.end()
+    }
+}
+
+/// The results list's pages: around the current match, and more before or
+/// after on request, about `rowLimit` matches at a time.
+@MainActor
+@Suite struct SearchResultsListTests {
+    @Test func listsPagesAroundTheCurrentMatch() {
+        let pages = (0..<100).map { DocumentSearch.ResultsPage(pageIndex: $0, first: $0 * 50, count: 50) }
+        let around = SearchResultsView.extend(50..<51, in: pages, before: nil)
+        #expect(around.contains(50) && around.lowerBound > 0 && around.upperBound < pages.count)
+        #expect(around.count <= SearchResultsView.rowLimit / 50 + 2)
+        #expect(abs((50 - around.lowerBound) - (around.upperBound - 51)) <= 1, "as many pages on either side")
+        let earlier = SearchResultsView.extend(around, in: pages, before: true)
+        #expect(earlier.upperBound == around.upperBound && earlier.lowerBound < around.lowerBound)
+        let later = SearchResultsView.extend(around, in: pages, before: false)
+        #expect(later.lowerBound == around.lowerBound && later.upperBound > around.upperBound)
+        #expect(SearchResultsView.extend(0..<1, in: Array(pages.prefix(3)), before: nil) == 0..<3, "a short list is whole")
     }
 }

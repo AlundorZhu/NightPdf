@@ -332,8 +332,8 @@ final class MemoryScenarioTests: MemoryTestCase {
         field.typeText("night\n")
         let status = app.staticTexts["search.status"]
         XCTAssert(status.waitForExistence(timeout: 30))
-        let deadline = Date.now.addingTimeInterval(60)
-        while Date.now < deadline, status.label.hasSuffix("+"), !status.label.hasSuffix("5,000+") {
+        let deadline = Date.now.addingTimeInterval(120)
+        while Date.now < deadline, status.label.hasSuffix("+") {
             RunLoop.current.run(until: Date.now.addingTimeInterval(0.2))
         }
         expect(reading("searched"), now: budget.idle + 20, peak: budget.moving + 20, "searched")

@@ -153,12 +153,12 @@ final class NightPdfUITests: XCTestCase {
         XCTAssert(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "Return puts the keyboard away")
         let status = app.staticTexts["search.status"]
         XCTAssert(status.waitForExistence(timeout: 5))
-        XCTAssert(waitFor { status.label.range(of: #"^Match 1 of \d+$"#, options: .regularExpression) != nil },
+        XCTAssert(waitFor { status.label.range(of: #"^1 of \d+$"#, options: .regularExpression) != nil },
                   status.label)
         snap("search-results")
 
         app.buttons["search.next"].tap()
-        XCTAssert(waitFor { status.label.range(of: #"^Match 2 of \d+$"#, options: .regularExpression) != nil },
+        XCTAssert(waitFor { status.label.range(of: #"^2 of \d+$"#, options: .regularExpression) != nil },
                   status.label)
         snap("search-next")
 
@@ -168,7 +168,7 @@ final class NightPdfUITests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'results.row.'")).firstMatch
         XCTAssert(row.exists)
         row.tap()
-        XCTAssert(waitFor { status.label.range(of: #"^Match 1 of \d+$"#, options: .regularExpression) != nil },
+        XCTAssert(waitFor { status.label.range(of: #"^1 of \d+$"#, options: .regularExpression) != nil },
                   status.label)
 
         // Tapping the field brings the keyboard back to refine the search.
@@ -187,7 +187,7 @@ final class NightPdfUITests: XCTestCase {
         app.typeText("hendrerit sem")
         XCTAssertEqual(field.value as? String, "hendrerit sem")
         app.typeText("\n")
-        XCTAssert(waitFor { status.label == "Match 1 of 1" }, "cross-line phrase: \(status.label)")
+        XCTAssert(waitFor { status.label == "1 of 1" }, "cross-line phrase: \(status.label)")
         snap("search-cross-line")
         app.buttons["search.done"].tap()
         XCTAssert(app.buttons["reader.search"].waitForExistence(timeout: 3))

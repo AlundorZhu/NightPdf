@@ -128,6 +128,9 @@ final class DocumentView: PlatformView {
     /// All iOS stored state; the class is in DocumentView+iOS.swift.
     let ios = IOSState()
     #else
+    /// The view's window is closing; the view lets go of the document
+    /// right after.
+    var onClose: (() -> Void)?
     /// All Mac stored state; the class is in DocumentView+macOS.swift.
     let mac = MacState()
     #endif

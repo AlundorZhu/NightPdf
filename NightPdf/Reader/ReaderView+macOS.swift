@@ -82,24 +82,33 @@ struct DocumentReader: View {
 
     /// For the menu bar.
     private var actions: ReaderActions {
-        let canStep = search.isActive && !search.results.isEmpty
-        return ReaderActions(
-            find: { startSearch() },
-            findNext: canStep ? { search.next() } : nil,
-            findPrevious: canStep ? { search.previous() } : nil,
-            goToPage: { showingGoToPage = true },
-            print: { model.printDocument() },
-            zoomIn: { model.zoomIn() },
-            zoomOut: { model.zoomOut() },
-            actualSize: { model.zoomToActualSize() },
-            zoomToFit: { model.zoomToFit() },
-            goBack: model.returnStack.isEmpty ? nil : { model.returnToPrevious() }
-        )
+        let showsGoToPage = $showingGoToPage, focusesSearch = $searchFieldFocused
+        return Self.actions(model: model, search: search,
+                            find: { [weak search] in
+                                search?.begin()
+                                focusesSearch.wrappedValue = true
+                            },
+                            goToPage: { showsGoToPage.wrappedValue = true })
     }
 
-    private func startSearch() {
-        search.begin()
-        searchFieldFocused = true
+    /// The menu bar keeps the last window's actions after it closes, so they
+    /// hold the reader and its search weakly, and no view. `find` and
+    /// `goToPage` set the view's state.
+    static func actions(model: ReaderModel, search: DocumentSearch, find: @escaping () -> Void,
+                        goToPage: @escaping () -> Void) -> ReaderActions {
+        let canStep = search.isActive && search.count > 0
+        return ReaderActions(
+            find: find,
+            findNext: canStep ? { [weak search] in search?.next() } : nil,
+            findPrevious: canStep ? { [weak search] in search?.previous() } : nil,
+            goToPage: goToPage,
+            print: { [weak model] in model?.printDocument() },
+            zoomIn: { [weak model] in model?.zoomIn() },
+            zoomOut: { [weak model] in model?.zoomOut() },
+            actualSize: { [weak model] in model?.zoomToActualSize() },
+            zoomToFit: { [weak model] in model?.zoomToFit() },
+            goBack: model.returnStack.isEmpty ? nil : { [weak model] in model?.returnToPrevious() }
+        )
     }
 
     // MARK: - Sidebar
@@ -159,11 +168,12 @@ struct DocumentReader: View {
                     Button("Previous Match", systemImage: "chevron.up", action: search.previous)
                         .help("Previous Match (⇧⌘G)")
                         .accessibilityIdentifier("search.previous")
+                        .disabled(!search.canStepBack)
                     Button("Next Match", systemImage: "chevron.down", action: search.next)
                         .help("Next Match (⌘G)")
                         .accessibilityIdentifier("search.next")
+                        .disabled(!search.canStepForward)
                 }
-                .disabled(search.results.isEmpty)
             }
 
             ToolbarItem(placement: .primaryAction) {
@@ -172,7 +182,7 @@ struct DocumentReader: View {
                 }
                 .help("All Results")
                 .accessibilityIdentifier("search.results")
-                .disabled(search.results.isEmpty)
+                .disabled(search.count == 0)
                 .popover(isPresented: $showingResults, arrowEdge: .bottom) {
                     SearchResultsView(search: search)
                 }
@@ -218,15 +228,14 @@ struct DocumentReader: View {
     @ViewBuilder
     private var searchStatus: some View {
         let isCurrent = search.isQueryCurrent
-        if isCurrent && search.isFinding && search.results.isEmpty {
+        if isCurrent && search.isFinding && search.count == 0 {
             ProgressView()
                 .controlSize(.small)
         } else if isCurrent && !search.searchedQuery.isEmpty {
             Group {
-                if let index = search.currentIndex {
-                    let count = "\(search.countText)\(search.isFinding && !search.isCapped ? "+" : "")"
-                    Text("\(index + 1) of \(count)")
-                        .accessibilityLabel("Match \(index + 1) of \(count)")
+                if let status = search.statusText {
+                    Text(status)
+                        .accessibilityLabel("Match \(status)")
                 } else if !search.isFinding {
                     Text("None")
                         .accessibilityLabel("No matches")

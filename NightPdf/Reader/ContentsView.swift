@@ -69,6 +69,9 @@ struct ContentsView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .presentationDetents([.medium, .large])
+        // Solid at half height too: on the glass, over the page, small text
+        // loses its contrast.
+        .presentationBackground(Color(.systemBackground))
         .onAppear { Signposts.end("Show Contents") }
     }
 }
@@ -166,7 +169,7 @@ struct OutlineList: View {
             if let page = model.pageIndex(of: node) {
                 Text("\(page + 1)")
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
             }
         }
     }
@@ -302,7 +305,8 @@ private struct PageThumbnail: View {
 
             Text("\(index + 1)")
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
+                .fontWeight(isCurrent ? .bold : .regular)
+                .foregroundStyle(.primary)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // Drawn again for a screen with another scale, e.g. a window moved to a non-Retina display.

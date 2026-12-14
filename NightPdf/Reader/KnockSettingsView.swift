@@ -89,6 +89,9 @@ struct KnockSettingsView: View {
         .presentationSizing(.form.fitted(horizontal: false, vertical: isRegularWidth))
         .presentationDetents(isRegularWidth ? [.large] : [.medium, .large])
         .presentationBackgroundInteraction(isRegularWidth ? .enabled : .enabled(upThrough: .medium))
+        // Solid at half height too: on the glass, over the page, the
+        // footnotes lose their contrast.
+        .presentationBackground(Color(.systemGroupedBackground))
         .onAppear { knocks.meterAppeared() }
         .onDisappear { knocks.meterDisappeared() }
     }

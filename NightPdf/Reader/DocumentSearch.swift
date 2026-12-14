@@ -6,13 +6,19 @@
 import os
 import SwiftUI
 
-nonisolated struct SearchResult: Identifiable, Sendable {
+/// A match: its page, and its character range in the page's text.
+nonisolated struct SearchResult: Identifiable, Equatable, Sendable {
+    /// Its place in the search's walk through the document, which starts at
+    /// the reader's page: 0 is the first match there or after it.
     let id: Int
     let pageIndex: Int
-    /// Character range in the page's text.
     let range: NSRange
-    /// For the results list; made by the search, which has the page's text at hand.
-    let snippet: SearchSnippet
+}
+
+/// One page's matches, in the order they are on the page.
+nonisolated struct PageMatches: Equatable, Sendable {
+    let pageIndex: Int
+    let ranges: [NSRange]
 }
 
 /// A match with some text on either side, whitespace collapsed.
@@ -58,16 +64,27 @@ nonisolated struct SearchSnippet: Equatable, Sendable {
 }
 
 /// Find in document. Each page's text comes from the core's search lane
-/// and is scanned off the main actor; pages are searched a few at a time in
-/// parallel, and results arrive in page order, in batches. Line breaks read
-/// as spaces, so a phrase that wraps onto the next line is found.
+/// and is scanned off the main actor, a few pages at a time in parallel.
+/// The search starts at the reader's page, goes on to the last page, then
+/// from the first page back round to it; matches arrive in that order, in
+/// batches. So the first match is the first at or after the reader, and
+/// Next and Previous walk the document from there, wrapping round once it
+/// has all been searched. Line breaks read as spaces, so a phrase that
+/// wraps onto the next line is found.
+///
+/// A match is kept as its range alone, in the highlights; the results list
+/// makes the snippets of the rows it shows.
 @Observable
 final class DocumentSearch {
     var isActive = false
     var query = ""
     /// The query the results belong to; `query` may have been edited since.
     private(set) var searchedQuery = ""
-    private(set) var results: [SearchResult] = []
+    /// The matches found so far.
+    private(set) var count = 0
+    /// The pages with matches, in the order searched, each with the index
+    /// of its first match. A page's ranges are in `highlights`.
+    private(set) var runs: [(pageIndex: Int, first: Int)] = []
     private(set) var currentIndex: Int?
     private(set) var isFinding = false
     /// The search stopped at `maxResults`; there are more matches.
@@ -75,18 +92,20 @@ final class DocumentSearch {
     /// What the document view highlights.
     private(set) var highlights = SearchHighlights()
 
-    /// A one-letter query can match hundreds of thousands of times, and each
-    /// match is a highlight and a row in the results list.
-    nonisolated static let maxResults = 5_000
+    /// Every match is kept, so that every one can be reached; this only
+    /// bounds a search for a single letter in a huge document, at 16 bytes a
+    /// match.
+    nonisolated static let maxResults = 2_000_000
 
     /// Scrolls to a match; set by the reader (not a history jump).
     @ObservationIgnored var reveal: ((SearchResult) -> Void)?
-    /// The page the reader is on, where the first selected match is looked for.
+    /// The page the reader is on, where the search starts.
     @ObservationIgnored var startPage: () -> Int = { 0 }
     /// Page texts as searched, kept while search is open so a new query
     /// doesn't extract them again.
     @ObservationIgnored let strings = PageStrings()
-    @ObservationIgnored private let document: HayroDocument
+    /// Nil once closed.
+    @ObservationIgnored private var document: HayroDocument?
     @ObservationIgnored private var firstPage = 0
     /// A search ran since the last `end()`, so there are page texts to let go of.
     @ObservationIgnored private var hasSearched = false
@@ -114,7 +133,7 @@ final class DocumentSearch {
         guard hasSearched else { return }
         hasSearched = false
         strings.trim()
-        document.trim()
+        document?.trim()
         highlights = SearchHighlights(version: highlights.version + 1)
     }
 
@@ -124,10 +143,25 @@ final class DocumentSearch {
         clearResults()
     }
 
+    /// The field was cleared: its matches and their highlights go too.
+    /// Search stays open, with the page texts for the next query.
+    func clearQuery() {
+        query = ""
+        clearResults()
+    }
+
+    /// The reader is gone: stops the search and lets go of the document and
+    /// the page texts read so far. Nothing searches after this.
+    func close() {
+        clearResults()
+        document = nil
+        strings.trim()
+    }
+
     /// Return in the search field: a new query searches, the same one moves on.
     func submit() {
         let text = Self.normalized(query)
-        if text == searchedQuery && !results.isEmpty {
+        if text == searchedQuery && count > 0 {
             next()
         } else {
             find(text)
@@ -148,41 +182,100 @@ final class DocumentSearch {
         find(text)
     }
 
+    /// Past the last match found back to the first, and the other way, once
+    /// the whole document has been searched; until then the matches before
+    /// the reader's page aren't in yet.
+    private var wraps: Bool {
+        !isFinding && !isCapped
+    }
+
+    var canStepForward: Bool {
+        count > 0 && ((currentIndex ?? -1) + 1 < count || wraps)
+    }
+
+    var canStepBack: Bool {
+        count > 0 && ((currentIndex ?? 0) > 0 || wraps)
+    }
+
     func next() {
-        guard !results.isEmpty else { return }
-        if let currentIndex {
-            select((currentIndex + 1) % results.count)
-        } else {
-            // Like the first match selected: from where the reader is.
-            select(results.firstIndex { $0.pageIndex >= firstPage } ?? 0)
-        }
+        guard canStepForward else { return }
+        select(currentIndex.map { ($0 + 1) % count } ?? 0)
     }
 
     func previous() {
-        guard !results.isEmpty else { return }
-        select(((currentIndex ?? 0) - 1 + results.count) % results.count)
+        guard canStepBack else { return }
+        select(((currentIndex ?? 0) - 1 + count) % count)
     }
 
     /// Makes a match the current one, and scrolls to it if `reveals`.
     func select(_ index: Int, reveals: Bool = true) {
-        guard results.indices.contains(index) else { return }
+        guard let result = result(at: index) else { return }
         currentIndex = index
-        let result = results[index]
         highlights.current = (result.pageIndex, result.range)
         highlights.version += 1
         if reveals { reveal?(result) }
     }
 
-    /// The match with some text on either side, for the results list.
-    func snippet(for result: SearchResult) -> AttributedString {
-        var emphasized = AttributedString(result.snippet.match)
+    /// The match `index` steps into the search.
+    func result(at index: Int) -> SearchResult? {
+        guard index >= 0, index < count, !runs.isEmpty else { return nil }
+        // The last page whose first match is at or before `index`.
+        var low = 0, high = runs.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if runs[middle].first <= index { low = middle } else { high = middle - 1 }
+        }
+        let run = runs[low]
+        guard let ranges = highlights.ranges[run.pageIndex], index - run.first < ranges.count else { return nil }
+        return SearchResult(id: index, pageIndex: run.pageIndex, range: ranges[index - run.first])
+    }
+
+    /// A page of the results list: its matches are `first..<first + count`.
+    struct ResultsPage: Identifiable, Equatable {
+        let pageIndex: Int
+        let first: Int
+        let count: Int
+        var id: Int { pageIndex }
+    }
+
+    /// The pages with matches in page order, for the results list.
+    var resultsPages: [ResultsPage] {
+        let pages = runs.indices.map { index in
+            let end = index + 1 < runs.count ? runs[index + 1].first : count
+            return ResultsPage(pageIndex: runs[index].pageIndex, first: runs[index].first, count: end - runs[index].first)
+        }
+        // Searched from the reader's page to the end, then from the start:
+        // the wrap is where the page numbers drop.
+        guard let wrap = pages.indices.dropFirst().first(where: { pages[$0].pageIndex < pages[$0 - 1].pageIndex })
+        else { return pages }
+        return Array(pages[wrap...] + pages[..<wrap])
+    }
+
+    /// The match with some text on either side, for the results list, from
+    /// the page's text as searched (read again if search let go of it).
+    func snippet(for result: SearchResult) async -> AttributedString? {
+        let text: NSString
+        if let cached = strings[result.pageIndex] {
+            text = cached
+        } else {
+            guard let page = try? await document?.text(onPage: result.pageIndex, lane: .interactive) else { return nil }
+            text = PageStrings.searchable(page.string)
+        }
+        let snippet = SearchSnippet(range: result.range, in: text)
+        var emphasized = AttributedString(snippet.match)
         emphasized.inlinePresentationIntent = .stronglyEmphasized
-        return AttributedString(result.snippet.head) + emphasized + AttributedString(result.snippet.tail)
+        return AttributedString(snippet.head) + emphasized + AttributedString(snippet.tail)
     }
 
     /// The number of matches, with a "+" when the search stopped at the cap.
     var countText: String {
-        "\(results.count.formatted())\(isCapped ? "+" : "")"
+        "\(count.formatted())\(isCapped ? "+" : "")"
+    }
+
+    /// "3 of 120", with a "+" while more may come.
+    var statusText: String? {
+        guard let currentIndex else { return nil }
+        return "\((currentIndex + 1).formatted()) of \(countText)\(isFinding && !isCapped ? "+" : "")"
     }
 
     /// The results (or the search under way) are for the text in the field,
@@ -199,28 +292,25 @@ final class DocumentSearch {
     private func find(_ text: String) {
         clearResults()
         searchedQuery = text
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, let document else { return }
         hasSearched = true
         firstPage = startPage()
         isFinding = true
         let generation = generation
         let interval = Signposts.signposter.beginInterval("Search")
         findTask = Task {
-            for await batch in Self.matches(of: text, in: document, strings: strings) {
+            for await batch in Self.matches(of: text, in: document, strings: strings, from: firstPage) {
                 guard !Task.isCancelled, generation == self.generation else { break }
-                add(batch.results)
+                add(batch.pages)
                 if batch.isCapped { isCapped = true }
             }
             guard !Task.isCancelled, generation == self.generation else {
                 Signposts.signposter.endInterval("Search", interval, "cancelled")
                 return
             }
-            Signposts.signposter.endInterval("Search", interval, "\(self.results.count) matches")
+            Signposts.signposter.endInterval("Search", interval, "\(self.count) matches")
             isFinding = false
-            if currentIndex == nil && !results.isEmpty {
-                select(0, reveals: isReaderWhereSearchStarted)
-            }
-            let found = results.isEmpty ? "No matches" : results.count == 1 ? "1 match" : "\(countText) matches"
+            let found = count == 0 ? "No matches" : count == 1 ? "1 match" : "\(countText) matches"
             AccessibilityNotification.Announcement(found).post()
         }
     }
@@ -230,7 +320,8 @@ final class DocumentSearch {
         findTask = nil
         generation += 1
         searchedQuery = ""
-        results = []
+        count = 0
+        runs = []
         currentIndex = nil
         isFinding = false
         isCapped = false
@@ -239,20 +330,21 @@ final class DocumentSearch {
         }
     }
 
-    private func add(_ batch: [SearchResult]) {
-        guard !batch.isEmpty else { return }
-        let first = results.count
-        let numbered = batch.enumerated().map { offset, result in
-            SearchResult(id: first + offset, pageIndex: result.pageIndex, range: result.range, snippet: result.snippet)
+    private func add(_ pages: [PageMatches]) {
+        guard !pages.isEmpty else { return }
+        var count = count
+        var runs = runs
+        for page in pages where !page.ranges.isEmpty {
+            runs.append((page.pageIndex, count))
+            highlights.ranges[page.pageIndex] = page.ranges
+            count += page.ranges.count
         }
-        results.append(contentsOf: numbered)
-        for result in numbered {
-            highlights.ranges[result.pageIndex, default: []].append(result.range)
-        }
+        self.runs = runs
+        self.count = count
         highlights.version += 1
-        // Start from where the reader is, not from page 1.
-        if currentIndex == nil, let here = numbered.first(where: { $0.pageIndex >= firstPage }) {
-            select(here.id, reveals: isReaderWhereSearchStarted)
+        // The first match at or after the reader's page.
+        if currentIndex == nil && count > 0 {
+            select(0, reveals: isReaderWhereSearchStarted)
         }
     }
 
@@ -262,41 +354,49 @@ final class DocumentSearch {
         startPage() == firstPage
     }
 
-    /// Searches the pages a few at a time and yields matches in page order,
-    /// about ten times a second, so the UI updates in steps rather than once
-    /// per page. Stops once `limit` are in; the last batch says whether it did.
-    /// `query` is matched as given (see `normalized(_:)`).
+    /// Searches the pages a few at a time, from `start` to the last page and
+    /// then from the first page up to `start`, and yields their matches in
+    /// that order, about ten times a second, so the UI updates in steps
+    /// rather than once per page. Stops once `limit` are in; the last batch
+    /// says whether it did. `query` is matched as given (see `normalized(_:)`).
     nonisolated static func matches(
-        of query: String, in document: HayroDocument, strings: PageStrings, limit: Int = maxResults
-    ) -> AsyncStream<(results: [SearchResult], isCapped: Bool)> {
+        of query: String, in document: HayroDocument, strings: PageStrings, from start: Int = 0,
+        limit: Int = maxResults
+    ) -> AsyncStream<(pages: [PageMatches], isCapped: Bool)> {
         AsyncStream { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 let pageCount = document.pageCount
+                let start = min(max(start, 0), max(pageCount - 1, 0))
                 // Enough pages in flight to keep every search thread busy.
                 let width = max(2 * (HayroDocument.workerCount - 1), 1)
-                var next = 0                    // the page to report next
-                var done: [Int: [SearchResult]] = [:]
-                var batch: [SearchResult] = []
+                var next = 0                    // the step to report next
+                var done: [Int: [NSRange]] = [:]   // by step
+                var batch: [PageMatches] = []
                 var total = 0
                 var isCapped = false
                 var lastYield = ContinuousClock.now
 
-                await withTaskGroup(of: (Int, [SearchResult]).self) { group in
+                await withTaskGroup(of: (Int, [NSRange]).self) { group in
+                    // Step `step` searches page `(start + step) % pageCount`.
                     var submitted = 0
-                    while submitted < min(width, pageCount) {
-                        let page = submitted
+                    func submit() {
+                        let step = submitted, page = (start + step) % pageCount
                         // One more than fits, to tell a full set from a cut-off one.
-                        group.addTask { (page, await matches(of: query, onPage: page, in: document, strings: strings,
+                        group.addTask { (step, await matches(of: query, onPage: page, in: document, strings: strings,
                                                              limit: limit + 1)) }
                         submitted += 1
                     }
-                    for await (page, found) in group {
+                    while submitted < min(width, pageCount) { submit() }
+                    for await (step, found) in group {
                         guard !Task.isCancelled else { break }
                         // Pages finish out of order; hold them until the ones before are in.
-                        done[page] = found
+                        done[step] = found
                         while !isCapped, let ready = done.removeValue(forKey: next) {
                             let room = limit - total
-                            batch += ready.prefix(room)
+                            if !ready.isEmpty && room > 0 {
+                                let kept = ready.count <= room ? ready : Array(ready.prefix(room))
+                                batch.append(PageMatches(pageIndex: (start + next) % pageCount, ranges: kept))
+                            }
                             total += min(ready.count, room)
                             isCapped = ready.count > room
                             next += 1
@@ -307,12 +407,7 @@ final class DocumentSearch {
                             batch = []
                             lastYield = .now
                         }
-                        if submitted < pageCount {
-                            let page = submitted
-                            group.addTask { (page, await matches(of: query, onPage: page, in: document,
-                                                                 strings: strings, limit: limit + 1)) }
-                            submitted += 1
-                        }
+                        if submitted < pageCount { submit() }
                     }
                     group.cancelAll()
                 }
@@ -325,8 +420,8 @@ final class DocumentSearch {
 
     /// Up to `limit` matches on one page, without overlaps. The text is
     /// loaded on the search lane; the scan runs here, off the main actor.
-    private nonisolated static func matches(of query: String, onPage page: Int, in document: HayroDocument,
-                                            strings: PageStrings, limit: Int) async -> [SearchResult] {
+    nonisolated static func matches(of query: String, onPage page: Int, in document: HayroDocument,
+                                    strings: PageStrings, limit: Int) async -> [NSRange] {
         guard !query.isEmpty, !Task.isCancelled else { return [] }
         let text: NSString
         if let cached = strings[page] {
@@ -337,16 +432,20 @@ final class DocumentSearch {
             strings[page] = text
         }
         let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        var results: [SearchResult] = []
+        var ranges: [NSRange] = []
         var remaining = NSRange(location: 0, length: text.length)
-        while results.count < limit {
+        while ranges.count < limit {
             let found = text.range(of: query, options: options, range: remaining)
             if found.location == NSNotFound || found.length == 0 { break }
-            results.append(SearchResult(id: 0, pageIndex: page, range: found,
-                                        snippet: SearchSnippet(range: found, in: text)))
+            ranges.append(found)
             remaining = NSRange(location: NSMaxRange(found), length: text.length - NSMaxRange(found))
         }
-        return results
+        // Kept for as long as the search is open: without the spare room
+        // the array grew with.
+        guard ranges.capacity > ranges.count else { return ranges }
+        return [NSRange](unsafeUninitializedCapacity: ranges.count) { buffer, initialized in
+            initialized = buffer.initialize(fromContentsOf: ranges)
+        }
     }
 }
 

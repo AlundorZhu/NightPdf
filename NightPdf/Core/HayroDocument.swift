@@ -132,6 +132,12 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         return core.pageCount() > 0
     }
 
+    /// The number of pages, if the data opens as a PDF with pages.
+    static func pageCount(of data: Data) -> Int? {
+        guard let core = try? open(data), core.pageCount() > 0 else { return nil }
+        return Int(core.pageCount())
+    }
+
     // MARK: - Links
 
     /// The page's links, read once and then kept (the last `linkCacheLimit`

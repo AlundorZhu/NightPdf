@@ -177,13 +177,22 @@ struct ReaderModelTests {
             #expect(!search.isFinding)
             #expect(ReadingPositions.position(for: Self.fileURL.path(percentEncoded: false))?.pageIndex == 3)
             try await Task.sleep(for: .milliseconds(500))
-            #expect(search.results.isEmpty && search.highlights.isEmpty)
+            #expect(search.count == 0 && search.highlights.isEmpty)
+
+            // A closed reader keeps no document and searches no more.
+            #expect(model.document == nil)
+            search.submit()
+            #expect(!search.isFinding && search.count == 0)
 
             // A reload closes the old reader the same way.
-            search.submit()
-            #expect(search.isFinding)
-            let reloaded = model.reopened(with: try TestPDF.sample(), fileURL: Self.fileURL)
-            #expect(!search.isFinding)
+            let old = try Self.model()
+            let oldSearch = try #require(old.search)
+            oldSearch.begin()
+            oldSearch.query = "the"
+            oldSearch.submit()
+            #expect(oldSearch.isFinding)
+            let reloaded = old.reopened(with: try TestPDF.sample(), fileURL: Self.fileURL)
+            #expect(!oldSearch.isFinding && old.document == nil)
             #expect(reloaded.currentPageIndex == 3)
             reloaded.close()
         }
