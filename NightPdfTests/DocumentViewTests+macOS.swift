@@ -1018,6 +1018,17 @@ struct MacDocumentViewTests {
             #expect(try over(night, nightPaper) - nightPaper >= 0.15, "night paper, emphasized \(emphasized)")
             #expect(try over(night, nightInk) - over(night, nightPaper) >= 0.35, "night text, emphasized \(emphasized)")
         }
+        // Whatever highlight color the system has: gray (Graphite), dark, saturated.
+        let highlights: [(CGFloat, CGFloat, CGFloat)] = [(0.78, 0.78, 0.78), (0.7, 0.7, 0.7), (0.3, 0.3, 0.3), (0, 0, 0),
+                                                         (0, 0, 0.6), (0, 0.5, 0), (1, 0.6, 0.6), (179 / 255, 215 / 255, 1)]
+        for (red, green, blue) in highlights {
+            let highlight = CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+            let night = DocumentView.selectionColor(night: true, emphasized: true, highlight: highlight)
+            let c = try #require(night.components)
+            #expect(try over(night, nightPaper) - nightPaper >= 0.15, "night paper, highlight \(red) \(green) \(blue)")
+            #expect((c[0] + c[1] + c[2]) / 3 * c[3] - nightPaper * c[3] > 90.0 / 765, "night paper sum, highlight \(red) \(green) \(blue)")
+            #expect(try over(night, nightInk) - over(night, nightPaper) >= 0.35, "night text, highlight \(red) \(green) \(blue)")
+        }
         var system = NSColor.selectedTextBackgroundColor
         NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
             system = NSColor.selectedTextBackgroundColor.usingColorSpace(.sRGB) ?? system
