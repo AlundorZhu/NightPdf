@@ -22,6 +22,10 @@ PDFs are read and drawn by [hayro](https://github.com/LaurenzV/hayro), in the Ru
 - UI tests: `scripts/run-ui-tests.sh`, which seeds the PDFs in `TestAssets/` into the simulator first.
 - App Store screenshots: `scripts/take-screenshots.sh`.
 
+## To do
+
+- Move search into the Rust core (scanning, matching, ordering from the reader's page, wrap-around, snippets), exposed to Swift as an async pull, e.g. `await search.nextUpdate()` in a loop. Swift keeps the field, the counter, the results list and the highlights.
+
 ## License
 
 [MIT](LICENSE). The licences of the open-source software the app includes are in [`NightPdf/Acknowledgements.txt`](NightPdf/Acknowledgements.txt), which ships in the app; `scripts/acknowledgements.py` writes it from Cargo's metadata.
