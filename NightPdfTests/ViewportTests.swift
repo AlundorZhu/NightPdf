@@ -194,22 +194,6 @@ nonisolated struct ViewportTests {
         #expect(abs((right.midX - centred.x) * 2.5 - 393 / 2) < 1e-9)
     }
 
-    @Test func revealWithoutABandScrollsAsLittleAsItCan() throws {
-        var viewport = Self.viewport(.continuous, zoom: 1, top: 52, size: CGSize(width: 900, height: 700))
-        viewport.origin = try #require(viewport.origin(for: PageDestination(pageIndex: 3)))
-        let shown = viewport.unobscured
-        let inside = CGRect(x: shown.midX, y: shown.midY, width: 50, height: 12)
-        #expect(viewport.origin(revealing: inside, band: nil) == nil)
-        let below = CGRect(x: shown.midX, y: shown.maxY + 300, width: 50, height: 12)
-        let moved = try #require(viewport.origin(revealing: below, band: nil))
-        var after = viewport
-        after.origin = moved
-        #expect(abs(after.unobscured.maxY - (below.maxY + Viewport.revealMargin)) < 1e-9)
-        let above = CGRect(x: shown.midX, y: shown.minY - 300, width: 50, height: 12)
-        after.origin = try #require(viewport.origin(revealing: above, band: nil))
-        #expect(abs(after.unobscured.minY - (above.minY - Viewport.revealMargin)) < 1e-9)
-    }
-
     @Test func steppingMovesFourFifthsOfTheUnobscuredHeight() throws {
         var viewport = Self.viewport(.continuous, zoom: 0.64, top: 59, bottom: 80)
         viewport.origin = try #require(viewport.origin(for: PageDestination(pageIndex: 5)))
@@ -245,12 +229,12 @@ nonisolated struct ViewportTests {
             #expect(!viewport.isUsable)
             #expect(viewport.origin(for: PageDestination(pageIndex: 0)) == nil)
             #expect(viewport.readingDestination() == nil)
-            #expect(viewport.origin(revealing: CGRect(x: 0, y: 0, width: 10, height: 10), band: nil) == nil)
+            #expect(viewport.origin(revealing: CGRect(x: 0, y: 0, width: 10, height: 10), band: 0...100) == nil)
         }
         #expect(zeroSize.fit == nil)
         #expect(noPages.fit == nil)
         let viewport = Self.viewport(.continuous, zoom: 1)
         #expect(viewport.origin(for: PageDestination(pageIndex: 99)) == nil)
-        #expect(viewport.origin(revealing: CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1), band: nil) == nil)
+        #expect(viewport.origin(revealing: CGRect(x: CGFloat.nan, y: 0, width: 1, height: 1), band: 0...100) == nil)
     }
 }

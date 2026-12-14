@@ -26,7 +26,7 @@ nonisolated final class PageLayer: CALayer {
     private(set) var tiles: TiledPageLayer?
     /// Tiles being replaced (`refreshTiles`), under the new ones until those
     /// are drawn, in a layer clipping them to what was on screen.
-    private var retiring: (clip: CALayer, tiles: TiledPageLayer, since: CFTimeInterval)?
+    private var retiring: (clip: CALayer, tiles: TiledPageLayer)?
     /// Search matches, and the selected one, above the tiles.
     let matches = CAShapeLayer()
     let current = CAShapeLayer()
@@ -122,6 +122,11 @@ nonisolated final class PageLayer: CALayer {
         retiring != nil
     }
 
+    /// The tiles being replaced, and the part of the page they still show.
+    var retiringTiles: (tiles: TiledPageLayer, shown: CGRect)? {
+        retiring.map { ($0.tiles, $0.clip.frame) }
+    }
+
     /// Off screen: drops the tiles, drawn again when the page comes back.
     func dropTiles() {
         withoutAnimation { replaceTiles() }
@@ -134,7 +139,7 @@ nonisolated final class PageLayer: CALayer {
     /// screen, so Core Animation asks them for no more tiles as the view
     /// moves on (a tile costs its memory even if nothing draws it).
     /// During a refresh the tiles being drawn replace the old ones under the
-    /// new ones only once they are drawn (or hold more); until then they
+    /// new ones only if they show at least as much of `shown`; otherwise they
     /// start over. A page never holds more than two sets of tiles, however
     /// far the zoom moves before tiles land.
     func refreshTiles(showing shown: CGRect, renderScale scale: CGFloat? = nil) {
@@ -142,7 +147,10 @@ nonisolated final class PageLayer: CALayer {
         guard let old = tiles, !shown.isNull, !shown.isEmpty else { return }
         if let scale, scale.isFinite, scale > 0 { renderScale = scale }
         if let retiring {
-            guard old.isSettled || old.drawnBytes > retiring.tiles.drawnBytes else {
+            func area(_ rects: [CGRect]) -> CGFloat { rects.reduce(0) { $0 + $1.width * $1.height } }
+            let kept = shown.intersection(retiring.clip.frame)
+            let keptShows = kept.isNull ? 0 : area([kept]) - area(retiring.tiles.missing(in: kept, deviceScale: nil))
+            guard area([shown]) - area(old.missing(in: shown, deviceScale: nil)) >= keptShows else {
                 withoutAnimation {
                     Self.discard(old)
                     addTiles(above: retiring.clip)
@@ -160,17 +168,22 @@ nonisolated final class PageLayer: CALayer {
             clip.addSublayer(old)
             old.position = CGPoint(x: -shown.minX, y: -shown.minY)
             addTiles(above: clip)
-            retiring = (clip, old, CACurrentMediaTime())
+            retiring = (clip, old)
         }
     }
 
-    /// Removes the old tiles of a refresh once the new ones are drawn (none
-    /// in progress, or at least `needed` bytes of them), or after a second
-    /// whatever they show. Whether no refresh is left.
-    func finishRefreshingTiles(needed: Int) -> Bool {
+    /// Removes the old tiles of a refresh once the new ones cover what they
+    /// still show of `shown` (in this layer's points, the part on screen) at
+    /// the sharpness of `deviceScale`: until then the old ones show where the
+    /// new ones have nothing yet (the document view drops them,
+    /// `dropRetiringTiles`, once no more is coming). Whether no refresh is
+    /// left.
+    func finishRefreshingTiles(showing shown: CGRect, deviceScale: CGFloat) -> Bool {
         guard let retiring else { return true }
-        let drawn = tiles.map { $0.isSettled || (needed > 0 && $0.drawnBytes >= needed) } ?? true
-        guard drawn || CACurrentMediaTime() - retiring.since > 1 else { return false }
+        let kept = shown.intersection(retiring.clip.frame)
+        if !kept.isNull, !kept.isEmpty, let tiles, !tiles.missing(in: kept, deviceScale: deviceScale).isEmpty {
+            return false
+        }
         dropRetiringTiles()
         return true
     }

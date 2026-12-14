@@ -103,7 +103,7 @@ struct OutlineList: View {
                 Group {
                     #if os(macOS)
                     List(model.outline, children: \.children, selection: selection) { node in
-                        row(for: node, isSelected: node.id == selection.wrappedValue)
+                        row(for: node)
                             .contentShape(.rect)
                             // A click on the selected entry doesn't change the
                             // selection, but still goes to the entry's start.
@@ -125,7 +125,7 @@ struct OutlineList: View {
                                 select(destination)
                             }
                         } label: {
-                            row(for: node, isSelected: false)
+                            row(for: node)
                         }
                         .disabled(node.destination == nil)
                         .listRowBackground(isCurrent ? Color.accentColor.opacity(0.15) : nil)
@@ -159,12 +159,13 @@ struct OutlineList: View {
         }
     }
 
-    /// `isSelected` rows get the list's highlight, which the accent color
-    /// wouldn't show up on.
-    private func row(for node: OutlineNode, isSelected: Bool) -> some View {
+    /// The sections the reader is in are bold: text in the accent color is too
+    /// faint on the sheet's white for small type.
+    private func row(for node: OutlineNode) -> some View {
         HStack {
             Text(node.title)
-                .foregroundStyle(currentPath.contains(node.id) && !isSelected ? Color.accentColor : .primary)
+                .fontWeight(currentPath.contains(node.id) ? .semibold : .regular)
+                .foregroundStyle(.primary)
             Spacer()
             if let page = model.pageIndex(of: node) {
                 Text("\(page + 1)")
@@ -303,9 +304,10 @@ private struct PageThumbnail: View {
                                   lineWidth: isCurrent ? 2.5 : 0.5)
             }
 
+            // Medium: the contrast check reads a thin caption digit as faint.
             Text("\(index + 1)")
                 .font(.caption.monospacedDigit())
-                .fontWeight(isCurrent ? .bold : .regular)
+                .fontWeight(isCurrent ? .bold : .medium)
                 .foregroundStyle(.primary)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

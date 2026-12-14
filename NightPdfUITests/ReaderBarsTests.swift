@@ -252,10 +252,11 @@ final class ReaderBarsTests: XCTestCase {
 
     private func goToPage(_ number: Int) {
         app.buttons["reader.page"].tap()
-        let field = app.alerts.textFields.firstMatch
-        XCTAssert(field.waitForExistence(timeout: 3), "the Go to Page alert")
-        app.typeText("\(number)")
-        app.alerts.buttons["Go"].tap()
+        let field = app.textFields["goToPage.field"]
+        XCTAssert(field.waitForExistence(timeout: 3), "Go to Page")
+        field.typeText("\(number)")
+        app.buttons["goToPage.go"].tap()
+        XCTAssert(field.waitForNonExistence(timeout: 3), "Go to Page closed")
         XCTAssert(waitFor(timeout: 10) { self.pageLabel.hasPrefix("Page \(number.formatted()) of") }, pageLabel)
     }
 

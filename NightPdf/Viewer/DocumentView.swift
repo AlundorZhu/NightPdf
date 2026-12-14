@@ -85,6 +85,9 @@ final class DocumentView: PlatformView {
         if layoutMode == .paged { return PageDestination(pageIndex: currentPageIndex) }
         guard var destination = platformViewport()?.readingDestination() else { return nil }
         destination.pageIndex += layoutPages.lowerBound
+        // Until the reader scrolls, the spot jumped to, when the reading line
+        // is on another page: the one beside it, or before it near the end.
+        if let anchor, anchor.pageIndex != destination.pageIndex, layoutPages.contains(anchor.pageIndex) { return anchor }
         return destination
     }
 
@@ -174,6 +177,8 @@ final class DocumentView: PlatformView {
     private var prefetchTask: Task<Void, Never>?
     private var tileRefreshTask: Task<Void, Never>?
     private var tileCheckTask: Task<Void, Never>?
+    /// Whether a check of the tiles or a refresh of them is still to come.
+    var isTendingTiles: Bool { tileRefreshTask != nil || tileCheckTask != nil }
     private var revealTask: Task<Void, Never>?
 
     /// Margin pages kept beyond the visible ones.
@@ -425,6 +430,14 @@ final class DocumentView: PlatformView {
     func didScroll() {
         refreshPages()
         scheduleTextPrefetch(after: 0.15)
+    }
+
+    /// When a user zoom (pinch, magnify) begins: the zoom is the reader's
+    /// until it ends (`didEndZooming`), and layout passes on the way keep it
+    /// rather than fit the pages again.
+    func userWillZoom() {
+        userDidInteract()
+        autoScales = false
     }
 
     /// When a user zoom (pinch, magnify) ends: within 1 % of the fit snaps to
@@ -725,11 +738,18 @@ final class DocumentView: PlatformView {
     /// on screen get tiles for `end` at once, which serve every zoom on the
     /// way (at most at its density there), and keep the old ones (magnified,
     /// drawing nothing more) for what the animation shows (`before`, the
-    /// area shown when it started). Zooming out, the old tiles serve the
-    /// way, and the end of the animation looks again.
+    /// area shown when it started). Zooming out, they get tiles for `end`
+    /// too, and keep the old ones only for `before`: the old ones would
+    /// otherwise draw every level on the way out, for ever more of the pages
+    /// (hundreds of MB from a high zoom), only to make way for new ones at
+    /// the end, and then over the cap, with nothing left to show.
     func didStartZoomAnimation(from before: CGRect, zoom start: CGFloat, to end: CGFloat) {
-        guard end > start, let viewport = platformViewport(), viewport.isUsable else { return }
-        limitTiles(viewport, settling: true, rebaseZoom: end, alsoShowing: before)
+        guard end != start, let viewport = platformViewport(), viewport.isUsable else { return }
+        if end > start {
+            limitTiles(viewport, settling: true, rebaseZoom: end, alsoShowing: before)
+        } else {
+            limitTiles(viewport, settling: true, rebaseZoom: end, zoomingOutFrom: before)
+        }
     }
 
     /// Live pages and the current page, after any scroll, zoom or layout.
@@ -738,7 +758,11 @@ final class DocumentView: PlatformView {
         arrangePages(visible: viewport.visible)
         limitTiles(viewport, settling: true, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
         if layoutMode != .paged {
-            setCurrentPage(viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) + layoutPages.lowerBound)
+            // Until the reader scrolls, the page jumped to, while on screen.
+            let jumped = anchor.map(\.pageIndex).flatMap { page in
+                layoutPages.contains(page) && layout.frames[page - layoutPages.lowerBound].intersects(viewport.visible) ? page : nil
+            }
+            setCurrentPage(jumped ?? viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) + layoutPages.lowerBound)
         }
     }
 
@@ -759,9 +783,12 @@ final class DocumentView: PlatformView {
     ///   between them.
     /// - All of it within `tileByteCap` (`capTiles`).
     /// Tiles land after the scroll that asked for them, so `settling` looks
-    /// again half a second after the last one.
+    /// again half a second after the last one, and then until what is on
+    /// screen is drawn (`requestMissingTiles`).
+    /// `zoomingOutFrom`: an animated zoom out began, which showed this when
+    /// it started (see `didStartZoomAnimation`).
     private func limitTiles(_ viewport: Viewport, settling: Bool, rebaseZoom: CGFloat?,
-                            alsoShowing before: CGRect = .null) {
+                            alsoShowing before: CGRect = .null, zoomingOutFrom start: CGRect? = nil) {
         let backing = platformBackingScale
         let screen = Int(viewport.size.width * backing * viewport.size.height * backing) * 4
         let visible = viewport.visible.union(before)
@@ -786,9 +813,18 @@ final class DocumentView: PlatformView {
             } else if let tiles = layer.tiles {
                 let shown = shown.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY)
                 let target = autoScales ? renderScale(forPage: layer.pageIndex) : zoomScale
-                if let rebaseScale, !densities.contains(tiles.levelScale(for: rebaseScale) / rebaseScale),
-                   abs(target - layer.renderScale) > layer.renderScale * 0.01 {
-                    layer.refreshTiles(showing: shown, renderScale: target)
+                // Zooming out, tiles much denser than the end's start over too.
+                let stale = rebaseScale.map { !densities.contains(tiles.levelScale(for: $0) / $0) } ?? false
+                    || (start != nil && layer.renderScale > 2 * target)
+                if stale, abs(target - layer.renderScale) > layer.renderScale * 0.01 {
+                    // Zooming out, what was on screen as it began.
+                    let kept = start.map { isOnScreen(layer, visible: $0) ? layer.frame.intersection($0) : .null }
+                    if let kept, kept.isNull || kept.isEmpty {
+                        layer.setRenderScale(target)
+                    } else {
+                        layer.refreshTiles(showing: kept?.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY) ?? shown,
+                                           renderScale: target)
+                    }
                     rebased = true
                     continue
                 }
@@ -826,15 +862,17 @@ final class DocumentView: PlatformView {
                     let viewport = platformViewport()
                     if let viewport, viewport.isUsable { capTiles(viewport) }
                     let deviceScale = platformBackingScale * (viewport?.zoom ?? 0)
+                    let waiting = viewport.map { $0.isUsable && self.requestMissingTiles($0) } ?? false
                     let pending = livePageLayers.values.filter { layer in
                         let shown = viewport.map {
                             self.isOnScreen(layer, visible: $0.visible) ? layer.frame.intersection($0.visible) : .null
                         } ?? .null
-                        let needed = shown.isNull ? 0 : layer.tiles?.bytesNeeded(
-                            toShow: shown.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY), deviceScale: deviceScale) ?? 0
-                        return !layer.finishRefreshingTiles(needed: needed)
+                        return !layer.finishRefreshingTiles(
+                            showing: shown.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY), deviceScale: deviceScale)
                     }
-                    if pending.isEmpty {
+                    // Nothing more coming for what the old tiles still show.
+                    if !waiting { pending.forEach { $0.dropRetiringTiles() } }
+                    if pending.isEmpty || !waiting {
                         tileRefreshTask = nil
                         // The zoom may have moved on while the tiles were replaced.
                         if let viewport, viewport.isUsable {
@@ -846,12 +884,47 @@ final class DocumentView: PlatformView {
             }
         }
         guard settling else { return }
+        for layer in livePageLayers.values { layer.tiles?.redrawRequests = 0 }
         tileCheckTask?.cancel()
         tileCheckTask = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.tileCheckTask = nil } }
             try? await Task.sleep(for: .seconds(0.5))
-            guard !Task.isCancelled, let self, let viewport = platformViewport(), viewport.isUsable else { return }
-            limitTiles(viewport, settling: false, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
+            guard !Task.isCancelled, let viewport = self?.platformViewport(), viewport.isUsable else { return }
+            self?.limitTiles(viewport, settling: false, rebaseZoom: self?.platformIsAnimatingZoom == true ? nil : viewport.zoom)
+            while true {
+                guard !Task.isCancelled, let self, let viewport = platformViewport(), viewport.isUsable,
+                      requestMissingTiles(viewport) else { return }
+                try? await Task.sleep(for: .seconds(0.25))
+            }
         }
+    }
+
+    /// The parts of the pages on screen their tiles haven't drawn at the
+    /// zoom's sharpness: once Core Animation has stopped drawing, the tiles
+    /// ask for them again (a tile it never asked for, or whose render failed,
+    /// would otherwise stay blank until the page left the screen), up to
+    /// `TiledPageLayer.maxRedrawRequests` times. Whether any is still worth
+    /// waiting for: false once all is drawn, or once asking again has come
+    /// to nothing (a window that draws nothing).
+    private func requestMissingTiles(_ viewport: Viewport) -> Bool {
+        guard !platformIsAnimatingZoom, !platformIsPinching else { return true }
+        let deviceScale = platformBackingScale * viewport.zoom
+        var waiting = false
+        for layer in livePageLayers.values where isOnScreen(layer, visible: viewport.visible) {
+            guard let tiles = layer.tiles else { continue }
+            let shown = layer.frame.intersection(viewport.visible).offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY)
+            let missing = tiles.missing(in: shown, deviceScale: deviceScale)
+            guard !missing.isEmpty else { continue }
+            guard tiles.isIdle else {
+                waiting = true
+                continue
+            }
+            if tiles.redrawRequests < TiledPageLayer.maxRedrawRequests {
+                tiles.redraw(missing)
+                waiting = true
+            }
+        }
+        return waiting
     }
 
     /// The most tile bytes the page layers may hold at once on a screen of
@@ -900,13 +973,16 @@ final class DocumentView: PlatformView {
               layoutPages.contains(page) else { return }
         let local = page - layoutPages.lowerBound
         let rect = quads.map { viewport.documentRect($0.bounds, page: local) }.reduce(CGRect.null) { $0.union($1) }
+        let top = viewport.insets.top + Viewport.readingMargin
         #if os(iOS)
         // Clear of the search bar above and the keyboard below.
-        let top = viewport.insets.top + Viewport.readingMargin
-        let band: ClosedRange<CGFloat>? = top...max(top, viewport.size.height * 0.45)
+        let bottom = viewport.size.height * 0.45
         #else
-        let band: ClosedRange<CGFloat>? = nil
+        // Clear of the toolbar and of the window's bottom quarter.
+        let bottom = viewport.size.height - viewport.insets.bottom
+            - (viewport.size.height - viewport.insets.top - viewport.insets.bottom) / 4
         #endif
+        let band = top...max(top, bottom)
         anchor = nil
         if let origin = viewport.origin(revealing: rect, band: band) {
             platformScroll(to: origin, animated: true)

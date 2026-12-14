@@ -150,12 +150,94 @@ extension PageAppearance {
 }
 
 extension View {
-    /// Asks for a page number and goes there.
+    /// Asks for a page number and goes there: an alert on the Mac, a small
+    /// sheet on iPhone and iPad (see `GoToPageSheet`).
     func goToPageAlert(isPresented: Binding<Bool>, model: ReaderModel) -> some View {
+        #if os(iOS)
+        sheet(isPresented: isPresented) {
+            GoToPageSheet(model: model)
+        }
+        #else
         modifier(GoToPageAlert(model: model, isPresented: isPresented))
+        #endif
     }
 }
 
+#if os(iOS)
+/// Go to Page on iPhone and iPad. Not an alert: with a hardware keyboard,
+/// the tap on an alert's Go brings the on-screen keyboard back while the
+/// alert's field gives it up, and UIKit throws there (after a touch on the
+/// page). A sheet's field takes and gives up the keyboard like the search
+/// field. The iPad's number pad is a popover over the sheet that takes the
+/// first touch outside it, so Go and Cancel took two: there the field asks
+/// for the keyboard's numbers and keeps only the digits typed.
+private struct GoToPageSheet: View {
+    let model: ReaderModel
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var pageText = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .accessibilityIdentifier("goToPage.cancel")
+                Spacer()
+                Button("Go", action: goToEnteredPage)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(enteredPage == nil)
+                    .accessibilityIdentifier("goToPage.go")
+            }
+            .overlay {
+                Text("Go to Page")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Page", text: $pageText)
+                    .keyboardType(onPad ? .numbersAndPunctuation : .numberPad)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($isFocused)
+                    .submitLabel(.go)
+                    .onSubmit(goToEnteredPage)
+                    .accessibilityIdentifier("goToPage.field")
+                Text("Enter a page number between 1 and \(model.pageCount).")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("goToPage.hint")
+            }
+        }
+        .padding(20)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents(onPad ? [.large] : [.medium])
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+        .onAppear { isFocused = true }
+        .onChange(of: pageText) { _, text in
+            let digits = String(text.filter { $0.isASCII && $0.isNumber })
+            if digits != text { pageText = digits }
+        }
+    }
+
+    /// On the iPad the sheet is a form as tall as what it shows (a medium
+    /// detent cuts it to half that) and there's no number pad.
+    private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// The entered page number, if it's one the document has.
+    private var enteredPage: Int? {
+        guard let number = Int(pageText.trimmingCharacters(in: .whitespaces)),
+              (1...model.pageCount).contains(number)
+        else { return nil }
+        return number
+    }
+
+    private func goToEnteredPage() {
+        guard let enteredPage else { return }
+        dismiss()
+        model.go(toPage: enteredPage - 1)
+    }
+}
+#else
 private struct GoToPageAlert: ViewModifier {
     let model: ReaderModel
     @Binding var isPresented: Bool
@@ -166,23 +248,18 @@ private struct GoToPageAlert: ViewModifier {
         content
             .alert("Go to Page", isPresented: $isPresented) {
                 TextField("Page", text: $pageText)
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
                 Button("Go", action: goToEnteredPage)
                     .disabled(enteredPage == nil)
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Enter a page number between 1 and \(model.pageCount).")
             }
-            #if os(macOS)
             // Only digits, as there's no number pad to limit what's typed. Put
             // back into the state, so the field shows the change.
             .onChange(of: pageText) { _, text in
                 let digits = String(text.filter { $0.isASCII && $0.isNumber })
                 if digits != text { pageText = digits }
             }
-            #endif
             // Cleared on the way out, so the field is empty the next time.
             .onChange(of: isPresented) { _, isPresented in
                 if !isPresented { pageText = "" }
@@ -202,3 +279,4 @@ private struct GoToPageAlert: ViewModifier {
         model.go(toPage: enteredPage - 1)
     }
 }
+#endif

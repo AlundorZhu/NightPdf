@@ -96,7 +96,6 @@ final class TextSelectionView: UIView {
     weak var inputDelegate: UITextInputDelegate?
     private var selection: PageTextRange?
     private lazy var stringTokenizer = UITextInputStringTokenizer(textInput: self)
-    private let emptyInputView = UIView(frame: .zero)
 
     init(owner: DocumentView) {
         self.owner = owner
@@ -105,7 +104,8 @@ final class TextSelectionView: UIView {
         isAccessibilityElement = false
         accessibilityElementsHidden = true
         // Becoming first responder (a long press) must bring up neither a
-        // keyboard nor the shortcuts bar of a hardware keyboard.
+        // keyboard (the text isn't editable, `isEditable`) nor the shortcuts
+        // bar of a hardware keyboard.
         inputAssistantItem.leadingBarButtonGroups = []
         inputAssistantItem.trailingBarButtonGroups = []
         interaction.textInput = self
@@ -185,11 +185,6 @@ final class TextSelectionView: UIView {
     // MARK: - Responder
 
     override var canBecomeFirstResponder: Bool { owner?.document != nil }
-
-    override var inputView: UIView? {
-        get { emptyInputView }
-        set {}
-    }
 
     override func becomeFirstResponder() -> Bool {
         matchPageColors()
@@ -384,6 +379,10 @@ extension TextSelectionView: UITextInput {
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {}
     func unmarkText() {}
     func replace(_ range: UITextRange, withText text: String) {}
+
+    /// Read only: the system brings up no keyboard for it, so it needs no
+    /// input view of its own in the keyboard's place.
+    var isEditable: Bool { false }
 
     var hasText: Bool { (document?.pageCount ?? 0) > 0 }
     func insertText(_ text: String) {}

@@ -375,7 +375,7 @@ extension DocumentView {
 
     @objc private func userWillMagnify(_ notification: Notification) {
         mac.isMagnifying = true
-        userDidInteract()
+        userWillZoom()
     }
 
     @objc private func userDidMagnify(_ notification: Notification) {

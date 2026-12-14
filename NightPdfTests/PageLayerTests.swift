@@ -238,7 +238,8 @@ struct PageLayerTests {
     }
 
     /// A refresh draws new tiles over the old ones, which go once the new
-    /// ones are drawn; dropping tiles off screen takes them at once.
+    /// ones cover what is shown, however long that takes; dropping tiles
+    /// off screen takes them at once.
     @Test func refreshedTilesReplaceTheOldOnesWhenDrawn() throws {
         let document = try HayroDocument(data: Self.markers)
         let layer = PageLayer(document: document, pageIndex: 0, night: false, renderScale: 2)
@@ -255,18 +256,26 @@ struct PageLayerTests {
         #expect((layer.sublayers?.firstIndex(of: clip) ?? .max) < (layer.sublayers?.firstIndex(of: new) ?? -1))
         #expect(clip.masksToBounds && clip.frame == shown && old.frame.origin == CGPoint(x: -10, y: -20),
                 "the old tiles stay where they were, clipped to what was shown")
-        #expect(layer.isRefreshingTiles && !layer.finishRefreshingTiles(needed: 1), "nothing new drawn yet")
+        #expect(layer.isRefreshingTiles && !layer.finishRefreshingTiles(showing: shown, deviceScale: 2),
+                "nothing new drawn yet")
+        // A tile beside what is shown, then one over half of it.
+        let corner = try Self.context(width: 400, height: 200, scale: 2, yDown: true)
+        corner.clip(to: CGRect(x: 150, y: 0, width: 50, height: 100))
+        new.draw(in: corner)
+        let half = try Self.context(width: 400, height: 200, scale: 2, yDown: true)
+        half.clip(to: CGRect(x: 0, y: 0, width: 60, height: 100))
+        new.draw(in: half)
+        #expect(!layer.finishRefreshingTiles(showing: shown, deviceScale: 2) && layer.isRefreshingTiles,
+                "part of what is shown is still only in the old tiles")
+        let missing = new.missing(in: shown, deviceScale: 2)
+        #expect(missing.count == 1 && abs((missing.first?.minX ?? 0) - 60) <= 0.5 && missing.first?.maxX == 110
+                && missing.first?.minY == 20 && missing.first?.maxY == 70, "the rest: \(missing)")
+        #expect(!layer.finishRefreshingTiles(showing: shown, deviceScale: 1), "nothing drawn at half the scale")
         new.draw(in: context)
-        #expect(!layer.finishRefreshingTiles(needed: new.drawnBytes + 1), "less than needed, and just drawn")
-        #expect(layer.finishRefreshingTiles(needed: new.drawnBytes) && !layer.isRefreshingTiles, "what's needed is drawn")
+        #expect(layer.finishRefreshingTiles(showing: shown, deviceScale: 2) && !layer.isRefreshingTiles,
+                "what is shown is drawn")
         #expect(old.superlayer == nil || clip.superlayer == nil)
         #expect(new.superlayer === layer && layer.tileBytes == new.drawnBytes)
-
-        layer.refreshTiles(showing: shown)
-        #expect(!layer.finishRefreshingTiles(needed: 0))
-        layer.tiles?.draw(in: context)
-        Thread.sleep(forTimeInterval: 0.15)
-        #expect(layer.finishRefreshingTiles(needed: 0), "drawn, and nothing since")
         layer.refreshTiles(showing: CGRect(x: 1000, y: 0, width: 10, height: 10))
         #expect(!layer.isRefreshingTiles, "nothing of the page on screen: nothing to keep")
 
@@ -277,10 +286,30 @@ struct PageLayerTests {
         #expect(layer.tiles == nil && layer.document == nil && layer.sublayers?.contains { $0 is TiledPageLayer } == false)
     }
 
+    /// The old tiles of a refresh go once the new ones cover what the old
+    /// still show (what was on screen as it began, as when zooming out):
+    /// elsewhere they show nothing, however much of the page is undrawn.
+    @Test func oldTilesGoOnceTheNewOnesCoverWhatTheyShow() throws {
+        let layer = PageLayer(document: try HayroDocument(data: Self.markers), pageIndex: 0, night: false, renderScale: 2)
+        let old = try #require(layer.tiles)
+        old.draw(in: try Self.context(width: 400, height: 200, scale: 2, yDown: true))
+        layer.refreshTiles(showing: CGRect(x: 60, y: 30, width: 40, height: 20), renderScale: 1)
+        let new = try #require(layer.tiles)
+        let page = layer.bounds
+        #expect(!layer.finishRefreshingTiles(showing: page, deviceScale: 1), "nothing new drawn yet")
+        let part = try Self.context(width: 200, height: 100, scale: 1, yDown: true)
+        part.clip(to: CGRect(x: 50, y: 25, width: 60, height: 30))
+        new.draw(in: part)
+        #expect(!new.missing(in: page, deviceScale: 1).isEmpty, "the rest of the page is still to draw")
+        #expect(layer.finishRefreshingTiles(showing: page, deviceScale: 1) && !layer.isRefreshingTiles)
+        #expect(layer.tileBytes == new.drawnBytes, "the old tiles are gone")
+    }
+
     /// The zoom moving on while new tiles are drawn: a page never holds more
-    /// than two sets. New tiles not yet drawn start over at the new scale
-    /// and the drawn ones stay under them; new tiles holding more than the
-    /// old ones take their place under the next.
+    /// than two sets. New tiles showing less of what is on screen than the
+    /// old ones start over at the new scale (however much they drew
+    /// elsewhere) and the old ones stay under them; new tiles showing as much
+    /// take their place under the next.
     @Test func aRefreshDuringARefreshKeepsTwoSetsOfTilesAtMost() throws {
         let layer = PageLayer(document: try HayroDocument(data: Self.markers), pageIndex: 0, night: false, renderScale: 2)
         func tiledLayers() -> [TiledPageLayer] {
@@ -297,14 +326,23 @@ struct PageLayerTests {
         #expect(first.superlayer?.superlayer === layer, "the drawn ones stay under the new ones")
         #expect(layer.isRefreshingTiles && tiledLayers().count == 2 && third.contentsScale == 4)
 
-        third.draw(in: try Self.context(width: 800, height: 400, scale: 4, yDown: true))
+        let beside = try Self.context(width: 800, height: 400, scale: 4, yDown: true)
+        beside.clip(to: CGRect(x: 100, y: 0, width: 100, height: 100))
+        third.draw(in: beside)
+        #expect(third.drawnBytes > first.drawnBytes)
+        layer.refreshTiles(showing: CGRect(x: 0, y: 0, width: 100, height: 100), renderScale: 4)
+        let fourth = try #require(layer.tiles)
+        #expect(fourth !== third && third.superlayer == nil && first.superlayer?.superlayer === layer,
+                "more drawn, but none of it on screen: the old ones stay")
+
+        fourth.draw(in: try Self.context(width: 800, height: 400, scale: 4, yDown: true))
         layer.refreshTiles(showing: shown, renderScale: 5)
         #expect(first.superlayer == nil && first.contents == nil, "the old ones go")
-        #expect(third.superlayer?.superlayer === layer && tiledLayers().count == 2, "the new ones take their place")
-        #expect(layer.tileBytes == third.drawnBytes)
+        #expect(fourth.superlayer?.superlayer === layer && tiledLayers().count == 2, "the new ones take their place")
+        #expect(layer.tileBytes == fourth.drawnBytes)
 
         layer.dropRetiringTiles()
-        #expect(!layer.isRefreshingTiles && third.superlayer == nil && tiledLayers().count == 1)
+        #expect(!layer.isRefreshingTiles && fourth.superlayer == nil && tiledLayers().count == 1)
     }
 
     /// Tiles taken off a page are emptied at once, or Core Animation keeps
@@ -322,6 +360,26 @@ struct PageLayerTests {
         let pixels = TestPDF.rgba(try #require(context.makeImage()))
         #expect(Self.pixel(pixels, width: 400, 200, 100) == (255, 0, 0), "not rendered")
         #expect(old.drawnBytes == 400 * 200 * 4, "but counted: Core Animation keeps the tile")
+    }
+
+    /// A tile drawn again (asked for again, see `TiledPageLayer.redraw`)
+    /// takes the place of the one before: its pixels count once. One whose
+    /// render fails shows the paper: it is missing again.
+    @Test func aTileDrawnAgainCountsOnce() throws {
+        let document = try HayroDocument(data: Self.markers)
+        let layer = PageLayer(document: document, pageIndex: 0, night: false, renderScale: 2)
+        let tiles = try #require(layer.tiles)
+        for _ in 0..<3 { tiles.draw(in: try Self.context(width: 400, height: 200, scale: 2, yDown: true)) }
+        #expect(tiles.drawnBytes == 400 * 200 * 4 && layer.tileBytes == tiles.drawnBytes)
+        #expect(tiles.missing(in: tiles.bounds, deviceScale: 2).isEmpty)
+        #if DEBUG
+        let key = ObjectIdentifier(document)
+        TiledPageLayer.lostTiles.withLock { $0[key] = 1 }
+        defer { TiledPageLayer.lostTiles.withLock { $0[key] = nil } }
+        tiles.draw(in: try Self.context(width: 400, height: 200, scale: 2, yDown: true))
+        #expect(tiles.drawnBytes == 400 * 200 * 4)
+        #expect(!tiles.missing(in: tiles.bounds, deviceScale: 2).isEmpty, "lost on the way: blank again")
+        #endif
     }
 
     @Test func renderScaleIsBackingTimesZoomWithHeadroom() {

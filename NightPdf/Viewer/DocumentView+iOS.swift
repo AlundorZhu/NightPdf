@@ -539,13 +539,20 @@ extension DocumentView {
     /// Takes the keyboard unless something in the window is taking typing
     /// (the search field, the text selection, an alert's field) or something
     /// presented over the reader (a sheet) has it. Anything else may have
-    /// it, like the document browser the reader replaces.
+    /// it, like the document browser the reader replaces. While an alert or
+    /// a sheet comes or goes, the system hands the keyboard over itself
+    /// (back to this view, if it had it): it looks again once that is done.
     func takeKeyboardIfFree() {
         guard let window, !isFirstResponder else { return }
+        var top = window.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        if let transition = top?.transitionCoordinator, transition.animate(alongsideTransition: nil, completion: {
+            [weak self] _ in DispatchQueue.main.async { self?.takeKeyboardIfFree() }
+        }) {
+            return
+        }
         if let current = UIResponder.keyWindowFirstResponder as? UIView, current.window === window {
             if current is UIKeyInput { return }
-            var top = window.rootViewController
-            while let presented = top?.presentedViewController { top = presented }
             if let cover = top?.view, current.isDescendant(of: cover), !isDescendant(of: cover) { return }
         }
         takeKeyboard()

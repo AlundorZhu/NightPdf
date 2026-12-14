@@ -193,9 +193,11 @@ final class Reader2Tests: XCTestCase {
     private func goToPage(_ number: Int, file: StaticString = #filePath, line: UInt = #line) {
         _ = pageLabel()
         app.buttons["reader.page"].tap()
-        XCTAssert(app.alerts.textFields.firstMatch.waitForExistence(timeout: 10), "the Go to Page alert", file: file, line: line)
-        app.typeText("\(number)")
-        app.alerts.buttons["Go"].tap()
+        let field = app.textFields["goToPage.field"]
+        XCTAssert(field.waitForExistence(timeout: 10), "Go to Page", file: file, line: line)
+        field.typeText("\(number)")
+        app.buttons["goToPage.go"].tap()
+        XCTAssert(field.waitForNonExistence(timeout: 3), "Go to Page closed", file: file, line: line)
         XCTAssert(waitFor(timeout: 10) { self.pageLabel().hasPrefix("Page \(number.formatted()) of") }, pageLabel(),
                   file: file, line: line)
     }
