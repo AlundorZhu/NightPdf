@@ -71,8 +71,9 @@ struct AccessibilityKey {
 
 /// The scroll view around the pages: runs the document view's layout (its
 /// size, insets and the layout's changes all land here; `DocumentView` can't
-/// override `layout()`, its `layout` property has that name), and lets the
-/// paged layout turn pages with the trackpad.
+/// override `layout()`, its `layout` property has that name), lets the
+/// paged layout turn pages with the trackpad, and moves a continuous
+/// document narrower than the window sideways, which AppKit doesn't.
 final class DocumentScrollView: NSScrollView {
     weak var owner: DocumentView?
 
@@ -90,6 +91,16 @@ final class DocumentScrollView: NSScrollView {
         if let owner {
             owner.userDidInteract()
             if owner.handlePagedScroll(event) { return }
+            if owner.layoutMode == .continuous, event.scrollingDeltaX != 0, let viewport = owner.platformViewport(),
+               viewport.isUsable,
+               viewport.layout.size.width * viewport.zoom
+                   < viewport.size.width - viewport.insets.left - viewport.insets.right - 0.5 {
+                let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaX
+                                                            : event.scrollingDeltaX * DocumentView.keyLine
+                var origin = viewport.origin
+                origin.x -= delta / viewport.zoom
+                owner.platformScroll(to: viewport.clamped(origin), animated: false)
+            }
         }
         super.scrollWheel(with: event)
     }

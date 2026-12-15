@@ -526,8 +526,8 @@ extension DocumentView {
         let target = scrollView.clampedOffset(CGPoint(x: base.x + dx, y: base.y + dy))
         guard target != scrollView.contentOffset else { return }
         userDidInteract()
-        ios.keyScrollTarget = target
         scrollView.setContentOffset(target, animated: true)
+        ios.keyScrollTarget = target
     }
 
     /// Takes the keyboard, from a text field too.

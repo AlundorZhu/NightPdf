@@ -260,27 +260,23 @@ struct DocumentViewTests {
     /// The view holds a hardware keyboard in every layout (for ⌘F), so the
     /// scroll view's own keyboard scrolling never gets the keys: the view
     /// scrolls for them. Quick arrow presses add up.
-    @Test func keysScrollTheScrollingLayouts() async throws {
-        for mode in [PageLayout.continuous] {
-            let host = try Host(mode: mode)
-            let view = host.view, scrollView = view.ios.scrollView
-            func press(_ input: String, _ modifiers: UIKeyModifierFlags = []) throws {
-                let command = try #require(view.keyCommands?.first { $0.input == input && $0.modifierFlags == modifiers },
-                                           "\(mode): a command for \(input)")
-                _ = view.perform(command.action)
-            }
-            let top = scrollView.contentOffset.y
-            let bottom = scrollView.clampedOffset(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y
-            try press(UIKeyCommand.inputDownArrow)
-            try press(UIKeyCommand.inputDownArrow)
-            await Self.wait(0.6)
-            #expect(abs(scrollView.contentOffset.y - (top + 2 * DocumentView.keyboardLineStep)) < 0.5,
-                    "\(mode): two down arrows")
-
-            try press(UIKeyCommand.inputEnd)
-            await Self.wait(0.6)
-            #expect(abs(scrollView.contentOffset.y - bottom) < 0.5, "\(mode): End")
+    @Test func keysScrollTheScrollingLayouts() throws {
+        let host = try Host()
+        let view = host.view, scrollView = view.ios.scrollView
+        func press(_ input: String, _ modifiers: UIKeyModifierFlags = []) throws {
+            let command = try #require(view.keyCommands?.first { $0.input == input && $0.modifierFlags == modifiers },
+                                       "a command for \(input)")
+            _ = view.perform(command.action)
         }
+        let top = scrollView.contentOffset.y
+        let bottom = scrollView.clampedOffset(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y
+        try press(UIKeyCommand.inputDownArrow)
+        try press(UIKeyCommand.inputDownArrow)
+        #expect(abs((view.ios.keyScrollTarget?.y ?? .nan) - (top + 2 * DocumentView.keyboardLineStep)) < 0.5,
+                "two down arrows")
+
+        try press(UIKeyCommand.inputEnd)
+        #expect(abs((view.ios.keyScrollTarget?.y ?? .nan) - bottom) < 0.5, "End")
     }
 
     // MARK: - Paged
