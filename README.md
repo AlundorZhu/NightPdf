@@ -37,7 +37,7 @@ cargo builds hayro and the bindings generator.
 | `Sources/NightPdf/Viewer` | The document view: tiled page layers, zoom and scrolling, selection, accessibility, printing |
 | `Sources/NightPdf/Reader` | The reader around it: bars and menus, search, contents, knock to scroll, settings |
 | `Sources/NightPdf/App`, `Sources/NightPdf/Support` | The app's entry point, file watching, logging, memory pressure |
-| `Sources/NightPdfCore/nightpdf-core` | Rendering, night colors, page geometry, page text, search, links, outline and annotations, and the worker pool, exposed to Swift through UniFFI |
+| `Sources/NightPdfCore/nightpdf-core` | Rendering, night colors, page geometry, page text, text selection, search, links, outline and annotations, and the worker pool, exposed to Swift through UniFFI |
 | `Sources/NightPdfCore/vendor` | hayro and hayro-interpret 0.10.0 with this app's changes |
 | `Tests` | Unit tests, UI tests, the test plans, and the PDFs they open (`Tests/Assets`) |
 | `scripts` | The Rust build phase, the test runners, screenshots, acknowledgements |

@@ -5,39 +5,17 @@
 
 #if os(macOS)
 import AppKit
-
-/// A place in the document's text: a page and a UTF-16 offset in that page's
-/// text. `Int.max` stands for the end of the page, whose text may not be
-/// loaded yet (Select All).
-nonisolated struct TextPosition: Comparable, Sendable {
-    var page: Int
-    var offset: Int
-
-    static func < (lhs: TextPosition, rhs: TextPosition) -> Bool {
-        (lhs.page, lhs.offset) < (rhs.page, rhs.offset)
-    }
-}
+internal import NightPdfCore
 
 /// What the mouse selected: from the place it went down (`anchor`: a caret,
 /// or the word or line under a double or triple click) to where it is now
 /// (`head`, in the same units).
 nonisolated struct MacTextSelection: Equatable, Sendable {
-    enum Granularity: Sendable { case character, word, line }
+    var anchor: TextSpan
+    var head: TextSpan
+    var granularity: TextUnit
 
-    var anchor: ClosedRange<TextPosition>
-    var head: ClosedRange<TextPosition>
-    var granularity: Granularity
-
-    var start: TextPosition { min(anchor.lowerBound, head.lowerBound) }
-    var end: TextPosition { max(anchor.upperBound, head.upperBound) }
-
-    /// The selected part of a page whose text has `length` UTF-16 units.
-    func range(onPage page: Int, length: Int) -> NSRange? {
-        guard page >= start.page, page <= end.page else { return nil }
-        let from = page == start.page ? min(start.offset, length) : 0
-        let to = page == end.page ? min(end.offset, length) : length
-        return to > from ? NSRange(location: from, length: to - from) : nil
-    }
+    var range: TextSpan { TextSpan(start: min(anchor.start, head.start), end: max(anchor.end, head.end)) }
 }
 
 /// A mouse button that went down on the pages: on a link (followed on mouse
@@ -73,8 +51,7 @@ extension DocumentView {
         if event.clickCount <= 1, !extends, let link = link(at: point) {
             mac.press?.link = link
         }
-        let granularity: MacTextSelection.Granularity =
-            event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .character
+        let granularity: TextUnit = event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .character
         guard let span = textSpan(at: point, granularity: granularity, waiting: true) else {
             if !extends { setSelection(nil) }
             return
@@ -152,37 +129,13 @@ extension DocumentView {
     /// When the prefetch hasn't loaded that page's text, a press (`waiting`)
     /// loads it now (one page, ahead of the tiles being drawn); a drag never
     /// waits: it asks for the text and goes on once it is there.
-    private func textSpan(at point: CGPoint, granularity: MacTextSelection.Granularity,
-                          waiting: Bool) -> ClosedRange<TextPosition>? {
+    private func textSpan(at point: CGPoint, granularity: TextUnit, waiting: Bool) -> TextSpan? {
         guard let document, let (page, user) = pagePoint(at: point) else { return nil }
-        guard let text = document.textIfLoaded(onPage: page) ?? (waiting ? try? document.textSync(onPage: page) : nil)
-        else {
-            if !waiting { loadTextForDrag(onPage: page) }
-            return nil
+        if let span = document.span(at: user, onPage: page, unit: granularity, nearest: true, loading: waiting) {
+            return span
         }
-        guard let offset = text.offset(at: user, nearest: true) else { return nil }
-        let range: NSRange
-        switch granularity {
-        case .character:
-            return TextPosition(page: page, offset: offset)...TextPosition(page: page, offset: offset)
-        case .word:
-            range = Self.range(around: offset, under: user, in: text, text.wordRange(at:))
-        case .line:
-            range = Self.range(around: offset, under: user, in: text, text.lineRange(at:))
-        }
-        return TextPosition(page: page, offset: range.location)...TextPosition(page: page, offset: NSMaxRange(range))
-    }
-
-    /// The unit (word or line) holding the character under the point: the
-    /// caret offset is after that character when the point is in its right
-    /// half, which would give the next unit.
-    private static func range(around offset: Int, under point: CGPoint, in text: PageText,
-                              _ unit: (Int) -> NSRange) -> NSRange {
-        let after = unit(offset)
-        guard offset > 0 else { return after }
-        let before = unit(offset - 1)
-        if text.quads(for: before).contains(where: { $0.contains(point) }) { return before }
-        return after.length > 0 ? after : before
+        if !waiting, document.textIfLoaded(onPage: page) == nil { loadTextForDrag(onPage: page) }
+        return nil
     }
 
     // MARK: - Selection
@@ -197,30 +150,23 @@ extension DocumentView {
     func refreshSelectionLayers() {
         guard let document else { return }
         let emphasized = window?.isKeyWindow == true
+        let pages = livePageLayers.keys
+        var quads: [Int: [Quad]] = [:]
+        if let selection = mac.selection, let first = pages.min(), let last = pages.max() {
+            quads = document.quads(of: selection.range, onPages: first...last)
+        }
         for layer in livePageLayers.values {
             layer.selection.fillColor = Self.selectionColor(night: layer.isNight, emphasized: emphasized)
-            guard let selection = mac.selection, let text = document.textIfLoaded(onPage: layer.pageIndex),
-                  let range = selection.range(onPage: layer.pageIndex, length: text.string.length)
-            else {
-                layer.setSelection([])
-                continue
-            }
-            layer.setSelection(text.quads(for: range))
+            layer.setSelection(quads[layer.pageIndex] ?? [])
         }
     }
 
     /// The selected text, pages joined by line breaks; nil for none or only
-    /// whitespace. Pages whose text isn't loaded are left out, or with
+    /// whitespace. Pages whose text isn't loaded are empty, or with
     /// `loadingMissing`, loaded one by one on this thread.
     func selectionText(loadingMissing: Bool) -> String? {
         guard let document, let selection = mac.selection else { return nil }
-        var parts: [String] = []
-        for page in selection.start.page...min(selection.end.page, document.pageCount - 1) {
-            let text = document.textIfLoaded(onPage: page) ?? (loadingMissing ? try? document.textSync(onPage: page) : nil)
-            guard let text, let range = selection.range(onPage: page, length: text.string.length) else { continue }
-            parts.append(text.string.substring(with: range))
-        }
-        return Self.nonBlank(parts.joined(separator: "\n"))
+        return Self.nonBlank(document.text(of: selection.range, loading: loadingMissing))
     }
 
     private static func nonBlank(_ text: String) -> String? {
@@ -273,7 +219,7 @@ extension DocumentView {
     }
 
     var canCopy: Bool {
-        mac.selection.map { $0.start < $0.end } == true
+        mac.selection.map { $0.range.start < $0.range.end } == true
     }
 
     /// Services take the selection at once, on the main thread, loading the
@@ -282,7 +228,7 @@ extension DocumentView {
     static let servicesPageLimit = 50
 
     var canSendToServices: Bool {
-        canCopy && mac.selection.map { $0.end.page - $0.start.page < Self.servicesPageLimit } == true
+        canCopy && mac.selection.map { Int($0.range.end.page) - Int($0.range.start.page) < Self.servicesPageLimit } == true
     }
 
     // MARK: - Commands
@@ -291,23 +237,16 @@ extension DocumentView {
     /// is loaded first, off the main thread.
     func copySelection() {
         guard let document, let selection = mac.selection else { return }
-        let pages = selection.start.page...min(selection.end.page, document.pageCount - 1)
-        if pages.allSatisfy({ document.textIfLoaded(onPage: $0) != nil }) {
+        if document.isLoaded(selection.range) {
             if let text = selectionText(loadingMissing: false) { write(text) }
             return
         }
         mac.copyTask?.cancel()
         mac.copyTask = Task { [weak self] in
-            var parts: [String] = []
             // A long copy pushes the pages on screen out of the text cache.
             defer { if let self, self.document === document { self.scheduleTextPrefetch(after: 0) } }
-            for page in pages {
-                guard let text = try? await document.text(onPage: page), !Task.isCancelled else { return }
-                if let range = selection.range(onPage: page, length: text.string.length) {
-                    parts.append(text.string.substring(with: range))
-                }
-            }
-            guard let self, self.mac.selection == selection, let text = Self.nonBlank(parts.joined(separator: "\n"))
+            guard let text = try? await document.loadText(of: selection.range), !Task.isCancelled,
+                  let self, self.mac.selection == selection, let text = Self.nonBlank(text)
             else { return }
             self.write(text)
         }
@@ -322,8 +261,9 @@ extension DocumentView {
     func selectAllText() {
         guard let document, document.pageCount > 0 else { return }
         let start = TextPosition(page: 0, offset: 0)
-        let end = TextPosition(page: document.pageCount - 1, offset: .max)
-        setSelection(MacTextSelection(anchor: start...start, head: end...end, granularity: .character))
+        let end = document.endOfPage(document.pageCount - 1)
+        setSelection(MacTextSelection(anchor: TextSpan(start: start, end: start), head: TextSpan(start: end, end: end),
+                                      granularity: .character))
     }
 
     // MARK: - Look Up
@@ -331,17 +271,18 @@ extension DocumentView {
     /// What Look Up shows for a viewport point: the selection when the point
     /// is on it, else the word under the point; with where its text starts.
     func lookUpTarget(at point: CGPoint) -> (text: String, page: Int, range: NSRange)? {
-        guard let document, let (page, user) = pagePoint(at: point), let text = document.textIfLoaded(onPage: page),
-              let offset = text.offset(at: user, nearest: false)
+        guard let document, let (page, user) = pagePoint(at: point),
+              let word = document.span(at: user, onPage: page, unit: .word, nearest: false, loading: false)
         else { return nil }
-        if let selection = mac.selection, let range = selection.range(onPage: page, length: text.string.length),
-           text.quads(for: range).contains(where: { $0.contains(user) }),
+        if let selection = mac.selection,
+           document.quads(of: selection.range, onPages: page...page)[page]?.contains(where: { $0.contains(user) }) == true,
+           let range = document.range(of: selection.range, onPage: page),
            let selected = selectionText(loadingMissing: false) {
             return (selected, page, range)
         }
-        let word = Self.range(around: offset, under: user, in: text, text.wordRange(at:))
-        guard word.length > 0, let string = Self.nonBlank(text.string.substring(with: word)) else { return nil }
-        return (string.trimmingCharacters(in: .whitespacesAndNewlines), page, word)
+        guard let range = document.range(of: word, onPage: page),
+              let string = Self.nonBlank(document.text(of: word, loading: false)) else { return nil }
+        return (string.trimmingCharacters(in: .whitespacesAndNewlines), page, range)
     }
 
     /// Shows the dictionary panel for text on a page, over the text.
@@ -415,8 +356,10 @@ extension DocumentView {
         let page = parts[0] - 1
         Task { [weak self] in
             guard (try? await document.text(onPage: page)) != nil, let self else { return }
-            let start = TextPosition(page: page, offset: parts[1]), end = TextPosition(page: page, offset: parts[2])
-            self.setSelection(MacTextSelection(anchor: start...start, head: end...end, granularity: .character))
+            let start = TextPosition(page: UInt32(page), offset: UInt32(clamping: parts[1]))
+            let end = TextPosition(page: UInt32(page), offset: UInt32(clamping: parts[2]))
+            self.setSelection(MacTextSelection(anchor: TextSpan(start: start, end: start),
+                                               head: TextSpan(start: end, end: end), granularity: .character))
             self.reveal(page: page, range: NSRange(location: parts[1], length: parts[2] - parts[1]))
         }
         #endif

@@ -9,8 +9,8 @@ import Foundation
 import Testing
 @testable import NightPdf
 
-/// Opening, refusing, outline, links, caches and the per-document worker
-/// state of the Rust-backed document.
+/// Opening, refusing, outline, links and the per-document worker state of
+/// the Rust-backed document.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct HayroDocumentTests {
     /// The sample: nine upright US Letter pages, cropped to the media box.
@@ -100,52 +100,6 @@ nonisolated struct HayroDocumentTests {
         #expect(text.string == "Second file")
         #expect(second.renderTile(HayroDocument.Tile(pageIndex: 0, scale: 1, origin: .zero, width: 64, height: 64,
                                                       night: false)) != nil)
-    }
-
-    @Test func textIsKeptForRecentPages() async throws {
-        let document = try HayroDocument(data: TestPDF.text(pages: Array(repeating: "x", count: 30)))
-        #expect(document.textIfLoaded(onPage: 0) == nil)
-        let text = try await document.text(onPage: 0)
-        #expect(document.textIfLoaded(onPage: 0) === text)
-
-        for page in 1...HayroDocument.textCacheLimit {
-            _ = try await document.text(onPage: page)
-        }
-        #expect(document.textIfLoaded(onPage: 0) == nil, "the least recently used page goes first")
-        #expect(document.textIfLoaded(onPage: HayroDocument.textCacheLimit) != nil)
-        #expect(try document.textSync(onPage: 29).string == "x")
-
-        await #expect(throws: HayroDocument.Failure.pageRange) { try await document.text(onPage: 30) }
-        #expect(throws: HayroDocument.Failure.pageRange) { try document.textSync(onPage: -1) }
-    }
-
-    /// Links are kept for the pages visited last only, and a trim lets go of
-    /// them.
-    @Test func linksAreKeptForRecentPagesOnly() throws {
-        let pages = HayroDocument.linkCacheLimit + 36
-        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [{0} 0 R] >>"
-        let link = "<< /Type /Annot /Subtype /Link /Rect [72 700 200 720] /A << /S /URI /URI (https://example.com) >> >>"
-        let document = try HayroDocument(data: TestPDF.make(pages: Array(repeating: page, count: pages),
-                                                            extras: Array(repeating: [link], count: pages)))
-        for index in 0..<pages {
-            #expect(document.links(onPage: index).count == 1)
-        }
-        #expect(document.cachedLinkPages == HayroDocument.linkCacheLimit)
-        #expect(document.links(onPage: pages - 1).count == 1)
-        #expect(document.links(onPage: 0).count == 1, "read again")
-        #expect(document.cachedLinkPages == HayroDocument.linkCacheLimit)
-        document.trim()
-        #expect(document.cachedLinkPages == 0)
-    }
-
-    @Test func trimDropsCachedTextAndKeepsWorking() async throws {
-        let document = try HayroDocument(data: TestPDF.sample())
-        let before = try await document.text(onPage: 2)
-        document.trim()
-        #expect(document.textIfLoaded(onPage: 2) == nil)
-        let after = try await document.text(onPage: 2)
-        #expect(after.string == before.string)
-        #expect(await document.thumbnail(page: 2, fitting: CGSize(width: 100, height: 100), scale: 1, inverted: true) != nil)
     }
 
     @Test func cancelledThumbnailIsNil() async throws {

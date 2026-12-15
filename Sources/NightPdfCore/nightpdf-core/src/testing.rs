@@ -12,6 +12,7 @@ use crate::pool::pool;
 use crate::render;
 
 pub use crate::doc::DECODED_BUDGET;
+pub use crate::kept::{LINK_PAGES, TEXT_PAGES};
 pub use crate::search::{MAX_RESULTS, TEXT_BUDGET, Texts};
 pub use crate::types::*;
 pub use crate::worker::GLYPH_BUDGET;
@@ -75,6 +76,10 @@ pub fn links(document: &Document, page: u32) -> (Vec<RawLink>, Vec<QuadF>, Vec<u
 pub fn outline(document: &Document) -> (Vec<RawOutlineItem>, Vec<u8>) {
     let pdf = document.inner.pdf();
     Nav::new(&document.inner, &pdf).outline()
+}
+
+pub fn kept_pages(document: &Document) -> (Vec<u32>, Vec<u32>) {
+    (document.texts.pages(), document.links.pages())
 }
 
 /// The page text's UTF-16 units, unpaired surrogates included.

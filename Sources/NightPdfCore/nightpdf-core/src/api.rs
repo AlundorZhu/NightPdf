@@ -27,7 +27,7 @@ use crate::nav::Nav;
 pub use crate::pool::{CancelToken, Lane};
 use crate::pool::{ThreadState, pool};
 use crate::worker::panic_message;
-use crate::{doc, render, search, text};
+use crate::{doc, kept, render, search, selection, text};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum CoreError {
@@ -175,6 +175,32 @@ pub struct TextRange {
     pub end: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, uniffi::Record)]
+#[uniffi::export(Ord)]
+pub struct TextPosition {
+    pub page: u32,
+    pub offset: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TextSpan {
+    pub start: TextPosition,
+    pub end: TextPosition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TextUnit {
+    Character,
+    Word,
+    Line,
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PageQuads {
+    pub page: u32,
+    pub quads: Vec<Quad>,
+}
+
 /// One page's matches, in the order they are on the page.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PageMatches {
@@ -225,6 +251,8 @@ pub struct Document {
     pub(crate) id: u64,
     pub(crate) inner: Arc<doc::Document>,
     pub(crate) search_texts: Arc<search::Texts>,
+    pub(crate) texts: kept::Recent<Arc<PageText>>,
+    pub(crate) links: kept::Recent<Arc<Vec<Link>>>,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -245,6 +273,8 @@ impl Document {
                 id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
                 inner: Arc::new(inner),
                 search_texts: Arc::default(),
+                texts: kept::Recent::new(kept::TEXT_PAGES),
+                links: kept::Recent::new(kept::LINK_PAGES),
             }))
         })
     }
@@ -273,7 +303,10 @@ impl Document {
     /// The page's link annotations.
     pub fn links(&self, page: u32) -> Result<Vec<Link>, CoreError> {
         self.check(page)?;
-        guarded(|| {
+        if let Some(links) = self.links.get(page) {
+            return Ok(links.to_vec());
+        }
+        let links: Arc<Vec<Link>> = Arc::new(guarded(|| {
             let pdf = self.inner.pdf();
             let (links, quads, strings) = Nav::new(&self.inner, &pdf).links(page as usize);
             Ok(links
@@ -289,7 +322,9 @@ impl Document {
                     action: action(&link.action, &strings),
                 })
                 .collect())
-        })
+        })?);
+        self.links.insert(page, links.clone());
+        Ok(links.to_vec())
     }
 
     /// The document's contents, as a tree (at most 64 levels deep, 100,000 entries).
@@ -315,16 +350,76 @@ impl Document {
         cancel: Option<Arc<CancelToken>>,
     ) -> Result<Arc<PageText>, CoreError> {
         self.check(page)?;
+        if let Some(text) = self.texts.get(page) {
+            return Ok(text);
+        }
         let (id, inner) = (self.id, self.inner.clone());
-        pool().run_async(lane, cancel, move |ts| extract(ts, id, &inner, page)).await
+        let text = pool().run_async(lane, cancel, move |ts| extract(ts, id, &inner, page)).await?;
+        if lane != Lane::Search {
+            self.texts.insert(page, text.clone());
+        }
+        Ok(text)
     }
 
     /// The page's text, blocking until it is extracted on the `Interactive` lane (for a
     /// selection that needs the page now). Refused on a pool thread.
     pub fn text_blocking(&self, page: u32) -> Result<Arc<PageText>, CoreError> {
         self.check(page)?;
+        if let Some(text) = self.texts.get(page) {
+            return Ok(text);
+        }
         let (id, inner) = (self.id, self.inner.clone());
-        pool().run_blocking(Lane::Interactive, move |ts| extract(ts, id, &inner, page))
+        let text = pool().run_blocking(Lane::Interactive, move |ts| extract(ts, id, &inner, page))?;
+        self.texts.insert(page, text.clone());
+        Ok(text)
+    }
+
+    pub fn text_if_loaded(&self, page: u32) -> Option<Arc<PageText>> {
+        query(None, || self.texts.get(page))
+    }
+
+    pub fn span_at(&self, page: u32, x: f64, y: f64, unit: TextUnit, nearest: bool, load: bool) -> Option<TextSpan> {
+        query(None, || selection::span_at(self, page, x, y, unit, nearest, load))
+    }
+
+    pub fn span_text(&self, span: TextSpan, load: bool) -> String {
+        query(String::new(), || selection::text(self, span, load))
+    }
+
+    pub fn span_is_loaded(&self, span: TextSpan) -> bool {
+        query(false, || selection::is_loaded(self, span))
+    }
+
+    pub async fn span_text_loading(
+        &self,
+        span: TextSpan,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> Result<String, CoreError> {
+        selection::text_loading(self, span, cancel).await
+    }
+
+    pub fn span_quads(&self, span: TextSpan, first: u32, last: u32) -> Vec<PageQuads> {
+        query(Vec::new(), || selection::quads(self, span, first, last))
+    }
+
+    pub fn range_on_page(&self, span: TextSpan, page: u32) -> Option<TextRange> {
+        query(None, || selection::range_on_page(self, span, page))
+    }
+
+    pub fn move_position(&self, position: TextPosition, by: i64) -> Option<TextPosition> {
+        query(None, || selection::moved(self, position, by))
+    }
+
+    pub fn offset_between(&self, from: TextPosition, to: TextPosition) -> i64 {
+        query(0, || selection::offset_between(self, from, to))
+    }
+
+    pub fn end_of_page(&self, page: u32) -> TextPosition {
+        query(TextPosition { page, offset: selection::END }, || selection::end_of_page(self, page))
+    }
+
+    pub fn caret(&self, position: TextPosition) -> Option<Quad> {
+        query(None, || selection::caret(self, position))
     }
 
     /// The tile as tightly packed RGBA rows (opaque), on the `Thumbnail` lane.
@@ -376,11 +471,13 @@ impl Document {
 
     /// Gives back memory: re-parses (dropping the decoded page content the old parse holds),
     /// then lets every pool thread drop this document's caches and render buffers, and lets go
-    /// of the page texts searches keep.
+    /// of the page texts and links kept, searches' too.
     pub fn trim(&self) {
         query((), || self.inner.trim());
         pool().trim(self.id);
         self.search_texts.clear();
+        self.texts.clear();
+        self.links.clear();
     }
 }
 
@@ -641,7 +738,7 @@ fn bounds(q: &Quad) -> Rect {
 }
 
 /// Inside when the point is on the same side of all four edges (on an edge counts).
-fn quad_contains(q: &Quad, x: f64, y: f64) -> bool {
+pub(crate) fn quad_contains(q: &Quad, x: f64, y: f64) -> bool {
     let corners = [(q.x0, q.y0), (q.x1, q.y1), (q.x2, q.y2), (q.x3, q.y3)];
     let (mut positive, mut negative) = (false, false);
     for i in 0..4 {

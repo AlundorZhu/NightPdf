@@ -14,8 +14,6 @@ import os
 /// - "Render Thumbnail": one page in the Pages grid, from asking for it
 ///   until its image is ready (waiting for a thread of the core included).
 /// - "Search": from submitting a search until every page has been searched.
-/// - "Selection Text" (iOS): a press or a copy waiting on the main thread for
-///   a page's text that wasn't loaded yet.
 ///
 /// `begin`/`end` are for intervals that start and finish in different places;
 /// the rest use `signposter.withIntervalSignpost` directly.

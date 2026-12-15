@@ -74,13 +74,8 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     let outlinePageIndices: [OutlineNode.ID: Int]
 
     private let core: NightPdfCore.Document
-    private let cache = OSAllocatedUnfairLock(initialState: Cache())
 
     private static let nextID = Atomic<UInt64>(0)
-    /// Page texts kept for selection and accessibility.
-    static let textCacheLimit = 24
-    /// Pages whose links are kept for hover, taps and accessibility.
-    static let linkCacheLimit = 64
 
     /// The most threads the core renders on.
     static var workerCount: Int { Int(NightPdfCore.workerCount()) }
@@ -129,42 +124,18 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
 
     // MARK: - Links
 
-    /// The page's links, read once and then kept (the last `linkCacheLimit`
+    /// The page's links, read once and then kept by the core (the last 64
     /// pages).
     func links(onPage page: Int) -> [PageLink] {
         guard page >= 0, page < pageCount else { return [] }
-        let cached: [PageLink]? = cache.withLock { cache in
-            guard let links = cache.links[page] else { return nil }
-            cache.linkOrder.touch(page)
-            return links
-        }
-        if let cached { return cached }
-
-        let links = ((try? core.links(page: UInt32(page))) ?? []).map(PageLink.init)
-        let evicted: [[PageLink]] = cache.withLock { cache in
-            cache.links[page] = links
-            cache.linkOrder.touch(page)
-            var evicted: [[PageLink]] = []
-            while cache.linkOrder.count > Self.linkCacheLimit {
-                if let old = cache.links.removeValue(forKey: cache.linkOrder.removeFirst()) { evicted.append(old) }
-            }
-            return evicted
-        }
-        withExtendedLifetime(evicted) {}   // freed outside the lock
-        return links
-    }
-
-    /// Pages whose links are kept (for tests).
-    var cachedLinkPages: Int {
-        cache.withLock { $0.links.count }
+        return ((try? core.links(page: UInt32(page))) ?? []).map(PageLink.init)
     }
 
     // MARK: - Text
 
     /// Extracts the page's text on the core's threads, ahead of the tiles (a
-    /// press or a drag waits for it). Kept (the last `textCacheLimit` pages).
+    /// press or a drag waits for it). Kept by the core (the last 24 pages).
     func text(onPage page: Int) async throws -> PageText {
-        if let text = textIfLoaded(onPage: page) { return text }
         guard page >= 0, page < pageCount else { throw Failure.pageRange }
         let core = core
         let token = NightPdfCore.CancelToken()
@@ -178,9 +149,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         } catch {
             throw Self.translated(error)
         }
-        let text = PageText(extracted, pageIndex: page)
-        remember(text)
-        return text
+        return PageText(extracted, pageIndex: page)
     }
 
     /// Like `text(onPage:)`, but blocks the
@@ -188,7 +157,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     /// for the core's threads to finish what they are drawing (not for the
     /// tiles queued behind). For a selection that needs a page right away.
     func textSync(onPage page: Int) throws -> PageText {
-        if let text = textIfLoaded(onPage: page) { return text }
         guard page >= 0, page < pageCount else { throw Failure.pageRange }
         let extracted: NightPdfCore.PageText
         do {
@@ -196,30 +164,70 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         } catch {
             throw Self.translated(error)
         }
-        let text = PageText(extracted, pageIndex: page)
-        remember(text)
-        return text
+        return PageText(extracted, pageIndex: page)
     }
 
     func textIfLoaded(onPage page: Int) -> PageText? {
-        cache.withLock { cache in
-            guard let text = cache.texts[page] else { return nil }
-            cache.textOrder.touch(page)
-            return text
+        guard page >= 0, page < pageCount else { return nil }
+        return core.textIfLoaded(page: UInt32(page)).map { PageText($0, pageIndex: page) }
+    }
+
+    // MARK: - Selection
+
+    func span(at point: CGPoint, onPage page: Int, unit: TextUnit, nearest: Bool, loading: Bool) -> TextSpan? {
+        guard page >= 0, page < pageCount else { return nil }
+        return core.spanAt(page: UInt32(page), x: Double(point.x), y: Double(point.y), unit: unit, nearest: nearest,
+                           load: loading)
+    }
+
+    func text(of span: TextSpan, loading: Bool) -> String {
+        core.spanText(span: span, load: loading)
+    }
+
+    func isLoaded(_ span: TextSpan) -> Bool {
+        core.spanIsLoaded(span: span)
+    }
+
+    func loadText(of span: TextSpan) async throws -> String {
+        let core = core
+        let token = NightPdfCore.CancelToken()
+        do {
+            return try await withTaskCancellationHandler {
+                try await core.spanTextLoading(span: span, cancel: token)
+            } onCancel: {
+                token.cancel()
+            }
+        } catch {
+            throw Self.translated(error)
         }
     }
 
-    private func remember(_ text: PageText) {
-        let evicted: [PageText] = cache.withLock { cache in
-            cache.texts[text.pageIndex] = text
-            cache.textOrder.touch(text.pageIndex)
-            var evicted: [PageText] = []
-            while cache.textOrder.count > Self.textCacheLimit {
-                if let old = cache.texts.removeValue(forKey: cache.textOrder.removeFirst()) { evicted.append(old) }
-            }
-            return evicted
-        }
-        withExtendedLifetime(evicted) {}   // freed outside the lock
+    func quads(of span: TextSpan, onPages pages: ClosedRange<Int>) -> [Int: [Quad]] {
+        guard pages.upperBound >= 0 else { return [:] }
+        let found = core.spanQuads(span: span, first: UInt32(clamping: pages.lowerBound),
+                                   last: UInt32(clamping: pages.upperBound))
+        return Dictionary(uniqueKeysWithValues: found.map { (Int($0.page), $0.quads.map(Quad.init)) })
+    }
+
+    func range(of span: TextSpan, onPage page: Int) -> NSRange? {
+        guard page >= 0, page < pageCount, let range = core.rangeOnPage(span: span, page: UInt32(page)) else { return nil }
+        return NSRange(location: Int(range.start), length: Int(range.end) - Int(range.start))
+    }
+
+    func position(_ position: TextPosition, movedBy offset: Int) -> TextPosition? {
+        core.movePosition(position: position, by: Int64(offset))
+    }
+
+    func offset(from: TextPosition, to: TextPosition) -> Int {
+        Int(core.offsetBetween(from: from, to: to))
+    }
+
+    func endOfPage(_ page: Int) -> TextPosition {
+        core.endOfPage(page: UInt32(clamping: page))
+    }
+
+    func caret(at position: TextPosition) -> Quad? {
+        core.caret(position: position).map(Quad.init)
     }
 
     // MARK: - Search
@@ -378,11 +386,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     func trim() {
         core.trim()
         TileBuffers.drain()
-        let dropped = cache.withLock { cache in
-            defer { cache = Cache() }
-            return cache
-        }
-        withExtendedLifetime(dropped) {}   // freed outside the lock
     }
 
     // MARK: - Private
@@ -511,23 +514,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     }
 
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
-
-    private struct Cache: @unchecked Sendable {
-        var links: [Int: [PageLink]] = [:]
-        /// Pages with links kept, least recently used first.
-        var linkOrder: [Int] = []
-        var texts: [Int: PageText] = [:]
-        /// Page texts, least recently used first.
-        var textOrder: [Int] = []
-    }
-}
-
-nonisolated private extension Array where Element == Int {
-    /// Moves the page to the most recently used end.
-    mutating func touch(_ page: Int) {
-        removeAll { $0 == page }
-        append(page)
-    }
 }
 
 /// The document's bytes, lent to Rust: it reads the address and length once,

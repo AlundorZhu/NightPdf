@@ -4,32 +4,36 @@
 //
 
 #if os(iOS)
-import os
 import UIKit
+internal import NightPdfCore
 
 /// A place in the document's text: a page and a UTF-16 offset in that page's
 /// text. Between two pages lies one virtual line break.
 final class PageTextPosition: UITextPosition {
-    let page: Int
-    let offset: Int
+    let position: TextPosition
 
-    init(page: Int, offset: Int) {
-        self.page = page
-        self.offset = offset
+    init(_ position: TextPosition) {
+        self.position = position
     }
 
+    convenience init(page: Int, offset: Int) {
+        self.init(TextPosition(page: UInt32(clamping: page), offset: UInt32(clamping: offset)))
+    }
+
+    var page: Int { Int(position.page) }
+
     static func < (lhs: PageTextPosition, rhs: PageTextPosition) -> Bool {
-        (lhs.page, lhs.offset) < (rhs.page, rhs.offset)
+        lhs.position < rhs.position
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? PageTextPosition else { return false }
-        return page == other.page && offset == other.offset
+        return position == other.position
     }
 
-    override var hash: Int { page &* 1_000_003 &+ offset }
+    override var hash: Int { position.hashValue }
 
-    override var description: String { "\(page):\(offset)" }
+    override var description: String { "\(position.page):\(position.offset)" }
 }
 
 final class PageTextRange: UITextRange {
@@ -41,17 +45,15 @@ final class PageTextRange: UITextRange {
         (from, to) = b < a ? (b, a) : (a, b)
     }
 
+    convenience init(_ span: TextSpan) {
+        self.init(PageTextPosition(span.start), PageTextPosition(span.end))
+    }
+
+    var span: TextSpan { TextSpan(start: from.position, end: to.position) }
+
     override var start: UITextPosition { from }
     override var end: UITextPosition { to }
     override var isEmpty: Bool { from == to }
-
-    /// The part of a page with `length` UTF-16 units inside the range.
-    func range(onPage page: Int, length: Int) -> NSRange? {
-        guard page >= from.page, page <= to.page else { return nil }
-        let lower = page == from.page ? min(from.offset, length) : 0
-        let upper = page == to.page ? min(to.offset, length) : length
-        return upper > lower ? NSRange(location: lower, length: upper - lower) : nil
-    }
 
     override var description: String { "[\(from) – \(to))" }
 }
@@ -131,8 +133,8 @@ final class TextSelectionView: UIView {
     /// The selected text of the pages whose text is loaded; nil for none or
     /// only whitespace.
     var selectedText: String? {
-        guard let selection, !selection.isEmpty else { return nil }
-        return Self.nonBlank(text(of: selection, loadingMissing: false))
+        guard let selection, !selection.isEmpty, let document else { return nil }
+        return Self.nonBlank(document.text(of: selection.span, loading: false))
     }
 
     /// Selects a range (nil: nothing), telling the system so it redraws.
@@ -147,13 +149,13 @@ final class TextSelectionView: UIView {
     /// `PageLayer.nightSelectionColor`).
     func refreshPageLayers() {
         guard let owner, let document else { return }
+        let pages = owner.livePageLayers.keys
+        var quads: [Int: [Quad]] = [:]
+        if let selection, !selection.isEmpty, let first = pages.min(), let last = pages.max() {
+            quads = document.quads(of: selection.span, onPages: first...last)
+        }
         for layer in owner.livePageLayers.values {
-            guard let selection, !selection.isEmpty, let text = document.textIfLoaded(onPage: layer.pageIndex),
-                  let range = selection.range(onPage: layer.pageIndex, length: text.string.length) else {
-                layer.setSelection([])
-                continue
-            }
-            layer.setSelection(text.quads(for: range))
+            layer.setSelection(quads[layer.pageIndex] ?? [])
         }
     }
 
@@ -217,7 +219,8 @@ final class TextSelectionView: UIView {
     private static let exportingActions: Set<String> = ["share:", "_share:", "_translate:", "addShortcut:"]
 
     override func copy(_ sender: Any?) {
-        guard let selection, let text = Self.nonBlank(text(of: selection, loadingMissing: true)) else { return }
+        guard let selection, let document, let text = Self.nonBlank(document.text(of: selection.span, loading: true))
+        else { return }
         pasteboard.string = text
         #if DEBUG
         if Self.testsCopies { owner?.accessibilityValue = text }
@@ -262,7 +265,8 @@ final class TextSelectionView: UIView {
     }
 
     private func share() {
-        guard let selection, canCopy, let text = Self.nonBlank(text(of: selection, loadingMissing: true)) else { return }
+        guard let selection, canCopy, let document,
+              let text = Self.nonBlank(document.text(of: selection.span, loading: true)) else { return }
         present(UIActivityViewController(activityItems: [text], applicationActivities: nil), from: selection)
     }
 
@@ -279,36 +283,6 @@ final class TextSelectionView: UIView {
     // MARK: - Text
 
     private var document: HayroDocument? { owner?.document }
-
-    /// A page's text if loaded, or (`loading`) loaded now on this thread.
-    func pageText(_ page: Int, loading: Bool) -> PageText? {
-        guard let document, document.pages.indices.contains(page) else { return nil }
-        if let text = document.textIfLoaded(onPage: page) { return text }
-        guard loading else { return nil }
-        return Signposts.signposter.withIntervalSignpost("Selection Text") {
-            try? document.textSync(onPage: page)
-        }
-    }
-
-    /// UTF-16 length of a page's text; a page not loaded counts as empty.
-    private func length(_ page: Int) -> Int {
-        pageText(page, loading: false)?.string.length ?? 0
-    }
-
-    /// The text of a range, pages joined by line breaks.
-    func text(of range: PageTextRange, loadingMissing: Bool) -> String {
-        guard let document, range.from.page >= 0, range.from.page <= min(range.to.page, document.pageCount - 1)
-        else { return "" }
-        var parts: [String] = []
-        for page in range.from.page...min(range.to.page, document.pageCount - 1) {
-            guard let text = pageText(page, loading: loadingMissing) else {
-                parts.append("")
-                continue
-            }
-            parts.append(range.range(onPage: page, length: text.string.length).map(text.string.substring(with:)) ?? "")
-        }
-        return parts.joined(separator: "\n")
-    }
 
     private static func nonBlank(_ text: String) -> String? {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
@@ -343,17 +317,10 @@ final class TextSelectionView: UIView {
 
     /// The word under a point, or the one nearest to it.
     private func word(at point: CGPoint) -> PageTextRange? {
-        guard let (page, user) = pagePoint(at: point), let text = pageText(page, loading: true),
-              let offset = text.offset(at: user, nearest: true) else { return nil }
-        var word = text.wordRange(at: offset)
-        // The caret offset is after the character under the point when the
-        // point is in its right half: that character's word is the one before.
-        if offset > 0 {
-            let before = text.wordRange(at: offset - 1)
-            if word.length == 0 || text.quads(for: before).contains(where: { $0.contains(user) }) { word = before }
-        }
-        return PageTextRange(PageTextPosition(page: page, offset: word.location),
-                             PageTextPosition(page: page, offset: NSMaxRange(word)))
+        guard let document, let (page, user) = pagePoint(at: point),
+              let word = document.span(at: user, onPage: page, unit: .word, nearest: true, loading: true)
+        else { return nil }
+        return PageTextRange(word)
     }
 }
 
@@ -396,13 +363,13 @@ extension TextSelectionView: UITextInput {
     }
 
     var endOfDocument: UITextPosition {
-        let last = max((document?.pageCount ?? 1) - 1, 0)
-        return PageTextPosition(page: last, offset: length(last))
+        guard let document else { return PageTextPosition(page: 0, offset: 0) }
+        return PageTextPosition(document.endOfPage(max(document.pageCount - 1, 0)))
     }
 
     func text(in range: UITextRange) -> String? {
         guard let range = range as? PageTextRange else { return nil }
-        return text(of: range, loadingMissing: false)
+        return document?.text(of: range.span, loading: false) ?? ""
     }
 
     func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
@@ -411,20 +378,8 @@ extension TextSelectionView: UITextInput {
     }
 
     func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
-        guard let position = position as? PageTextPosition, let count = document?.pageCount else { return nil }
-        var page = position.page
-        var offset = position.offset + offset
-        while offset > length(page) {
-            offset -= length(page) + 1   // the page's text and the break after it
-            page += 1
-            if page >= count { return nil }
-        }
-        while offset < 0 {
-            page -= 1
-            if page < 0 { return nil }
-            offset += length(page) + 1
-        }
-        return PageTextPosition(page: page, offset: offset)
+        guard let position = position as? PageTextPosition else { return nil }
+        return document?.position(position.position, movedBy: offset).map { PageTextPosition($0) }
     }
 
     func position(from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
@@ -453,12 +408,7 @@ extension TextSelectionView: UITextInput {
 
     func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
         guard let a = from as? PageTextPosition, let b = toPosition as? PageTextPosition else { return 0 }
-        if a.page == b.page { return b.offset - a.offset }
-        let (lower, upper) = a < b ? (a, b) : (b, a)
-        var count = length(lower.page) - lower.offset + 1
-        for page in (lower.page + 1)..<upper.page { count += length(page) + 1 }
-        count += upper.offset
-        return a < b ? count : -count
+        return document?.offset(from: a.position, to: b.position) ?? 0
     }
 
     func position(within range: UITextRange, farthestIn direction: UITextLayoutDirection) -> UITextPosition? {
@@ -490,23 +440,8 @@ extension TextSelectionView: UITextInput {
     /// A thin rectangle at the edge of the character after the position (or
     /// the trailing edge of the one before it, at the end of a line).
     func caretRect(for position: UITextPosition) -> CGRect {
-        guard let position = position as? PageTextPosition, let text = pageText(position.page, loading: false) else {
-            return .zero
-        }
-        let length = text.string.length
-        let edge: (Quad, leading: Bool)?
-        if position.offset < length, let quad = text.quads(for: NSRange(location: position.offset, length: 1)).first {
-            edge = (quad, true)
-        } else if position.offset > 0,
-                  let quad = text.quads(for: NSRange(location: min(position.offset, length) - 1, length: 1)).last {
-            edge = (quad, false)
-        } else {
-            edge = nil
-        }
-        guard let (quad, leading) = edge else { return .zero }
-        let line = leading ? Quad(p0: quad.p0, p1: quad.p0, p2: quad.p3, p3: quad.p3)
-                           : Quad(p0: quad.p1, p1: quad.p1, p2: quad.p2, p3: quad.p2)
-        guard let (rect, _) = viewRect(line, page: position.page) else { return .zero }
+        guard let position = position as? PageTextPosition, let line = document?.caret(at: position.position),
+              let (rect, _) = viewRect(line, page: position.page) else { return .zero }
         return rect.width < rect.height ? rect.insetBy(dx: -1, dy: 0) : rect.insetBy(dx: 0, dy: -1)
     }
 
@@ -514,13 +449,11 @@ extension TextSelectionView: UITextInput {
         guard let range = range as? PageTextRange, let owner, let document else { return [] }
         var rects: [(rect: CGRect, vertical: Bool)] = []
         // Only pages laid out (the paged layout: the page shown).
-        let first = max(range.from.page, owner.layoutPages.lowerBound, 0)
-        let last = min(range.to.page, owner.layoutPages.upperBound - 1, document.pageCount - 1)
+        let first = max(owner.layoutPages.lowerBound, 0), last = owner.layoutPages.upperBound - 1
         guard first <= last else { return [] }
-        for page in first...last {
-            guard let text = pageText(page, loading: false),
-                  let part = range.range(onPage: page, length: text.string.length) else { continue }
-            rects += text.quads(for: part).compactMap { viewRect($0, page: page) }
+        let quads = document.quads(of: range.span, onPages: first...last)
+        for page in quads.keys.sorted() {
+            rects += quads[page, default: []].compactMap { viewRect($0, page: page) }
         }
         return rects.enumerated().map { index, item in
             PageSelectionRect(rect: item.rect, containsStart: index == 0, containsEnd: index == rects.count - 1,
@@ -529,9 +462,9 @@ extension TextSelectionView: UITextInput {
     }
 
     func closestPosition(to point: CGPoint) -> UITextPosition? {
-        guard let (page, user) = pagePoint(at: point) else { return nil }
-        guard let text = pageText(page, loading: true) else { return PageTextPosition(page: page, offset: 0) }
-        return PageTextPosition(page: page, offset: text.offset(at: user, nearest: true) ?? 0)
+        guard let document, let (page, user) = pagePoint(at: point) else { return nil }
+        let caret = document.span(at: user, onPage: page, unit: .character, nearest: true, loading: true)
+        return caret.map { PageTextPosition($0.start) } ?? PageTextPosition(page: page, offset: 0)
     }
 
     func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {

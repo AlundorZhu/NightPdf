@@ -10,8 +10,8 @@ import UIKit
 
 /// The iOS text selection (`TextSelectionView`, the system's
 /// `UITextInteraction` on top) in a document view in a real window: words
-/// under a point, positions across pages, rectangles through zooms, Copy,
-/// taps, the paged layout and the pointer.
+/// under a point, rectangles through zooms, Copy, taps, the paged layout and
+/// the pointer.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct TextSelectionTests {
@@ -58,31 +58,6 @@ struct TextSelectionTests {
         let margin = try host.viewPoint(CGPoint(x: 5, y: quad.bounds.midY), page: 1)
         let nearest = try #require(selection.closestPosition(to: selection.convert(margin, from: view)) as? PageTextPosition)
         #expect(nearest.page == 1)
-    }
-
-    @Test func positionsWalkAcrossPagesWithOneLineBreakBetween() async throws {
-        let host = try Host()
-        let selection = try Self.selectionView(host)
-        let first = try await host.document.text(onPage: 0)
-        let second = try await host.document.text(onPage: 1)
-        let end0 = PageTextPosition(page: 0, offset: first.string.length)
-        let start1 = PageTextPosition(page: 1, offset: 0)
-        #expect(selection.offset(from: end0, to: start1) == 1)
-        #expect(selection.offset(from: start1, to: end0) == -1)
-        #expect(selection.position(from: end0, offset: 1) as? PageTextPosition == start1)
-        #expect(selection.position(from: start1, offset: -3) as? PageTextPosition
-                == PageTextPosition(page: 0, offset: first.string.length - 2))
-        #expect(selection.compare(end0, to: start1) == .orderedAscending)
-        #expect(selection.position(from: selection.beginningOfDocument, offset: -1) == nil)
-
-        let from = PageTextPosition(page: 0, offset: first.string.length - 5)
-        let to = PageTextPosition(page: 1, offset: 5)
-        let range = try #require(selection.textRange(from: to, to: from) as? PageTextRange, "either order")
-        #expect(range.from == from && range.to == to)
-        let expected = first.string.substring(from: first.string.length - 5) + "\n" + second.string.substring(to: 5)
-        #expect(selection.text(in: range) == expected)
-        #expect(selection.offset(from: from, to: to) == 11)
-        #expect((selection.tokenizer as? UITextInputStringTokenizer) != nil)
     }
 
     // MARK: - Geometry

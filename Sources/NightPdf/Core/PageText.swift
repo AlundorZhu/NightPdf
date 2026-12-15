@@ -5,6 +5,7 @@
 
 import CoreGraphics
 import Foundation
+import os
 internal import NightPdfCore
 
 /// One page's text, as the Rust core extracted it: the string in reading
@@ -13,14 +14,22 @@ internal import NightPdfCore
 /// `NSString`; points and quads are in PDF user space.
 nonisolated final class PageText: @unchecked Sendable {
     let pageIndex: Int
-    let string: NSString
     private let core: NightPdfCore.PageText
+    private let copied = OSAllocatedUnfairLock<NSString?>(uncheckedState: nil)
 
     init(_ core: NightPdfCore.PageText, pageIndex: Int) {
         self.core = core
         self.pageIndex = pageIndex
-        let units = Array(core.string().utf16)
-        string = NSString(characters: units, length: units.count)
+    }
+
+    var string: NSString {
+        copied.withLockUnchecked { copied in
+            if let copied { return copied }
+            let units = Array(core.string().utf16)
+            let string = NSString(characters: units, length: units.count)
+            copied = string
+            return string
+        }
     }
 
     /// Bounding rectangles of the range, one per line it touches.
@@ -66,7 +75,7 @@ nonisolated final class PageText: @unchecked Sendable {
     }
 
     private func clamped(_ offset: Int) -> UInt32 {
-        UInt32(min(max(offset, 0), string.length))
+        UInt32(clamping: offset)
     }
 
     private func clamped(_ range: NSRange) -> (UInt32, UInt32)? {

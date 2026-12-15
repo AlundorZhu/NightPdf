@@ -563,12 +563,12 @@ struct MacDocumentViewTests {
         #expect(content.validRequestor(forSendType: .string, returnType: nil) == nil)
         #expect(!content.writeSelection(to: services, types: [.string]))
 
-        let start = TextPosition(page: 0, offset: 0), end = TextPosition(page: 49, offset: .max)
-        view.setSelection(MacTextSelection(anchor: start...start, head: end...end, granularity: .character))
-        #expect(content.validRequestor(forSendType: .string, returnType: nil) != nil)
-        #expect(content.writeSelection(to: services, types: [.string]))
+        let fifty = try Harness(TestPDF.text(pages: (1...50).map { "Page \($0)" }))
+        fifty.view.mac.contentView.selectAll(nil)
+        #expect(fifty.view.mac.contentView.validRequestor(forSendType: .string, returnType: nil) != nil)
+        #expect(fifty.view.mac.contentView.writeSelection(to: services, types: [.string]))
         let sent = try #require(services.string(forType: .string))
-        #expect(sent.contains("Page 1") && sent.contains("Page 50") && !sent.contains("Page 51"))
+        #expect(sent.contains("Page 1") && sent.contains("Page 50"))
     }
 
     @Test func contextMenuOffersCopyLookUpAndZoom() async throws {
