@@ -167,9 +167,13 @@ fn thread_zero_takes_only_visible_and_interactive_jobs() {
 fn threads_start_on_demand() {
     let pool = Pool::new(6);
     assert_eq!(pool.started_threads(), 0);
-    for _ in 0..20 {
-        pool.run_blocking(Lane::Visible, |_| Ok(())).unwrap();
-    }
+    let one_at_a_time = |pool: &Pool| {
+        for _ in 0..20 {
+            pool.run_blocking(Lane::Visible, |_| Ok(())).unwrap();
+            within(Duration::from_secs(5), || pool.idle_threads() == pool.started_threads()).unwrap();
+        }
+    };
+    one_at_a_time(&pool);
     assert_eq!(pool.started_threads(), 1, "one job at a time needs one thread");
     let gate = Gate::new();
     let held: Vec<_> = (0..3).map(|_| hold(&pool, Lane::Interactive, &gate).0).collect();
@@ -178,9 +182,8 @@ fn threads_start_on_demand() {
     for job in held {
         block_on(job).unwrap();
     }
-    for _ in 0..20 {
-        pool.run_blocking(Lane::Visible, |_| Ok(())).unwrap();
-    }
+    within(Duration::from_secs(5), || pool.idle_threads() == 3).unwrap();
+    one_at_a_time(&pool);
     assert_eq!(pool.started_threads(), 3);
 }
 
@@ -378,6 +381,15 @@ fn busy_low_lanes(gate: &Arc<Gate>) -> Vec<Receiver<usize>> {
     held
 }
 
+fn start_every_thread() {
+    let gate = Gate::new();
+    let held = busy_low_lanes(&gate);
+    gate.open();
+    for job in held {
+        block_on(job).unwrap();
+    }
+}
+
 #[test]
 fn a_cancelled_thumbnail_frees_its_document_while_the_lane_is_busy() {
     let _global = global();
@@ -459,6 +471,7 @@ fn closing_a_document_drops_its_workers_on_every_thread() {
 #[test]
 fn a_panic_resets_only_that_threads_workers() {
     let _global = global();
+    start_every_thread();
     let doc = open(sample()).unwrap();
     let id = testing::id(&doc);
     let threads = testing::make_workers(&doc);
@@ -481,6 +494,7 @@ fn a_panic_resets_only_that_threads_workers() {
 #[test]
 fn trim_reaches_every_thread() {
     let _global = global();
+    start_every_thread();
     let doc = open(sample()).unwrap();
     let threads = testing::make_workers(&doc);
     std::thread::scope(|s| {

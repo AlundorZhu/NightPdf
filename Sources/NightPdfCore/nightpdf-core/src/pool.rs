@@ -158,6 +158,10 @@ impl Pool {
         self.shared.lock().queues.iter().map(VecDeque::len).sum()
     }
 
+    pub fn idle_threads(&self) -> usize {
+        self.shared.lock().threads.iter().filter(|t| t.idle).count()
+    }
+
     /// Runs `body` on a pool thread and blocks until it returns. Refused on a pool thread,
     /// where it could wait for itself.
     pub fn run_blocking<T: Send + 'static>(
@@ -189,7 +193,13 @@ impl Pool {
     ) -> Receiver<T> {
         let (sender, receiver) = channel();
         let slot = receiver.0.clone();
-        match self.submit(lane, Box::new(move |ts| sender.send(guarded(ts, body)))) {
+        let token = cancel.clone();
+        let run: Run = Box::new(move |ts| {
+            if !token.is_some_and(|t| t.is_cancelled()) {
+                sender.send(guarded(ts, body));
+            }
+        });
+        match self.submit(lane, run) {
             Ok(id) => {
                 if let Some(token) = cancel {
                     let shared = self.shared.clone();
