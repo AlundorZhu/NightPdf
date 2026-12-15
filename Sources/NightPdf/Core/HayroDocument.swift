@@ -30,7 +30,7 @@ nonisolated struct OutlineNode: Identifiable, Sendable, Equatable {
 /// its own worker for this document; the rest is cheap and safe on any thread.
 nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
     nonisolated enum OpenError: Error, Equatable {
-        /// Not a PDF, damaged beyond repair, or encrypted.
+        /// Not a PDF, damaged beyond repair, password protected, or an encryption hayro can't read.
         case invalid
         /// A PDF without pages.
         case empty

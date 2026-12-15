@@ -11,5 +11,4 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 hayro = "=0.10.0"
 self_cell = "1"
-memchr = "2"
 uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }

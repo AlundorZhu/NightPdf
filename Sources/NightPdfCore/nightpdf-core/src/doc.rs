@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
-use hayro::hayro_syntax::object::{Dict, Name, ObjectIdentifier};
+use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::page::Rotation;
 use hayro::hayro_syntax::{LoadPdfError, Pdf, PdfData};
 
@@ -37,9 +37,6 @@ fn parse(bytes: &PdfData) -> Result<Pdf, LoadPdfError> {
 impl Document {
     pub fn open(bytes: PdfData) -> Result<Self, i32> {
         let pdf = parse(&bytes).map_err(|_| ERR_INVALID_PDF)?;
-        if is_encrypted(&pdf, bytes.as_ref()) {
-            return Err(ERR_INVALID_PDF);
-        }
         let pages = pdf.pages();
         if pages.is_empty() {
             return Err(ERR_NO_PAGES);
@@ -138,27 +135,4 @@ fn page_info(page: &hayro::hayro_syntax::page::Page<'_>) -> PageInfo {
             Rotation::FlippedHorizontal => 270,
         },
     }
-}
-
-/// hayro doesn't say whether a file is encrypted. An encrypted file names `/Encrypt` in a trailer
-/// or xref-stream dictionary, which is never encrypted or compressed, so a byte search rules out
-/// almost every file cheaply; only then are the objects scanned for the standard security
-/// handler's dict.
-fn is_encrypted(pdf: &Pdf, bytes: &[u8]) -> bool {
-    if memchr::memmem::find(bytes, b"/Encrypt").is_none() {
-        return false;
-    }
-    for object in pdf.objects() {
-        let Some(dict) = object.into_dict() else { continue };
-        if is_standard_security_handler(&dict) {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_standard_security_handler(dict: &Dict<'_>) -> bool {
-    dict.get::<Name<'_>>(b"Filter").as_deref() == Some(b"Standard".as_slice())
-        && dict.contains_key(b"O")
-        && dict.contains_key(b"U")
 }

@@ -652,7 +652,6 @@ name = "nightpdf-core"
 version = "0.1.0"
 dependencies = [
  "hayro",
- "memchr",
  "self_cell",
  "uniffi",
 ]

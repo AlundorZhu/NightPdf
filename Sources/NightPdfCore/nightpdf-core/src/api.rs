@@ -31,7 +31,7 @@ use crate::{doc, render, text};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum CoreError {
-    /// Not a PDF, damaged beyond repair, or encrypted.
+    /// Not a PDF, damaged beyond repair, password protected, or an encryption hayro can't read.
     Invalid,
     /// A PDF without pages.
     NoPages,

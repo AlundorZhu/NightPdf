@@ -45,14 +45,10 @@ nonisolated struct HayroDocumentTests {
         #expect(geometry == PageGeometry(cropBox: geometry.cropBox, rotation: 90))
     }
 
-    @Test func encryptedFilesAreInvalid() throws {
+    @Test func passwordProtectedFilesAreInvalid() throws {
         let locked = try TestPDF.encrypted(user: "user", owner: "owner")
         #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: locked) }
         #expect(!HayroDocument.isOpenable(locked))
-
-        let ownerOnly = try TestPDF.encrypted(user: nil, owner: "owner")
-        #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: ownerOnly) }
-        #expect(!HayroDocument.isOpenable(ownerOnly))
     }
 
     @Test func emptyPageTreeIsEmpty() {

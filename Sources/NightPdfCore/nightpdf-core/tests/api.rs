@@ -70,14 +70,6 @@ fn pages_carry_the_crop_box_in_full_precision_and_the_rotation() {
 }
 
 #[test]
-fn encrypted_files_do_not_open() {
-    // CoreGraphics, owner password only, copying not allowed (/P -532).
-    assert_eq!(open(fixture("enc-owner-nocopy.pdf")).err(), Some(CoreError::Invalid));
-    // qpdf, owner password only, /P -4: everything allowed.
-    assert_eq!(open(fixture("enc-owner-only-aes128.pdf")).err(), Some(CoreError::Invalid));
-}
-
-#[test]
 fn links_arrive_resolved() {
     let doc = open(sample()).unwrap();
     let links = doc.links(0).unwrap();
