@@ -156,7 +156,9 @@ nonisolated struct Viewport: Sendable {
     // MARK: - Jumps
 
     /// Where to scroll to show a destination: its point on the reading line,
-    /// but never before the document's start (`start`). A destination without a point goes to the start of its page as shown.
+    /// as far as the scroll range allows (past `end`, into the padding), but
+    /// never before the document's start (`start`). A destination without a
+    /// point goes to the start of its page as shown.
     /// One without one coordinate keeps that axis at the page's top-left as
     /// shown (a /FitH top on a page rotated 90° still lands on the page
     /// top). Across the pages the position stays unless the page is off to
