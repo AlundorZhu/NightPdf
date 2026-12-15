@@ -11,7 +11,7 @@ import Testing
 @testable import NightPdf
 
 /// The Mac document view's memory over a long document: scrolling end to end,
-/// zooming to the maximum and back, two-up, paging, Select All, a memory
+/// zooming to the maximum and back, paging, Select All, a memory
 /// warning and closing. Core Animation draws the window offscreen through a
 /// `CARenderer`, which asks for tiles as a screen does, so the tests run on a
 /// locked or headless Mac too.
@@ -334,19 +334,6 @@ struct MacMemoryTests {
             // cycle to the next; growth would leave the last above them all.
             #expect(settled[3] <= settled[..<3].max()! + MemoryBudget.growth,
                     "cycle 4 at \(Footprint.megabytes(settled[3])) MB, above cycles 1–3 (\(settled.map(Footprint.megabytes)))")
-        }
-    }
-
-    @Test(arguments: [Window.standard, Window.large])
-    func twoUp(_ window: Window) async throws {
-        try await run("two-up", window, layout: .twoUp) { screen, reading in
-            await screen.scroll(to: screen.maxY, step: screen.clip.bounds.height * 1.5)
-            await screen.scroll(to: 0, step: screen.clip.bounds.height * 1.5)
-            await screen.frames(1)
-            let end = reading("scrolled")
-            #expect(end.peak <= window.budget.moving,
-                    "two-up peak \(Footprint.megabytes(end.peak)) MB over \(Footprint.megabytes(window.budget.moving))")
-            #expect(end.now <= window.budget.settled)
         }
     }
 

@@ -10,7 +10,7 @@ import UIKit
 
 /// The iOS document view's memory over a long document, in a real window of
 /// the test host: scrolling end to end with flings, zooming to the maximum
-/// and back, two-up, paging, a memory warning and closing.
+/// and back, paging, a memory warning and closing.
 ///
 /// Budgets: `MemoryBudget` for the screen's pixels, in bytes of footprint
 /// above the host's before the document opened.
@@ -190,19 +190,6 @@ struct IOSMemoryTests {
             // cycle to the next; growth would leave the last above them all.
             #expect(settled[3] <= settled[..<3].max()! + MemoryBudget.growth,
                     "cycle 4 at \(Footprint.megabytes(settled[3])) MB, above cycles 1–3 (\(settled.map(Footprint.megabytes)))")
-        }
-    }
-
-    @Test func twoUp() async throws {
-        try await run("two-up", layout: .twoUp) { host, reading in
-            let screen = host.scrollView.bounds.height
-            await host.scroll(to: host.maxY, step: screen * 1.5)
-            await host.scroll(to: 0, step: screen * 1.5)
-            await host.frames(1)
-            let end = reading("scrolled")
-            #expect(end.peak <= Self.budget.moving,
-                    "two-up peak \(Footprint.megabytes(end.peak)) MB over \(Footprint.megabytes(Self.budget.moving))")
-            #expect(end.now <= Self.budget.settled)
         }
     }
 

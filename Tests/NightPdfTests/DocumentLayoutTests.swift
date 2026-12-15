@@ -8,8 +8,7 @@ import Testing
 @testable import NightPdf
 
 /// Our page placement: 6 pt above the first page, 12 pt between pages, 6 pt
-/// below the last, narrower pages centred, and a book's cover centred above
-/// its spreads.
+/// below the last, and narrower pages centred.
 nonisolated struct DocumentLayoutTests {
     private static let letter = CGSize(width: 612, height: 792)
     private static let landscape = CGSize(width: 792, height: 612)
@@ -32,29 +31,6 @@ nonisolated struct DocumentLayoutTests {
         #expect(layout.frames[1] == CGRect(x: 0, y: 810, width: 792, height: 612))
         #expect(layout.frames[2] == CGRect(x: 90, y: 1434, width: 612, height: 792))
         #expect(layout.size.height == 2232)
-    }
-
-    /// Pages 0, 1, 3, 4 portrait, page 2 landscape: each page centred in its
-    /// column, the cover across both.
-    @Test func twoUpIsABookWithTheCoverCentred() {
-        let sizes = [Self.letter, Self.letter, Self.landscape, Self.letter, Self.letter]
-        let layout = DocumentLayout(pageSizes: sizes, mode: .twoUp)
-        #expect(layout.rows.map(\.pages) == [0..<1, 1..<3, 3..<5])
-        #expect(layout.rows.map(\.y) == [6, 810, 1614])
-        #expect(layout.rows.map(\.height) == [792, 792, 792])
-        #expect(layout.size == CGSize(width: 1584, height: 2412))
-        #expect(layout.frames.map(\.minX) == [486, 90, 792, 90, 882])
-        #expect(layout.frames.map(\.minY) == [6, 810, 810, 1614, 1614], "rows are top-aligned")
-        #expect((0..<5).map { layout.row(ofPage: $0) } == [0, 1, 1, 2, 2])
-        #expect(layout.row(ofPage: 5) == nil)
-    }
-
-    @Test func twoUpPutsALoneLastPageOnTheLeft() {
-        let layout = DocumentLayout(pageSizes: Array(repeating: Self.letter, count: 4), mode: .twoUp)
-        #expect(layout.rows.map(\.pages) == [0..<1, 1..<3, 3..<4])
-        #expect(layout.frames[0].minX == 306)
-        #expect(layout.frames[3] == CGRect(x: 0, y: 1614, width: 612, height: 792))
-        #expect(layout.fitScale(viewportWidth: 1224) == 1)
     }
 
     @Test func singleIsOnePageWithMargins() throws {
@@ -81,20 +57,6 @@ nonisolated struct DocumentLayoutTests {
         #expect(layout.pageIndex(at: CGPoint(x: 300, y: 0), nearest: true) == 0)
         #expect(layout.pageIndex(at: CGPoint(x: 300, y: 99_999), nearest: true) == 2)
         #expect(layout.pageIndex(at: CGPoint(x: CGFloat.nan, y: 10), nearest: true) == nil)
-    }
-
-    @Test func pageIndexInTwoUpRows() {
-        let sizes = [Self.letter, Self.letter, Self.landscape, Self.letter, Self.letter]
-        let layout = DocumentLayout(pageSizes: sizes, mode: .twoUp)
-        #expect(layout.pageIndex(at: CGPoint(x: 600, y: 100), nearest: false) == 0)
-        #expect(layout.pageIndex(at: CGPoint(x: 100, y: 100), nearest: false) == nil, "left of the cover")
-        #expect(layout.pageIndex(at: CGPoint(x: 100, y: 100), nearest: true) == 0)
-        #expect(layout.pageIndex(at: CGPoint(x: 300, y: 1000), nearest: false) == 1)
-        #expect(layout.pageIndex(at: CGPoint(x: 1000, y: 1000), nearest: false) == 2)
-        // Below the landscape page (810…1422) but inside its row (810…1602).
-        #expect(layout.pageIndex(at: CGPoint(x: 1000, y: 1500), nearest: false) == nil)
-        #expect(layout.pageIndex(at: CGPoint(x: 1000, y: 1500), nearest: true) == 2)
-        #expect(layout.pageIndex(at: CGPoint(x: 740, y: 1000), nearest: true) == 1, "between the pages: the closer one")
     }
 
     @Test func rowsIntersectingARect() {
@@ -127,20 +89,6 @@ nonisolated struct DocumentLayoutTests {
         #expect(layout.currentPage(visible: bottom, scrolledToEnd: true) == 3)
     }
 
-    @Test func currentPageInTwoUpIsTheRowsFirstPage() {
-        let layout = DocumentLayout(pageSizes: Array(repeating: Self.letter, count: 9), mode: .twoUp)
-        #expect(layout.rows.map(\.pages) == [0..<1, 1..<3, 3..<5, 5..<7, 7..<9])
-        // Mostly the right page of row 1.
-        #expect(layout.currentPage(visible: CGRect(x: 700, y: 820, width: 500, height: 600), scrolledToEnd: false) == 1)
-        // A little of row 1, most of row 2.
-        #expect(layout.currentPage(visible: CGRect(x: 0, y: 1500, width: 1224, height: 700), scrolledToEnd: false) == 3)
-        #expect(layout.currentPage(visible: CGRect(x: 0, y: 3000, width: 1224, height: 700), scrolledToEnd: true) == 7)
-        // The whole cover (792 pt high) and 490 pt of the pair below it,
-        // which has the larger area: the cover still fills more of the view.
-        #expect(layout.currentPage(visible: CGRect(x: 0, y: 0, width: 1224, height: 1300), scrolledToEnd: false) == 0)
-        #expect(layout.currentPage(visible: CGRect(x: 0, y: 300, width: 1224, height: 1300), scrolledToEnd: false) == 1)
-    }
-
     @Test func nothingToLayOutGivesNilNotNaN() {
         let empty = DocumentLayout(pageSizes: [], mode: .continuous)
         #expect(empty.frames.isEmpty && empty.rows.isEmpty)
@@ -150,7 +98,6 @@ nonisolated struct DocumentLayoutTests {
         #expect(empty.pageIndex(at: .zero, nearest: true) == nil)
         #expect(empty.rows(intersecting: CGRect(x: 0, y: 0, width: 10, height: 10)).isEmpty)
         #expect(empty.currentPage(visible: CGRect(x: 0, y: 0, width: 10, height: 10), scrolledToEnd: true) == 0)
-        #expect(DocumentLayout(pageSizes: [], mode: .twoUp).size == .zero)
 
         let layout = DocumentLayout(pageSizes: [Self.letter], mode: .continuous)
         #expect(layout.fitScale(viewportWidth: 0) == nil)

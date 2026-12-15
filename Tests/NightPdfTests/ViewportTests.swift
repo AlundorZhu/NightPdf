@@ -44,7 +44,7 @@ nonisolated struct ViewportTests {
     @Test func readingDestinationIsTheExactInverseOfAJump() {
         var cases = 0
         var failures: [String] = []
-        for mode in [DocumentLayout.Mode.continuous, .twoUp, .single] {
+        for mode in [DocumentLayout.Mode.continuous, .single] {
             // `.single` holds one page: try each page (so each rotation) on its own.
             let documents = mode == .single ? Self.pages.map { [$0] } : [Self.pages]
             for pages in documents {
@@ -75,7 +75,7 @@ nonisolated struct ViewportTests {
                 }
             }
         }
-        #expect(cases == 3 * 5 * 3 * 12 * 4)
+        #expect(cases == 2 * 5 * 3 * 12 * 4)
         #expect(failures.isEmpty, "\(failures.count) failures, first: \(failures.prefix(3))")
     }
 
@@ -134,22 +134,12 @@ nonisolated struct ViewportTests {
         #expect(abs(fit.clamped(CGPoint(x: 30, y: 0)).x) < 1e-9)
     }
 
-    @Test func jumpsKeepXWhenThePageIsInViewAndMoveItWhenNot() throws {
+    @Test func jumpsKeepXWhenThePageIsInView() throws {
         // Continuous, zoomed in and scrolled right: every page is in view
         // horizontally, so x stays.
         let continuous = Self.viewport(.continuous, zoom: 2.5, origin: CGPoint(x: 300, y: 0))
         #expect(continuous.origin.x == 300)
         #expect(try #require(continuous.origin(for: PageDestination(pageIndex: 6))).x == 300)
-
-        // Two-up, zoomed in on the left column: a right-hand page is off to
-        // the side, so the view moves to its left edge.
-        let twoUp = Self.viewport(.twoUp, zoom: 2.5, origin: CGPoint(x: 0, y: 0))
-        let right = 2   // row [1, 2]: page 2 is in the right column
-        #expect(twoUp.layout.frames[right].minX >= 612)
-        let moved = try #require(twoUp.origin(for: PageDestination(pageIndex: right)))
-        #expect(moved.x == twoUp.layout.frames[right].minX)
-        // A left-hand page is in view: x stays.
-        #expect(try #require(twoUp.origin(for: PageDestination(pageIndex: 3))).x == 0)
     }
 
     @Test func currentPage() throws {
@@ -161,11 +151,6 @@ nonisolated struct ViewportTests {
         viewport.origin = viewport.clamped(CGPoint(x: 0, y: 1e9))
         #expect(viewport.isScrolledToEnd)
         #expect(viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) == Self.pages.count - 1)
-
-        // Two-up reports a row's first page.
-        var twoUp = Self.viewport(.twoUp, zoom: 393 / 1224, top: 59)
-        twoUp.origin = try #require(twoUp.origin(for: PageDestination(pageIndex: 6)))
-        #expect(twoUp.currentPage(scrolledToEnd: twoUp.isScrolledToEnd) == 5)
 
         // A document that fits is at its start, not its end.
         let short = Self.viewport(.continuous, pages: [Self.pages[0]], zoom: 0.5, top: 59)
@@ -211,8 +196,6 @@ nonisolated struct ViewportTests {
         let continuous = Self.viewport(.continuous, pages: upright, zoom: 1)
         #expect(continuous.fit == 393.0 / 612)
         #expect(continuous.fitZoom(horizontalSafeInsets: 94) == (393.0 - 94) / 612)
-        let twoUp = Self.viewport(.twoUp, pages: upright, zoom: 1)
-        #expect(twoUp.fit == 393.0 / 1224)
         // Single: the whole page between the insets.
         let single = Self.viewport(.single, pages: [Self.pages[0]], zoom: 1, top: 59, bottom: 34)
         #expect(single.fit == min(393.0 / 612, (852.0 - 59 - 34) / 792))

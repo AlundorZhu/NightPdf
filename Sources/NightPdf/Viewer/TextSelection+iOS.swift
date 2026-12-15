@@ -179,7 +179,7 @@ final class TextSelectionView: UIView {
     }
 
     var canCopy: Bool {
-        owner?.document?.allowsCopying == true && selectedText != nil
+        selectedText != nil
     }
 
     // MARK: - Responder
@@ -212,13 +212,12 @@ final class TextSelectionView: UIView {
         }
     }
 
-    /// System actions that hand the text to another app: only when the
-    /// document allows copying.
+    /// System actions that hand the text to another app: only when there is
+    /// text to copy.
     private static let exportingActions: Set<String> = ["share:", "_share:", "_translate:", "addShortcut:"]
 
     override func copy(_ sender: Any?) {
-        guard owner?.document?.allowsCopying == true, let selection,
-              let text = Self.nonBlank(text(of: selection, loadingMissing: true)) else { return }
+        guard let selection, let text = Self.nonBlank(text(of: selection, loadingMissing: true)) else { return }
         pasteboard.string = text
         #if DEBUG
         if Self.testsCopies { owner?.accessibilityValue = text }

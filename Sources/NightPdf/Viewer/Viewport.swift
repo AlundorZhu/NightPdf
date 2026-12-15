@@ -213,12 +213,12 @@ nonisolated struct Viewport: Sendable {
 
     // MARK: - Zoom
 
-    /// The zoom that fills the width between the side insets (continuous and
-    /// two-up), or fits the whole page between all insets (single).
+    /// The zoom that fills the width between the side insets (continuous),
+    /// or fits the whole page between all insets (single).
     func fitZoom(horizontalSafeInsets: CGFloat) -> CGFloat? {
         let width = size.width - horizontalSafeInsets
         switch layout.mode {
-        case .continuous, .twoUp:
+        case .continuous:
             return layout.fitScale(viewportWidth: width)
         case .single:
             let height = size.height - insets.top - insets.bottom

@@ -86,7 +86,7 @@ final class PrintPagesView: NSView {
         self.data = data
         self.printInfo = printInfo
         let pdf = CGDataProvider(data: data as CFData).flatMap(CGPDFDocument.init)
-        if let pdf, pdf.numberOfPages > 0, !pdf.isEncrypted || pdf.isUnlocked {
+        if let pdf, pdf.numberOfPages > 0 {
             self.pdf = pdf
             pageCount = pdf.numberOfPages
         } else {

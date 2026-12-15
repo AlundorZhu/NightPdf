@@ -20,7 +20,7 @@ enum PageAppearance: String, CaseIterable, Identifiable {
 }
 
 enum PageLayout: String, CaseIterable, Identifiable {
-    case continuous, paged, twoUp
+    case continuous, paged
 
     var id: Self { self }
 
@@ -28,7 +28,6 @@ enum PageLayout: String, CaseIterable, Identifiable {
         switch self {
         case .continuous: "Vertical Scrolling"
         case .paged: "Page by Page"
-        case .twoUp: "Two Pages"
         }
     }
 
@@ -36,7 +35,6 @@ enum PageLayout: String, CaseIterable, Identifiable {
         switch self {
         case .continuous: "arrow.up.and.down.text.horizontal"
         case .paged: "book.pages"
-        case .twoUp: "book"
         }
     }
 }

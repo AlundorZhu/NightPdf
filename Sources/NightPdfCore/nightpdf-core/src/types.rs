@@ -5,13 +5,8 @@
 pub const OK: i32 = 0;
 pub const ERR_ARGUMENT: i32 = -1;
 pub const ERR_INVALID_PDF: i32 = -2;
-pub const ERR_PASSWORD: i32 = -3;
 pub const ERR_NO_PAGES: i32 = -4;
 pub const ERR_PAGE_RANGE: i32 = -5;
-
-pub const DOC_ENCRYPTED: u32 = 1;
-pub const DOC_NO_COPY: u32 = 2;
-pub const DOC_NO_PRINT: u32 = 4;
 
 pub const FIT_XYZ: u8 = 0;
 pub const FIT_FIT: u8 = 1;

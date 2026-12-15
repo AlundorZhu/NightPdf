@@ -273,7 +273,7 @@ extension DocumentView {
     }
 
     var canCopy: Bool {
-        document?.allowsCopying == true && mac.selection.map { $0.start < $0.end } == true
+        mac.selection.map { $0.start < $0.end } == true
     }
 
     /// Services take the selection at once, on the main thread, loading the
@@ -287,10 +287,10 @@ extension DocumentView {
 
     // MARK: - Commands
 
-    /// Copies the selection, if the document allows it. Text of pages not
-    /// loaded yet (after Select All) is loaded first, off the main thread.
+    /// Copies the selection. Text of pages not loaded yet (after Select All)
+    /// is loaded first, off the main thread.
     func copySelection() {
-        guard let document, document.allowsCopying, let selection = mac.selection else { return }
+        guard let document, let selection = mac.selection else { return }
         let pages = selection.start.page...min(selection.end.page, document.pageCount - 1)
         if pages.allSatisfy({ document.textIfLoaded(onPage: $0) != nil }) {
             if let text = selectionText(loadingMissing: false) { write(text) }

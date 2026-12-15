@@ -25,7 +25,7 @@ if [[ "${1:-}" == mac ]]; then
     # next would make the next one's readings low (or negative).
     TESTS=(${=${ONLY:-}})
     if (( ! ${#TESTS} )); then
-        for NAME in 'scrollEndToEnd(_:)' 'zoomCycles(_:)' 'twoUp(_:)' 'pageByPage()' \
+        for NAME in 'scrollEndToEnd(_:)' 'zoomCycles(_:)' 'pageByPage()' \
                     'selectAllAndScroll()' 'resizeRepeatedly()' 'reopenTenTimes()'; do
             TESTS+=(NightPdfTests/MacMemoryTests/$NAME)
         done

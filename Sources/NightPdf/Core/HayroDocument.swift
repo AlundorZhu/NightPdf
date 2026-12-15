@@ -30,10 +30,8 @@ nonisolated struct OutlineNode: Identifiable, Sendable, Equatable {
 /// its own worker for this document; the rest is cheap and safe on any thread.
 nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
     nonisolated enum OpenError: Error, Equatable {
-        /// Not a PDF, damaged beyond repair, or an encryption hayro can't read.
+        /// Not a PDF, damaged beyond repair, or encrypted.
         case invalid
-        /// Needs a user password; we never ask for one.
-        case passwordRequired
         /// A PDF without pages.
         case empty
     }
@@ -80,8 +78,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     let outline: [OutlineNode]
     /// Each outline entry's page, by entry id, for entries that have one.
     let outlinePageIndices: [OutlineNode.ID: Int]
-    /// False when the file's permissions forbid copying its text.
-    let allowsCopying: Bool
 
     private let core: NightPdfCore.Document
     private let cache = OSAllocatedUnfairLock(initialState: Cache())
@@ -114,7 +110,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
             PageGeometry(cropBox: CGRect(page.crop), rotation: Int(page.rotation))
         }
         id = Self.nextID.add(1, ordering: .relaxed).newValue
-        allowsCopying = core.permissions().canCopy
         (outline, outlinePageIndices) = Self.outline(of: core, pageCount: pageCount)
         MemoryPressure.shared.register(self)
         TileBuffers.documentOpened()
@@ -378,8 +373,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         do {
             // Rust borrows the bytes for as long as it needs them.
             return try NightPdfCore.Document.open(source: MappedBytes(data: data as NSData))
-        } catch NightPdfCore.CoreError.PasswordRequired {
-            throw .passwordRequired
         } catch NightPdfCore.CoreError.NoPages {
             throw .empty
         } catch {

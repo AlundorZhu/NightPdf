@@ -68,9 +68,9 @@ struct ReaderModelTests {
             let model = try Self.model()
             #expect(model.currentPageIndex == 3)
             let view = DocumentView(frame: .zero)
-            model.attach(view, layout: .twoUp)
+            model.attach(view, layout: .continuous)
             #expect(view.document === model.document)
-            #expect(view.layoutMode == .twoUp)
+            #expect(view.layoutMode == .continuous)
             #expect(model.isRestoring)
 
             model.pageDidChange(0)

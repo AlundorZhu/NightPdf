@@ -166,7 +166,7 @@ struct DocumentViewTests {
     /// changes. On screen, and in a window that draws nothing (hidden, as
     /// in the background), where asking Core Animation again for what is
     /// missing comes to nothing.
-    @Test(arguments: [true, false], [PageLayout.continuous, .twoUp, .paged])
+    @Test(arguments: [true, false], [PageLayout.continuous, .paged])
     func theViewGoesQuietAfterAZoomAScrollAndAJump(shown: Bool, mode: PageLayout) async throws {
         let host = try Host(document: HayroDocument(data: TestPDF.long(pages: 12)), mode: mode)
         let view = host.view
@@ -483,7 +483,7 @@ struct DocumentViewTests {
     /// scroll view's own keyboard scrolling never gets the keys: the view
     /// scrolls for them. Quick arrow presses add up.
     @Test func keysScrollTheScrollingLayouts() async throws {
-        for mode in [PageLayout.continuous, .twoUp] {
+        for mode in [PageLayout.continuous] {
             let host = try Host(mode: mode)
             let view = host.view, scrollView = view.ios.scrollView
             func press(_ input: String, _ modifiers: UIKeyModifierFlags = []) throws {
@@ -629,8 +629,7 @@ struct DocumentViewTests {
         }
     }
 
-    /// Switching layouts keeps the page, the right page of a two-page row
-    /// too, both ways.
+    /// Switching layouts keeps the page, both ways.
     @Test(arguments: [3, 4]) func layoutSwitchKeepsThePage(_ page: Int) throws {
         let host = try Host()
         let view = host.view
@@ -638,19 +637,11 @@ struct DocumentViewTests {
         view.layoutMode = .paged
         host.layout()
         #expect(view.currentPageIndex == page)
-        view.layoutMode = .twoUp
+        view.layoutMode = .continuous
         host.layout()
         #expect(view.currentPageIndex == page)
         #expect(view.ios.pager == nil)
-        view.layoutMode = .continuous
-        host.layout()
-        #expect(view.currentPageIndex == page)
         #expect(view.readingDestination?.pageIndex == page)
-        view.layoutMode = .twoUp
-        host.layout()
-        view.layoutMode = .continuous
-        host.layout()
-        #expect(view.currentPageIndex == page, "two pages and back")
     }
 
     /// After a jump, until the reader scrolls, the page indicator and the

@@ -6,12 +6,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use hayro::hayro_syntax::object::{Dict, Name, ObjectIdentifier};
 use hayro::hayro_syntax::page::Rotation;
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
+use hayro::hayro_syntax::{LoadPdfError, Pdf, PdfData};
 
-use crate::types::{
-    DOC_ENCRYPTED, DOC_NO_COPY, DOC_NO_PRINT, ERR_INVALID_PDF, ERR_NO_PAGES, ERR_PASSWORD,
-    PageInfo,
-};
+use crate::types::{ERR_INVALID_PDF, ERR_NO_PAGES, PageInfo};
 use crate::nav::NameTarget;
 
 /// Decoded page content a parse may hold before the document re-parses. hayro keeps every page's
@@ -31,7 +28,6 @@ pub struct Document {
     pub page_by_obj: HashMap<ObjectIdentifier, u32>,
     /// The `/Names /Dests` tree, flattened on first use; values are resolved on lookup.
     pub names: OnceLock<HashMap<Vec<u8>, NameTarget>>,
-    pub flags: u32,
 }
 
 fn parse(bytes: &PdfData) -> Result<Pdf, LoadPdfError> {
@@ -40,10 +36,10 @@ fn parse(bytes: &PdfData) -> Result<Pdf, LoadPdfError> {
 
 impl Document {
     pub fn open(bytes: PdfData) -> Result<Self, i32> {
-        let pdf = parse(&bytes).map_err(|e| match e {
-            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => ERR_PASSWORD,
-            _ => ERR_INVALID_PDF,
-        })?;
+        let pdf = parse(&bytes).map_err(|_| ERR_INVALID_PDF)?;
+        if is_encrypted(&pdf, bytes.as_ref()) {
+            return Err(ERR_INVALID_PDF);
+        }
         let pages = pdf.pages();
         if pages.is_empty() {
             return Err(ERR_NO_PAGES);
@@ -56,7 +52,6 @@ impl Document {
                 page_by_obj.entry(id).or_insert(i as u32);
             }
         }
-        let flags = permission_flags(&pdf, bytes.as_ref());
         Ok(Self {
             bytes,
             pdf: RwLock::new(Arc::new(pdf)),
@@ -65,7 +60,6 @@ impl Document {
             infos,
             page_by_obj,
             names: OnceLock::new(),
-            flags,
         })
     }
 
@@ -146,29 +140,21 @@ fn page_info(page: &hayro::hayro_syntax::page::Page<'_>) -> PageInfo {
     }
 }
 
-/// hayro has no permissions API. An encrypted file names `/Encrypt` in a trailer or xref-stream
-/// dictionary, which is never encrypted or compressed, so a byte search rules out almost every
-/// file cheaply; only then are the objects scanned for the standard security handler's dict.
-fn permission_flags(pdf: &Pdf, bytes: &[u8]) -> u32 {
+/// hayro doesn't say whether a file is encrypted. An encrypted file names `/Encrypt` in a trailer
+/// or xref-stream dictionary, which is never encrypted or compressed, so a byte search rules out
+/// almost every file cheaply; only then are the objects scanned for the standard security
+/// handler's dict.
+fn is_encrypted(pdf: &Pdf, bytes: &[u8]) -> bool {
     if memchr::memmem::find(bytes, b"/Encrypt").is_none() {
-        return 0;
+        return false;
     }
     for object in pdf.objects() {
         let Some(dict) = object.into_dict() else { continue };
-        if !is_standard_security_handler(&dict) {
-            continue;
+        if is_standard_security_handler(&dict) {
+            return true;
         }
-        let p = dict.get::<i64>(b"P").unwrap_or(-1) as i32 as u32;
-        let mut flags = DOC_ENCRYPTED;
-        if p & (1 << 4) == 0 {
-            flags |= DOC_NO_COPY;
-        }
-        if p & (1 << 2) == 0 {
-            flags |= DOC_NO_PRINT;
-        }
-        return flags;
     }
-    0
+    false
 }
 
 fn is_standard_security_handler(dict: &Dict<'_>) -> bool {

@@ -27,7 +27,7 @@ struct ReaderView: View {
                     ContentUnavailableView(
                         "Can’t Open PDF",
                         systemImage: "exclamationmark.triangle",
-                        description: Text("The file may be damaged, password protected, or not a valid PDF.")
+                        description: Text("The file may be damaged, encrypted, or not a valid PDF.")
                     )
                 }
             } else {
@@ -93,7 +93,7 @@ struct ReaderView: View {
             ?? ReaderModel(data: data, document: document, fileURL: fileURL)
     }
 
-    /// Damaged, password-protected and empty files all open as nil.
+    /// Damaged, encrypted and empty files all open as nil.
     @concurrent private static func open(_ data: Data) async -> HayroDocument? {
         Signposts.signposter.withIntervalSignpost("Load Document") {
             try? HayroDocument(data: data)

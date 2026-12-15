@@ -9,8 +9,7 @@ A PDF reader for iPhone, iPad, and Mac, made for reading in the dark.
   beside it: twice to scroll forward, three times to scroll back.
 - **Search, contents, and page thumbnails**, with a Back button after following
   a link.
-- **Vertical, page-by-page, or two-page layouts**, and it remembers where you
-  left off.
+- **Vertical or page-by-page layouts**, and it remembers where you left off.
 
 No accounts, no tracking, no network access. See the
 [privacy policy](https://alundorzhu.github.io/NightPdf/privacy).

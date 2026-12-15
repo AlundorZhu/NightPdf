@@ -300,16 +300,6 @@ final class MemoryScenarioTests: MemoryTestCase {
         }
     }
 
-    func testTwoUpLarge() {
-        open("Large")
-        chooseLayout("Two Pages")
-        reading("two-up", settle: 3)
-        for _ in 0..<30 { document.swipeUp(velocity: .fast) }
-        expect(reading("flung"), now: budget.idle, peak: budget.scrolling, "two-up")
-        zoomCycle()
-        expect(reading("zoomed"), now: budget.idle, peak: budget.zooming, "two-up zoom")
-    }
-
     func testPageByPage() {
         open("Large")
         chooseLayout("Page by Page")

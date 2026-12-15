@@ -33,7 +33,7 @@ const SAMPLE_PAGE0_LINKS: [([f64; 4], Result<(u32, f64, f64), &str>); 12] = [
 fn open_reports_each_failure() {
     assert_eq!(open(b"not a pdf at all".to_vec()).err(), Some(CoreError::Invalid));
     assert_eq!(open(Vec::new()).err(), Some(CoreError::Invalid));
-    assert_eq!(open(fixture("enc-user-aes128.pdf")).err(), Some(CoreError::PasswordRequired));
+    assert_eq!(open(fixture("enc-user-aes128.pdf")).err(), Some(CoreError::Invalid));
     let mut b = PdfBuilder::new();
     let catalog = b.reserve();
     let tree = b.add("<< /Type /Pages /Kids [] /Count 0 >>");
@@ -70,18 +70,11 @@ fn pages_carry_the_crop_box_in_full_precision_and_the_rotation() {
 }
 
 #[test]
-fn permissions_follow_the_security_handler() {
-    let plain = open(sample()).unwrap().permissions();
-    assert_eq!(plain, Permissions { encrypted: false, can_copy: true, can_print: true });
+fn encrypted_files_do_not_open() {
     // CoreGraphics, owner password only, copying not allowed (/P -532).
-    let locked = open(fixture("enc-owner-nocopy.pdf")).unwrap();
-    assert_eq!(locked.permissions(), Permissions { encrypted: true, can_copy: false, can_print: true });
-    assert_eq!(locked.text_blocking(0).unwrap().string(), "No copy");
-    // qpdf, owner password only, /P -4: everything allowed, and it opens without a password.
-    let owner_only = open(fixture("enc-owner-only-aes128.pdf")).unwrap();
-    assert_eq!(owner_only.permissions(), Permissions { encrypted: true, can_copy: true, can_print: true });
-    assert!(owner_only.page_count() > 0);
-    assert!(!owner_only.text_blocking(0).unwrap().string().is_empty(), "decrypted text");
+    assert_eq!(open(fixture("enc-owner-nocopy.pdf")).err(), Some(CoreError::Invalid));
+    // qpdf, owner password only, /P -4: everything allowed.
+    assert_eq!(open(fixture("enc-owner-only-aes128.pdf")).err(), Some(CoreError::Invalid));
 }
 
 #[test]

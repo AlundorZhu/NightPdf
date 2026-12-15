@@ -387,18 +387,17 @@ struct PageLayerTests {
         #expect(abs(PageLayer.renderScale(backing: 2, zoom: 1) - 2.02) < 1e-12)
     }
 
-    /// 60 small pages, two-up, 15 rows (30 pages) visible, as when zoomed far
-    /// out: every visible page gets a layer, never capped; the margin is.
+    /// 60 small pages, 30 visible, as when zoomed far out: every visible page
+    /// gets a layer, never capped; the margin is.
     @Test func everyVisiblePageGetsALayer() throws {
         let pages = TestPDF.make(pages: Array(repeating: "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 250] >>",
                                               count: 60))
         let view = DocumentView(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         view.document = try HayroDocument(data: pages)
-        view.layoutMode = .twoUp
         let layout = view.layout
         let container = try #require(view.platformContainerLayer)
         let visible = CGRect(x: 0, y: layout.rows[1].y, width: layout.size.width,
-                             height: layout.rows[15].y + layout.rows[15].height - layout.rows[1].y)
+                             height: layout.rows[30].y + layout.rows[30].height - layout.rows[1].y)
         let shown = Set(layout.rows(intersecting: visible).flatMap { Array(layout.rows[$0].pages) })
         #expect(shown.count == 30)
 

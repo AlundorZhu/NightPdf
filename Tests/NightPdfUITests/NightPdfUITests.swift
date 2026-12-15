@@ -208,7 +208,7 @@ final class NightPdfUITests: XCTestCase {
             XCTAssert(field.waitForExistence(timeout: 3), "\(layout): ⌘F with the bars hidden starts a search")
             XCTAssert(waitFor { isFocused() }, "\(layout): in the field")
         }
-        for layout in ["paged", "twoUp"] {
+        for layout in ["paged"] {
             launch(["-pageLayout", layout])
             findWithTheBarsHidden(layout)
         }
@@ -236,7 +236,7 @@ final class NightPdfUITests: XCTestCase {
     /// (The simulator never delivers XCTest's Page Up/Down; the hosted
     /// DocumentViewTests press those.)
     func testKeyboardScrolling() {
-        for layout in ["continuous", "twoUp"] {
+        for layout in ["continuous"] {
             launch(["-pageLayout", layout])
             open()
             let top = page(1).frame.minY
@@ -263,23 +263,10 @@ final class NightPdfUITests: XCTestCase {
         XCTAssert(waitFor { self.app.buttons["reader.page"].label == "Page 2 of 9" }, app.buttons["reader.page"].label)
         snap("paged")
 
-        chooseLayout("Two Pages")
-        XCTAssert(waitFor { self.page(2).exists })
-        XCTAssertEqual(app.buttons["reader.page"].label, "Page 2 of 9", "switching keeps the page")
-        XCTAssertFalse(app.buttons["reader.back"].exists, "and is not a jump to return from")
-        snap("two-up")
-
         chooseLayout("Vertical Scrolling")
         sleep(1)
         XCTAssertEqual(app.buttons["reader.page"].label, "Page 2 of 9")
         XCTAssertFalse(app.buttons["reader.back"].exists)
-
-        launch(["-pageLayout", "twoUp"])
-        open()
-        XCTAssert(page(2).waitForExistence(timeout: 5) && page(3).exists)
-        XCTAssertEqual(page(2).frame.minY, page(3).frame.minY, accuracy: 0.5, "a spread sits side by side")
-        XCTAssertLessThan(page(2).frame.maxX, page(3).frame.minX + 0.5)
-        snap("two-up-launch")
     }
 
     /// The simulator has no accelerometer, so this drives the scroll a knock

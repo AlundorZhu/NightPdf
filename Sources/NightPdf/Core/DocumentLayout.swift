@@ -9,11 +9,10 @@ import CoreGraphics
 /// The views scale the whole document by their zoom.
 ///
 /// Continuous: one column as wide as the widest page, pages centred, 6 pt
-/// above the first page, 12 pt between pages, 6 pt below the last. Two-up is a
-/// book: the cover alone and centred, then [1, 2], [3, 4] … each page centred
-/// in its column, rows top-aligned. Single: one page, for paged layouts.
+/// above the first page, 12 pt between pages, 6 pt below the last. Single:
+/// one page, for paged layouts.
 nonisolated struct DocumentLayout: Sendable {
-    enum Mode: Sendable { case continuous, twoUp, single }
+    enum Mode: Sendable { case continuous, single }
 
     static let topMargin: CGFloat = 6, gap: CGFloat = 12, bottomMargin: CGFloat = 6
 
@@ -29,7 +28,6 @@ nonisolated struct DocumentLayout: Sendable {
     /// Top to bottom; together they hold every page once, in order.
     let rows: [Row]
     let size: CGSize
-    private let rowOfPage: [Int]
 
     /// `.single` is meant for one page; given more, they all share one row at
     /// the same spot.
@@ -45,37 +43,19 @@ nonisolated struct DocumentLayout: Sendable {
         switch mode {
         case .continuous:
             groups = sizes.indices.map { $0..<($0 + 1) }
-        case .twoUp:
-            if !sizes.isEmpty { groups.append(0..<1) }
-            var first = 1
-            while first < sizes.count {
-                let end = min(first + 2, sizes.count)
-                groups.append(first..<end)
-                first = end
-            }
         case .single:
             if !sizes.isEmpty { groups.append(sizes.indices) }
         }
 
         var frames = [CGRect](repeating: .zero, count: sizes.count)
         var rows: [Row] = []
-        var rowOfPage = [Int](repeating: 0, count: sizes.count)
         var y = Self.topMargin
         for pages in groups {
             let height = pages.map { sizes[$0].height }.max() ?? 0
-            for (column, index) in pages.enumerated() {
+            for index in pages {
                 let page = sizes[index]
-                let x: CGFloat
-                switch mode {
-                case .twoUp where index == 0:
-                    x = columnWidth - page.width / 2
-                case .twoUp:
-                    x = CGFloat(column) * columnWidth + (columnWidth - page.width) / 2
-                case .continuous, .single:
-                    x = (columnWidth - page.width) / 2
-                }
+                let x = (columnWidth - page.width) / 2
                 frames[index] = CGRect(x: x, y: y, width: page.width, height: page.height)
-                rowOfPage[index] = rows.count
             }
             rows.append(Row(y: y, height: height, pages: pages))
             y += height + Self.gap
@@ -83,9 +63,7 @@ nonisolated struct DocumentLayout: Sendable {
 
         self.frames = frames
         self.rows = rows
-        self.rowOfPage = rowOfPage
-        let width = mode == .twoUp ? 2 * columnWidth : columnWidth
-        size = rows.last.map { CGSize(width: width, height: $0.y + $0.height + Self.bottomMargin) } ?? .zero
+        size = rows.last.map { CGSize(width: columnWidth, height: $0.y + $0.height + Self.bottomMargin) } ?? .zero
     }
 
     /// The zoom at which the document fills the viewport's width; nil when
@@ -102,10 +80,6 @@ nonisolated struct DocumentLayout: Sendable {
         let frame = frames[page]
         guard frame.width > 0, frame.height > 0 else { return nil }
         return min(viewport.width / frame.width, viewport.height / frame.height)
-    }
-
-    func row(ofPage page: Int) -> Int? {
-        rowOfPage.indices.contains(page) ? rowOfPage[page] : nil
     }
 
     /// The page under a document point. With `nearest`, a point in a gap or
@@ -141,31 +115,22 @@ nonisolated struct DocumentLayout: Sendable {
 
     /// The page the reader is on: the one with the largest area inside
     /// `visible` (ties go to the earlier page), or the last one when the
-    /// content is scrolled to the very end. Two-up compares rows by how much
-    /// of the view's height they fill (a cover alone on its row has half a
-    /// pair's area) and reports the row's first page.
+    /// content is scrolled to the very end.
     func currentPage(visible: CGRect, scrolledToEnd: Bool) -> Int {
         guard let lastRow = rows.last else { return 0 }
         if scrolledToEnd {
-            return mode == .twoUp ? lastRow.pages.lowerBound : lastRow.pages.upperBound - 1
+            return lastRow.pages.upperBound - 1
         }
         guard visible.width.isFinite, visible.height.isFinite, !visible.isNull else { return 0 }
         var best: (page: Int, amount: CGFloat)?
         for row in rows(intersecting: visible) {
-            if mode == .twoUp {
-                let shown = rows[row].pages.contains { Self.area(frames[$0].intersection(visible)) > 0 }
-                let height = min(rows[row].y + rows[row].height, visible.maxY) - max(rows[row].y, visible.minY)
-                if shown, best == nil || height > best!.amount { best = (rows[row].pages.lowerBound, height) }
-            } else {
-                for page in rows[row].pages {
-                    let area = Self.area(frames[page].intersection(visible))
-                    if area > 0, best == nil || area > best!.amount { best = (page, area) }
-                }
+            for page in rows[row].pages {
+                let area = Self.area(frames[page].intersection(visible))
+                if area > 0, best == nil || area > best!.amount { best = (page, area) }
             }
         }
         if let best { return best.page }
-        let nearest = pageIndex(at: CGPoint(x: visible.midX, y: visible.midY), nearest: true) ?? 0
-        return mode == .twoUp ? rows[rowOfPage[nearest]].pages.lowerBound : nearest
+        return pageIndex(at: CGPoint(x: visible.midX, y: visible.midY), nearest: true) ?? 0
     }
 
     /// Index of the first row for which `isPast` holds (rows are sorted, and

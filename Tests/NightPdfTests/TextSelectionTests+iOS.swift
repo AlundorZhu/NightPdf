@@ -10,9 +10,9 @@ import UIKit
 
 /// The iOS text selection (`TextSelectionView`, the system's
 /// `UITextInteraction` on top) in a document view in a real window: words
-/// under a point, positions across pages, rectangles through zooms, Copy and
-/// the copy permission, taps, the paged layout, the pointer, and how long a
-/// page's text keeps a press waiting while the pages render.
+/// under a point, positions across pages, rectangles through zooms, Copy,
+/// taps, the paged layout, the pointer, and how long a page's text keeps a
+/// press waiting while the pages render.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct TextSelectionTests {
@@ -165,7 +165,7 @@ struct TextSelectionTests {
 
     // MARK: - Copy and the edit menu
 
-    @Test func copyWritesTheSelectionIfTheDocumentAllowsIt() async throws {
+    @Test func copyWritesTheSelection() async throws {
         let pasteboard = try #require(UIPasteboard(name: UIPasteboard.Name("NightPdfTests.selection"), create: true))
         defer { UIPasteboard.remove(withName: pasteboard.name) }
         let host = try Host()
@@ -189,22 +189,6 @@ struct TextSelectionTests {
         #expect(selection.editMenu(for: across, suggestedActions: system)?.children.count == 3)
         let added = selection.editMenu(for: across, suggestedActions: [])?.children.compactMap { ($0 as? UIAction)?.title }
         #expect(added == ["Look Up", "Share…"])
-
-        // A document that forbids copying: no Copy, no Share, the pasteboard untouched.
-        pasteboard.string = "before"
-        let noCopy = try HayroDocument(data: TestPDF.encrypted(user: nil, owner: "owner", allowsCopying: false))
-        let locked = try Host(document: noCopy)
-        let lockedSelection = try Self.selectionView(locked)
-        lockedSelection.pasteboard = pasteboard
-        let text = try await noCopy.text(onPage: 0, lane: .interactive)
-        lockedSelection.setSelection(Self.range(page: 0, NSRange(location: 0, length: min(5, text.string.length))))
-        #expect(locked.view.selectedText != nil, "selecting still works")
-        #expect(!lockedSelection.canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil))
-        #expect(!lockedSelection.canPerformAction(NSSelectorFromString("share:"), withSender: nil))
-        lockedSelection.copy(nil)
-        #expect(pasteboard.string == "before")
-        let lockedMenu = lockedSelection.editMenu(for: try #require(lockedSelection.selectedRange), suggestedActions: [])
-        #expect(lockedMenu?.children.compactMap { ($0 as? UIAction)?.title } == ["Look Up"])
     }
 
     // MARK: - Responder, taps, layouts
@@ -236,7 +220,7 @@ struct TextSelectionTests {
 
         // A layout switch drops the selection with the text it was in.
         selection.setSelection(Self.range(page: 0, NSRange(location: 0, length: 8)))
-        view.layoutMode = .twoUp
+        view.layoutMode = .paged
         host.layout()
         #expect(view.selectedText == nil)
     }
@@ -245,7 +229,7 @@ struct TextSelectionTests {
     /// responder in the reader: the view takes the keyboard in every layout,
     /// never from a text field or the selection, and takes it back after.
     @Test func theViewTakesTheKeyboardInEveryLayoutButNotFromAField() async throws {
-        for mode in [PageLayout.continuous, .twoUp, .paged] {
+        for mode in [PageLayout.continuous, .paged] {
             let host = try Host(mode: mode)
             host.window.makeKey()
             let view = host.view
@@ -291,7 +275,7 @@ struct TextSelectionTests {
         host.controller.present(sheet, animated: false)
         await DocumentViewTests.wait(0.1)
         #expect(list.becomeFirstResponder())
-        for mode in [PageLayout.paged, .twoUp, .continuous] {
+        for mode in [PageLayout.paged, .continuous] {
             view.layoutMode = mode
             host.layout()
         }
@@ -311,7 +295,7 @@ struct TextSelectionTests {
     /// keyboard comes and goes), and the view takes the keyboard back only
     /// once the presentation has gone.
     @Test func anAlertsFieldGetsTheKeyboardWithNothingOfOursInTheWay() async throws {
-        for mode in [PageLayout.continuous, .twoUp, .paged] {
+        for mode in [PageLayout.continuous, .paged] {
             let host = try Host(mode: mode)
             host.window.makeKey()
             let view = host.view

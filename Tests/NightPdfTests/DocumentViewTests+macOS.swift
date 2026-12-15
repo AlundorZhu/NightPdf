@@ -510,7 +510,7 @@ struct MacDocumentViewTests {
     /// changes. Drawn through a `CARenderer`, and in a window that draws
     /// nothing (never shown, as a hidden or minimised one), where asking
     /// Core Animation again for what is missing comes to nothing.
-    @Test(arguments: [true, false], [PageLayout.continuous, .twoUp, .paged])
+    @Test(arguments: [true, false], [PageLayout.continuous, .paged])
     func theViewGoesQuietAfterAZoomAScrollAndAJump(drawn: Bool, mode: PageLayout) async throws {
         let size = CGSize(width: 900, height: 700)
         let screen = drawn ? try MacMemoryTests.Screen(TestPDF.long(pages: 12), size: size, layout: mode) : nil
@@ -759,31 +759,19 @@ struct MacDocumentViewTests {
     }
 
     /// Until the reader scrolls, the page jumped to is the current page and
-    /// where the next jump comes back from: the right page of a two-page
-    /// row, the last page (which can't come up to the reading line). A
-    /// layout switch keeps it, both ways.
+    /// where the next jump comes back from: the last page too (which can't
+    /// come up to the reading line).
     @Test func theJumpedToPageStaysTheCurrentOneUntilAScroll() throws {
-        let harness = try Harness(TestPDF.long(pages: 12), layout: .twoUp)
+        let harness = try Harness(TestPDF.long(pages: 12))
         let view = harness.view
-        let right = try #require(view.layout.rows.first { $0.pages.count == 2 && $0.pages.lowerBound > 0 }?.pages.upperBound) - 1
+        let page = 2
         var jumps: [(from: PageDestination, to: PageDestination)] = []
         view.onJump = { jumps.append(($0, $1)) }
-        view.go(toPage: right, addsToHistory: true)
+        view.go(toPage: page, addsToHistory: true)
         harness.layOut()
-        #expect(view.currentPageIndex == right, "the indicator names the page jumped to")
+        #expect(view.currentPageIndex == page, "the indicator names the page jumped to")
         view.go(toPage: 0, addsToHistory: true)
-        #expect(jumps.last?.from.pageIndex == right, "Back returns to it")
-
-        view.go(toPage: right, addsToHistory: false)
-        view.layoutMode = .continuous
-        harness.layOut()
-        #expect(view.currentPageIndex == right, "two pages to one")
-        view.layoutMode = .twoUp
-        harness.layOut()
-        #expect(view.currentPageIndex == right, "one to two pages")
-        view.layoutMode = .continuous
-        harness.layOut()
-        #expect(view.currentPageIndex == right, "and back")
+        #expect(jumps.last?.from.pageIndex == page, "Back returns to it")
 
         view.go(toPage: 11, addsToHistory: false)
         harness.layOut()
@@ -893,24 +881,6 @@ struct MacDocumentViewTests {
         #expect(copied.hasSuffix(last.string as String))
         let first = try await harness.text(onPage: 0)
         #expect(copied.hasPrefix(first.string as String))
-    }
-
-    @Test func copyingIsOffWhenTheDocumentForbidsIt() throws {
-        let harness = try Harness(try TestPDF.encrypted(user: nil, owner: "owner", allowsCopying: false),
-                                  size: CGSize(width: 600, height: 400))
-        let view = harness.view
-        #expect(view.document?.allowsCopying == false)
-        let pasteboard = NSPasteboard(name: .init("NightPdfTests.\(UUID().uuidString)"))
-        defer { pasteboard.releaseGlobally() }
-        view.mac.pasteboard = pasteboard
-        view.mac.contentView.selectAll(nil)
-        _ = try view.document.map { try $0.textSync(onPage: 0) }
-        #expect(view.selectedText?.contains("Encrypted") == true, "selection still works")
-        #expect(!view.mac.contentView.validateMenuItem(NSMenuItem(title: "Copy", action: #selector(DocumentContentView.copy(_:)),
-                                                                  keyEquivalent: "")))
-        view.mac.contentView.copy(nil)
-        #expect(pasteboard.string(forType: .string) == nil)
-        #expect(view.mac.contentView.validRequestor(forSendType: .string, returnType: nil) == nil)
     }
 
     /// Services load the selection's text on the main thread at once, so a
@@ -1184,20 +1154,20 @@ struct MacDocumentViewTests {
         return (Int(shot.pixels[offset]), Int(shot.pixels[offset + 1]), Int(shot.pixels[offset + 2]))
     }
 
-    /// Continuous light and dark, two-up dark, paged dark, a selection on a
+    /// Continuous light and dark, paged dark, a selection on a
     /// dark and on a light page, and pages against the system appearance:
     /// paper, night paper and canvas where they belong (the canvas between
     /// pages follows the pages, not the system), and the selection standing
     /// out from the paper with the text under it still readable. (The
     /// offscreen window is never key, so the selection has its unemphasized
     /// color.)
-    @Test(arguments: ["continuous-light", "continuous-dark", "twoUp-dark", "paged-dark", "selection-dark",
+    @Test(arguments: ["continuous-light", "continuous-dark", "paged-dark", "selection-dark",
                       "selection-light", "continuous-dark-lightSystem", "continuous-light-darkSystem"])
     func launchCasesDrawTheirColors(_ name: String) async throws {
         let parts = name.split(separator: "-")
         let dark = parts[1] == "dark"
         let darkSystem = parts.count > 2 ? parts[2] == "darkSystem" : dark
-        let mode: PageLayout = name.hasPrefix("twoUp") ? .twoUp : name.hasPrefix("paged") ? .paged : .continuous
+        let mode: PageLayout = name.hasPrefix("paged") ? .paged : .continuous
         let harness = try Harness(Self.sample(), size: CGSize(width: 820, height: 840), layout: mode) { view in
             view.invertsPages = dark
         }

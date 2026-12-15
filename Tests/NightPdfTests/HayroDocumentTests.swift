@@ -26,7 +26,6 @@ nonisolated struct HayroDocumentTests {
             let topLeft = CGPoint(x: 0, y: 792).applying(geometry.toDisplay)
             #expect(abs(topLeft.x) < 0.01 && abs(topLeft.y) < 0.01)
         }
-        #expect(document.allowsCopying)
     }
 
     @Test func garbageAndEmptyDataAreInvalid() {
@@ -46,18 +45,14 @@ nonisolated struct HayroDocumentTests {
         #expect(geometry == PageGeometry(cropBox: geometry.cropBox, rotation: 90))
     }
 
-    @Test func userPasswordIsRequiredOwnerPasswordIsNot() throws {
+    @Test func encryptedFilesAreInvalid() throws {
         let locked = try TestPDF.encrypted(user: "user", owner: "owner")
-        #expect(throws: HayroDocument.OpenError.passwordRequired) { try HayroDocument(data: locked) }
+        #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: locked) }
         #expect(!HayroDocument.isOpenable(locked))
 
-        let ownerOnly = try HayroDocument(data: TestPDF.encrypted(user: nil, owner: "owner"))
-        #expect(ownerOnly.pageCount == 1)
-        #expect(ownerOnly.allowsCopying)
-
-        let noCopy = try HayroDocument(data: TestPDF.encrypted(user: nil, owner: "owner", allowsCopying: false))
-        #expect(noCopy.pageCount == 1)
-        #expect(!noCopy.allowsCopying)
+        let ownerOnly = try TestPDF.encrypted(user: nil, owner: "owner")
+        #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: ownerOnly) }
+        #expect(!HayroDocument.isOpenable(ownerOnly))
     }
 
     @Test func emptyPageTreeIsEmpty() {
@@ -316,11 +311,11 @@ nonisolated enum TestPDF {
     }
 
     /// One page drawn by CoreGraphics, encrypted with the given passwords.
-    static func encrypted(user: String?, owner: String, allowsCopying: Bool = true) throws -> Data {
+    static func encrypted(user: String?, owner: String) throws -> Data {
         let data = NSMutableData()
         let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
         var box = CGRect(x: 0, y: 0, width: 300, height: 200)
-        var info: [CFString: Any] = [kCGPDFContextOwnerPassword: owner, kCGPDFContextAllowsCopying: allowsCopying]
+        var info: [CFString: Any] = [kCGPDFContextOwnerPassword: owner]
         if let user { info[kCGPDFContextUserPassword] = user }
         let context = try #require(CGContext(consumer: consumer, mediaBox: &box, info as CFDictionary))
         context.beginPDFPage(nil)

@@ -16,10 +16,10 @@ use hayro::hayro_syntax::PdfData;
 use crate::bytes::Borrowed;
 pub use crate::bytes::ByteSource;
 use crate::types::{
-    ACTION_GOTO, ACTION_NAMED, ACTION_URI, DEST_HAS_LEFT, DEST_HAS_TOP, DOC_ENCRYPTED,
-    DOC_NO_COPY, DOC_NO_PRINT, ERR_NO_PAGES, ERR_PAGE_RANGE, ERR_PASSWORD, ITEM_INVISIBLE,
-    ITEM_NEWLINE, NAMED_FIRST, NAMED_LAST, NAMED_NEXT, NAMED_PREV, OK, RENDER_EMBOLDEN,
-    RENDER_NIGHT, RENDER_PRINT, RawAction, RawOutlineItem, QuadF, RectF, TileRequest,
+    ACTION_GOTO, ACTION_NAMED, ACTION_URI, DEST_HAS_LEFT, DEST_HAS_TOP, ERR_NO_PAGES,
+    ERR_PAGE_RANGE, ITEM_INVISIBLE, ITEM_NEWLINE, NAMED_FIRST, NAMED_LAST, NAMED_NEXT, NAMED_PREV,
+    OK, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_PRINT, RawAction, RawOutlineItem, QuadF, RectF,
+    TileRequest,
 };
 use crate::log;
 pub use crate::log::LogSink;
@@ -31,10 +31,8 @@ use crate::{doc, render, text};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum CoreError {
-    /// Not a PDF, damaged beyond repair, or an encryption hayro can't read.
+    /// Not a PDF, damaged beyond repair, or encrypted.
     Invalid,
-    /// Needs a user password.
-    PasswordRequired,
     /// A PDF without pages.
     NoPages,
     /// A page index past the last page.
@@ -87,13 +85,6 @@ pub struct Quad {
 pub struct PageBox {
     pub crop: Rect,
     pub rotation: u16,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
-pub struct Permissions {
-    pub encrypted: bool,
-    pub can_copy: bool,
-    pub can_print: bool,
 }
 
 /// A resolved destination: the page, and where on it when the PDF says.
@@ -213,7 +204,6 @@ impl Document {
         guarded(|| {
             let bytes = Borrowed::new(source).ok_or(CoreError::Invalid)?;
             let inner = doc::Document::open(PdfData::from(Arc::new(bytes))).map_err(|code| match code {
-                ERR_PASSWORD => CoreError::PasswordRequired,
                 ERR_NO_PAGES => CoreError::NoPages,
                 _ => CoreError::Invalid,
             })?;
@@ -234,15 +224,6 @@ impl Document {
                 rotation: i.rotation as u16,
             })
             .collect()
-    }
-
-    pub fn permissions(&self) -> Permissions {
-        let flags = self.inner.flags;
-        Permissions {
-            encrypted: flags & DOC_ENCRYPTED != 0,
-            can_copy: flags & DOC_NO_COPY == 0,
-            can_print: flags & DOC_NO_PRINT == 0,
-        }
     }
 
     /// The page's link annotations.

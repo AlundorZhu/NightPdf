@@ -86,7 +86,7 @@ final class DocumentView: PlatformView {
         guard var destination = platformViewport()?.readingDestination() else { return nil }
         destination.pageIndex += layoutPages.lowerBound
         // Until the reader scrolls, the spot jumped to, when the reading line
-        // is on another page: the one beside it, or before it near the end.
+        // is on another page: the one before it near the end.
         if let anchor, anchor.pageIndex != destination.pageIndex, layoutPages.contains(anchor.pageIndex) { return anchor }
         return destination
     }
@@ -679,10 +679,9 @@ final class DocumentView: PlatformView {
         renderZoom = nil
         if let document {
             switch layoutMode {
-            case .continuous, .twoUp:
+            case .continuous:
                 layoutPages = 0..<document.pageCount
-                layout = DocumentLayout(pageSizes: document.pages.map(\.size),
-                                        mode: layoutMode == .twoUp ? .twoUp : .continuous)
+                layout = DocumentLayout(pageSizes: document.pages.map(\.size), mode: .continuous)
             case .paged:
                 let page = min(currentPageIndex, max(document.pageCount - 1, 0))
                 layoutPages = page..<min(page + 1, document.pageCount)
