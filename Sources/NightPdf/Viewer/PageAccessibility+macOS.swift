@@ -78,14 +78,12 @@ extension DocumentView {
             return
         }
         let shown = layout.rows(intersecting: viewport.visible).flatMap { Array(layout.rows[$0].pages) }
-            .map { $0 + layoutPages.lowerBound }
         guard let first = shown.min(), let last = shown.max() else {
             mac.accessibilityElements = []
             mac.accessibilityKey = nil
             return
         }
-        // Neighbours only where the layout has them (not in the paged layout).
-        let pages = max(first - 1, layoutPages.lowerBound)...min(last + 1, layoutPages.upperBound - 1)
+        let pages = max(first - 1, 0)...min(last + 1, document.pageCount - 1)
         let loaded = Set(pages.filter { document.textIfLoaded(onPage: $0) != nil })
         if let key = mac.accessibilityKey, key.document === document, key.pages == pages {
             guard key.loaded != loaded else { return }
@@ -143,10 +141,10 @@ extension DocumentView {
 
     /// Where a page (or a link on it) is on screen, now.
     func screenFrame(page: Int, link: PageLink?) -> NSRect {
-        guard let window, let document, layoutPages.contains(page), document.pages.indices.contains(page) else {
+        guard let window, let document, layout.frames.indices.contains(page), document.pages.indices.contains(page) else {
             return .zero
         }
-        let frame = layout.frames[page - layoutPages.lowerBound]
+        let frame = layout.frames[page]
         var rect = frame
         if let link {
             rect = link.rect.applying(document.pages[page].toDisplay).offsetBy(dx: frame.minX, dy: frame.minY)

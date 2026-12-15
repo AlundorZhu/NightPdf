@@ -26,7 +26,7 @@ nonisolated struct ViewportTests {
         let layout = DocumentLayout(pageSizes: pages.map(\.size), mode: mode)
         var viewport = Viewport(layout: layout, pages: pages, zoom: zoom, origin: .zero, size: size,
                                 insets: (top, 0, bottom, 0))
-        viewport.origin = viewport.clamped(origin ?? CGPoint(x: 0, y: -.greatestFiniteMagnitude))
+        viewport.origin = viewport.clamped(origin ?? layout.column(CGPoint(x: 0, y: -.greatestFiniteMagnitude)))
         return viewport
     }
 
@@ -43,31 +43,27 @@ nonisolated struct ViewportTests {
     @Test func readingDestinationIsTheExactInverseOfAJump() {
         var cases = 0
         var failures: [String] = []
-        for mode in [DocumentLayout.Mode.continuous, .single] {
-            // `.single` holds one page: try each page (so each rotation) on its own.
-            let documents = mode == .single ? Self.pages.map { [$0] } : [Self.pages]
-            for pages in documents {
-                for zoom in [0.5, 0.64, 1, 2.5, 8] as [CGFloat] {
-                    for top in [0, 59, 120] as [CGFloat] {
-                        let start = Self.viewport(mode, pages: pages, zoom: zoom, top: top, bottom: 40)
-                        for page in pages.indices {
-                            for destination in Self.destinations(page: page, geometry: pages[page]) {
-                                cases += 1
-                                guard let jumped = start.origin(for: destination) else {
-                                    failures.append("no origin for \(destination) \(mode) \(zoom) \(top)")
-                                    continue
-                                }
-                                var there = start
-                                there.origin = jumped
-                                guard let reading = there.readingDestination(),
-                                      let back = there.origin(for: reading) else {
-                                    failures.append("no reading destination at \(jumped) \(mode) \(zoom) \(top)")
-                                    continue
-                                }
-                                let error = hypot(back.x - jumped.x, back.y - jumped.y) * zoom
-                                if error >= 0.5 {
-                                    failures.append("\(mode) zoom \(zoom) top \(top) \(destination): \(jumped) → \(reading) → \(back)")
-                                }
+        for mode in [DocumentLayout.Mode.continuous, .horizontal] {
+            for zoom in [0.5, 0.64, 1, 2.5, 8] as [CGFloat] {
+                for top in [0, 59, 120] as [CGFloat] {
+                    let start = Self.viewport(mode, zoom: zoom, top: top, bottom: 40)
+                    for page in Self.pages.indices {
+                        for destination in Self.destinations(page: page, geometry: Self.pages[page]) {
+                            cases += 1
+                            guard let jumped = start.origin(for: destination) else {
+                                failures.append("no origin for \(destination) \(mode) \(zoom) \(top)")
+                                continue
+                            }
+                            var there = start
+                            there.origin = jumped
+                            guard let reading = there.readingDestination(),
+                                  let back = there.origin(for: reading) else {
+                                failures.append("no reading destination at \(jumped) \(mode) \(zoom) \(top)")
+                                continue
+                            }
+                            let error = hypot(back.x - jumped.x, back.y - jumped.y) * zoom
+                            if error >= 0.5 {
+                                failures.append("\(mode) zoom \(zoom) top \(top) \(destination): \(jumped) → \(reading) → \(back)")
                             }
                         }
                     }
@@ -129,9 +125,15 @@ nonisolated struct ViewportTests {
         #expect(viewport.clamped(CGPoint(x: 500, y: 0)).x == 0)
         #expect(abs(viewport.clamped(CGPoint(x: -1e9, y: 0)).x - (width - 800 / 0.25)) < 1e-9)
         #expect(viewport.clamped(CGPoint(x: -1000, y: 0)).x == -1000)
-        let single = Self.viewport(.single, pages: [Self.pages[0]], zoom: 0.25, size: CGSize(width: 800, height: 600))
-        let x = single.clamped(CGPoint(x: 500, y: 0)).x
-        #expect(abs((-x * 0.25) - (800 - single.layout.size.width * 0.25) / 2) < 1e-9)
+        let x = viewport.clamped(CGPoint(x: 500, y: 0), centred: true).x
+        #expect(abs((-x * 0.25) - (800 - width * 0.25) / 2) < 1e-9)
+        let row = Self.viewport(.horizontal, zoom: 0.25, size: CGSize(width: 800, height: 600))
+        let height = row.layout.size.height
+        #expect(row.clamped(CGPoint(x: 0, y: 500)).y == 0)
+        #expect(abs(row.clamped(CGPoint(x: 0, y: -1e9)).y - (height - 600 / 0.25)) < 1e-9)
+        #expect(row.clamped(CGPoint(x: 0, y: -1000)).y == -1000)
+        let y = row.clamped(CGPoint(x: 0, y: 500), centred: true).y
+        #expect(abs((-y * 0.25) - (600 - height * 0.25) / 2) < 1e-9)
         // At the fit, the document fills the width exactly.
         let fit = Self.viewport(.continuous, zoom: 393 / width)
         #expect(abs(fit.clamped(CGPoint(x: 30, y: 0)).x) < 1e-9)
@@ -158,6 +160,10 @@ nonisolated struct ViewportTests {
         // A document that fits is at its start, not its end.
         let short = Self.viewport(.continuous, pages: [Self.pages[0]], zoom: 0.5, top: 59)
         #expect(!short.isScrolledToEnd)
+        var row = Self.viewport(.horizontal, zoom: 1, top: 59)
+        row.origin = row.clamped(CGPoint(x: 1e9, y: 0))
+        #expect(row.isScrolledToEnd)
+        #expect(row.currentPage(scrolledToEnd: row.isScrolledToEnd) == Self.pages.count - 1)
     }
 
     @Test func revealWithABand() throws {
@@ -192,6 +198,8 @@ nonisolated struct ViewportTests {
         // Clamped at the top.
         let top = Self.viewport(.continuous, zoom: 0.64, top: 59)
         #expect(top.origin(stepping: false).y == -59 / 0.64)
+        let row = Self.viewport(.horizontal, zoom: 0.64, top: 59, bottom: 80)
+        #expect(abs((row.origin(stepping: true).x - row.origin.x) - 0.8 * 393 / 0.64) < 1e-9)
     }
 
     @Test func fitZoom() throws {
@@ -199,9 +207,9 @@ nonisolated struct ViewportTests {
         let continuous = Self.viewport(.continuous, pages: upright, zoom: 1)
         #expect(continuous.fit == 393.0 / 612)
         #expect(continuous.fitZoom(horizontalSafeInsets: 94) == (393.0 - 94) / 612)
-        // Single: the whole page between the insets.
-        let single = Self.viewport(.single, pages: [Self.pages[0]], zoom: 1, top: 59, bottom: 34)
-        #expect(single.fit == min(393.0 / 612, (852.0 - 59 - 34) / 792))
+        let row = Self.viewport(.horizontal, pages: [Self.pages[0], Self.pages[1]], zoom: 1, top: 59, bottom: 34,
+                                size: CGSize(width: 852, height: 393))
+        #expect(row.fit == (393.0 - 59 - 34) / 792)
     }
 
     @Test func nothingToShowGivesNil() {

@@ -43,7 +43,7 @@ final class KeyboardHandOffTests: XCTestCase {
     /// brings the on-screen keyboard back while the field gives it up (UIKit
     /// throws there for an alert's field: Go to Page is a sheet).
     func testGoToPageAfterTouchingThePageContinuous() { goToPageAfterTouchingThePage(layout: "continuous") }
-    func testGoToPageAfterTouchingThePagePaged() { goToPageAfterTouchingThePage(layout: "paged") }
+    func testGoToPageAfterTouchingThePageHorizontal() { goToPageAfterTouchingThePage(layout: "horizontal") }
 
     private func goToPageAfterTouchingThePage(layout: String) {
         for touch in Touch.allCases {
@@ -91,7 +91,7 @@ final class KeyboardHandOffTests: XCTestCase {
     /// The search field and the contents sheet take and give up the keyboard
     /// after a tap on the page; Go to Page still works after them.
     func testSearchAndContentsAfterTouchingThePage() {
-        for layout in ["continuous", "paged"] {
+        for layout in ["continuous", "horizontal"] {
             launch(["-pageLayout", layout])
             open()
             perform(.barsTap)

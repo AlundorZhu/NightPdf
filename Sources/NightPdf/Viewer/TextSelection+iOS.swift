@@ -294,16 +294,15 @@ final class TextSelectionView: UIView {
     private func pagePoint(at point: CGPoint) -> (page: Int, point: CGPoint)? {
         guard let owner, let content, let viewport = owner.platformViewport(), viewport.isUsable,
               point.x.isFinite, point.y.isFinite else { return nil }
-        guard let (local, user) = viewport.userPoint(convert(point, to: content)) else { return nil }
-        return (local + owner.layoutPages.lowerBound, user)
+        return viewport.userPoint(convert(point, to: content))
     }
 
     /// A quad of a page (user space) in this view: its bounding box, and
     /// whether its baseline runs up or down the screen.
     private func viewRect(_ quad: Quad, page: Int) -> (rect: CGRect, vertical: Bool)? {
-        guard let owner, let content, let document, owner.layoutPages.contains(page) else { return nil }
+        guard let owner, let content, let document, owner.layout.frames.indices.contains(page) else { return nil }
         let geometry = document.pages[page]
-        let frame = owner.layout.frames[page - owner.layoutPages.lowerBound]
+        let frame = owner.layout.frames[page]
         let corners = [quad.p0, quad.p1, quad.p2, quad.p3].map {
             let p = $0.applying(geometry.toDisplay)
             return CGPoint(x: p.x + frame.minX, y: p.y + frame.minY)
@@ -448,10 +447,9 @@ extension TextSelectionView: UITextInput {
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
         guard let range = range as? PageTextRange, let owner, let document else { return [] }
         var rects: [(rect: CGRect, vertical: Bool)] = []
-        // Only pages laid out (the paged layout: the page shown).
-        let first = max(owner.layoutPages.lowerBound, 0), last = owner.layoutPages.upperBound - 1
-        guard first <= last else { return [] }
-        let quads = document.quads(of: range.span, onPages: first...last)
+        let last = owner.layout.frames.count - 1
+        guard last >= 0 else { return [] }
+        let quads = document.quads(of: range.span, onPages: 0...last)
         for page in quads.keys.sorted() {
             rects += quads[page, default: []].compactMap { viewRect($0, page: page) }
         }

@@ -229,8 +229,8 @@ final class ReaderModel {
     }
 
     #if os(iOS)
-    /// Scrolls about a screenful, or turns the page. Not a jump, so it isn't
-    /// added to the return history.
+    /// Scrolls about a screenful. Not a jump, so it isn't added to the
+    /// return history.
     func step(forward: Bool) {
         if view == nil { DebugLog.scroll("step skipped: no document view") }
         view?.step(forward: forward)

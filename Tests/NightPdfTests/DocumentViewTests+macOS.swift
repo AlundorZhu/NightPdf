@@ -9,7 +9,7 @@ import Testing
 @testable import NightPdf
 
 /// The Mac document view in a real (offscreen) window: fit and refit,
-/// restores and jumps, the paged layout, keys, mouse selection and Copy,
+/// restores and jumps, the horizontal layout, keys, mouse selection and Copy,
 /// links, zoom, accessibility and printing.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct MacDocumentViewTests {
@@ -52,7 +52,7 @@ struct MacDocumentViewTests {
 
         /// A point on a page (user space) in window coordinates.
         func windowPoint(page: Int, _ user: CGPoint) throws -> CGPoint {
-            let document = try viewport.documentPoint(user, page: page - view.layoutPages.lowerBound)
+            let document = try viewport.documentPoint(user, page: page)
             return view.mac.contentView.convert(document, to: nil)
         }
 
@@ -325,7 +325,7 @@ struct MacDocumentViewTests {
         #expect(Self.close(view.zoom, fit * 1.25, 1e-6))
     }
 
-    // MARK: - Keys and the paged layout
+    // MARK: - Keys and the horizontal layout
 
     @Test func keysScrollByLinesAndScreens() throws {
         let harness = try Harness(Self.sample())
@@ -349,84 +349,53 @@ struct MacDocumentViewTests {
         #expect(view.currentPageIndex == 0 && Self.close(clip.bounds.minY, 0, 0.01))
     }
 
-    @Test func pagedLayoutShowsAndTurnsPages() throws {
-        let harness = try Harness(Self.sample(), layout: .paged)
+    @Test func horizontalLayoutScrollsAlongTheRow() throws {
+        let harness = try Harness(Self.sample(), layout: .horizontal)
         let view = harness.view
-        #expect(view.layoutPages == 0..<1 && view.livePageLayers.keys.sorted() == [0])
         let viewport = try harness.viewport
         let fit = try #require(viewport.fit)
-        #expect(Self.close(view.zoom, fit, 1e-6))
-        // The whole page fits, centred, with no room to scroll.
-        #expect(view.layout.frames[0].height * fit <= viewport.size.height + 0.5)
+        let area = CGSize(width: viewport.size.width - viewport.insets.left - viewport.insets.right,
+                          height: viewport.size.height - viewport.insets.top - viewport.insets.bottom)
+        #expect(Self.close(view.zoom, fit, 1e-6) && Self.close(fit, min(area.width / 612, area.height / 792), 1e-6))
         let clip = view.mac.clipView
-        let pageTop = (view.layout.frames[0].minY - clip.bounds.minY) * fit
-        let pageBottom = viewport.size.height - (view.layout.frames[0].maxY - clip.bounds.minY) * fit
-        #expect(Self.close(pageTop, pageBottom, 1), "\(pageTop) \(pageBottom)")
+        let start = clip.bounds.minX, top = clip.bounds.minY
+        #expect(view.currentPageIndex == 0 && Self.close(start, -viewport.insets.left / fit, 0.01))
+
+        for (wheel, count) in [(-100, 1), (-400, 100), (400, 100)] as [(Int32, Int)] {
+            let before = clip.bounds.minX
+            for _ in 0..<count {
+                let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                                 wheel1: wheel, wheel2: 0, wheel3: 0))
+                view.mac.scrollView.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+            }
+            let x = clip.bounds.minX
+            #expect(wheel < 0 ? x > before : x < before, "moved along by \(wheel) × \(count): \(before) → \(x)")
+            #expect(Self.close(clip.bounds.minY, top, 0.01), "not up or down")
+            if count > 1 {
+                #expect(view.currentPageIndex == (wheel < 0 ? 8 : 0), "at the end: page \(view.currentPageIndex + 1)")
+            }
+        }
+        #expect(Self.close(clip.bounds.minX, start, 0.01))
+
+        try harness.key(121, NSPageDownFunctionKey)
+        let width = try harness.viewport.unobscured.width
+        #expect(Self.close(clip.bounds.minX - start, width - 40 / fit, 0.01), "page down: a screen less a line")
+        try harness.key(119, NSEndFunctionKey)
+        #expect(view.currentPageIndex == 8)
+        try harness.key(115, NSHomeFunctionKey)
+        #expect(view.currentPageIndex == 0 && Self.close(clip.bounds.minX, start, 0.01))
+        try harness.key(124, NSRightArrowFunctionKey)
+        try harness.key(125, NSDownArrowFunctionKey)
+        #expect(Self.close(clip.bounds.minX - start, 2 * 40 / fit, 0.01) && Self.close(clip.bounds.minY, top, 0.01),
+                "right, then down along a row that fits the height")
 
         view.go(to: PageDestination(pageIndex: 4), addsToHistory: true)
-        #expect(view.currentPageIndex == 4 && view.layoutPages == 4..<5)
-        #expect(view.livePageLayers.keys.sorted() == [4])
-        try harness.key(124, NSRightArrowFunctionKey)
-        #expect(view.currentPageIndex == 5)
-        try harness.key(123, NSLeftArrowFunctionKey)
-        try harness.key(123, NSLeftArrowFunctionKey)
-        #expect(view.currentPageIndex == 3)
-        // Page Down on a page that fits turns it.
-        try harness.key(121, NSPageDownFunctionKey)
         #expect(view.currentPageIndex == 4)
-
-        // Scrolling on past the page's end turns it too.
-        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -100,
-                                         wheel2: 0, wheel3: 0))
-        let event = try #require(NSEvent(cgEvent: wheel))
-        view.mac.scrollView.scrollWheel(with: event)
-        #expect(view.currentPageIndex == 5)
-
-        // Back to scrolling: the same page, at its top, fitted to the width.
         view.layoutMode = .continuous
         harness.layOut()
-        #expect(view.currentPageIndex == 5 && view.layoutPages == 0..<9)
-        let refit = try harness.fit()
-        #expect(Self.close(view.zoom, refit, 1e-6))
-    }
-
-    /// Zoomed in, the paged layout's search shows the match, not the page's
-    /// top-left: on another page, again on the same page, and after a resize.
-    @Test func pagedSearchRevealsTheMatchWhenZoomedIn() async throws {
-        let harness = try Harness(Self.sample(), layout: .paged)
-        let view = harness.view
-        for _ in 0..<4 { view.zoomIn() }
-        harness.layOut()
-        #expect(view.zoom > 2 * (try harness.fit()))
-        let text = try await harness.text(onPage: 2)
-        // Every character but line breaks, and where it sits.
-        let items = (0..<text.string.length).compactMap { offset -> (range: NSRange, quad: Quad)? in
-            let range = NSRange(location: offset, length: 1)
-            guard text.string.character(at: offset) != 0x0A, let quad = text.quads(for: range).first else { return nil }
-            return (range, quad)
-        }
-        // The lowest item on the page, and the highest.
-        let low = try #require(items.min { $0.quad.bounds.midY < $1.quad.bounds.midY })
-        let high = try #require(items.max { $0.quad.bounds.midY < $1.quad.bounds.midY })
-
-        func shows(_ item: (range: NSRange, quad: Quad)) throws -> Bool {
-            let viewport = try harness.viewport
-            return viewport.unobscured.contains(viewport.documentRect(item.quad.bounds, page: 0))
-        }
-        func reveal(_ item: (range: NSRange, quad: Quad)) async throws -> Bool {
-            view.reveal(page: 2, range: item.range)
-            for _ in 0..<100 {
-                if view.currentPageIndex == 2, try shows(item) { return true }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            return false
-        }
-        #expect(try await reveal(low), "another page")
-        #expect(view.layoutPages == 2..<3)
-        #expect(try await reveal(high), "the same page, higher up")
-        #expect(try await reveal(low), "the same page, lower down")
-        harness.resize(CGSize(width: 820, height: 620))
-        #expect(try shows(low), "a layout pass keeps it (no anchor at the page's top)")
+        #expect(view.currentPageIndex == 4)
+        let refit = try harness.fit(), shown = try harness.viewport
+        #expect(Self.close(view.zoom, refit, 1e-6) && Self.close(refit, shown.size.width / 612, 1e-6))
     }
 
     // MARK: - Mouse: links and selection
@@ -586,7 +555,8 @@ struct MacDocumentViewTests {
 
     /// At the fit nothing scrolls sideways and no horizontal scroller shows,
     /// whatever the width (rounding used to leave one in some); zoomed in,
-    /// it comes back. The paged layout's page that fits has no vertical one.
+    /// it comes back. The horizontal layout's row that fits the height has no
+    /// vertical one.
     @Test func scrollersOnlyWhereThereIsSomewhereToScroll() throws {
         let harness = try Harness(Self.sample())
         let view = harness.view, scrollView = view.mac.scrollView
@@ -602,12 +572,12 @@ struct MacDocumentViewTests {
         view.zoomToFit()
         #expect(!scrollView.hasHorizontalScroller)
 
-        let paged = try Harness(Self.sample(), layout: .paged)
-        let pagedScrollView = paged.view.mac.scrollView
-        #expect(!pagedScrollView.hasVerticalScroller && !pagedScrollView.hasHorizontalScroller)
-        paged.view.zoomIn()
-        paged.layOut()
-        #expect(pagedScrollView.hasVerticalScroller)
+        let row = try Harness(Self.sample(), layout: .horizontal)
+        let rowScrollView = row.view.mac.scrollView
+        #expect(!rowScrollView.hasVerticalScroller && rowScrollView.hasHorizontalScroller)
+        row.view.zoomIn()
+        row.layOut()
+        #expect(rowScrollView.hasVerticalScroller)
     }
 
     /// The selection over each paper, composited: clearly off the paper,
@@ -729,17 +699,14 @@ struct MacDocumentViewTests {
         let parts = name.split(separator: "-")
         let dark = parts[1] == "dark"
         let darkSystem = parts.count > 2 ? parts[2] == "darkSystem" : dark
-        let mode: PageLayout = name.hasPrefix("paged") ? .paged : .continuous
-        let harness = try Harness(Self.sample(), size: CGSize(width: 820, height: 840), layout: mode) { view in
+        let harness = try Harness(Self.sample(), size: CGSize(width: 820, height: 840)) { view in
             view.invertsPages = dark
         }
         harness.window.appearance = NSAppearance(named: darkSystem ? .darkAqua : .aqua)
         harness.layOut()
         let view = harness.view
-        if mode == .continuous {
-            // Page 2 at the top, under the gap that separates it from page 1.
-            view.go(toPage: 1, addsToHistory: false)
-        }
+        // Page 2 at the top, under the gap that separates it from page 1.
+        view.go(toPage: 1, addsToHistory: false)
         if name.hasPrefix("selection") {
             view.go(toPage: 1, addsToHistory: false)
             _ = try await harness.text(onPage: 1)

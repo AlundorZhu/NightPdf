@@ -11,7 +11,8 @@ import Testing
 @testable import NightPdf
 
 /// The Mac document view's memory over a long document: scrolling end to end,
-/// zooming to the maximum and back, paging, Select All, a memory
+/// zooming to the maximum and back, paging through the horizontal layout,
+/// Select All, a memory
 /// warning and closing. Core Animation draws the window offscreen through a
 /// `CARenderer`, which asks for tiles as a screen does, so the tests run on a
 /// locked or headless Mac too.
@@ -337,14 +338,14 @@ struct MacMemoryTests {
         }
     }
 
-    @Test func pageByPage() async throws {
-        try await run("pages", .standard) { screen, reading in
+    @Test func horizontalPageDown() async throws {
+        try await run("horizontal", .standard, layout: .horizontal) { screen, reading in
             for _ in 0..<100 {
                 screen.view.keyPage(forward: true)
                 await screen.frames(0.1)
             }
             await screen.frames(1)
-            let end = reading("100 pages")
+            let end = reading("100 screens")
             #expect(end.peak <= Window.standard.budget.moving)
             #expect(end.now <= Window.standard.budget.settled)
         }
