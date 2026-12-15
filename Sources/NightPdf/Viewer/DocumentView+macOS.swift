@@ -534,9 +534,7 @@ extension DocumentView {
         guard let document, document.pageCount > 0 else { return }
         userDidInteract()
         guard let viewport = platformViewport(), viewport.isUsable else { return }
-        let y: CGFloat = atStart ? -.greatestFiniteMagnitude : .greatestFiniteMagnitude
-        let origin = layout.column(CGPoint(x: layout.column(viewport.origin).x, y: y))
-        platformScroll(to: viewport.clamped(origin), animated: false)
+        platformScroll(to: atStart ? viewport.start : viewport.end, animated: false)
     }
 
     // MARK: - Window

@@ -84,12 +84,29 @@ nonisolated struct Viewport: Sendable {
 
     /// The scroll range of the column `origin.y`: the document's start can
     /// come to the end of the bar before it, its end to the start of the bar
-    /// after it.
+    /// after it. `ends` are the same for the pages and their margins
+    /// (`DocumentLayout.span`), leaving the padding out: where the document
+    /// opens, and where `start` and `end` (Home and End) go.
     private var yRange: ClosedRange<CGFloat> {
         let column = self.column
         let low = -column.insets.top / zoom
         let high = column.document.height - column.size.height / zoom + column.insets.bottom / zoom
         return low...max(low, high)
+    }
+
+    private var ends: ClosedRange<CGFloat> {
+        let column = self.column
+        let low = layout.span.lowerBound - column.insets.top / zoom
+        let high = layout.span.upperBound - column.size.height / zoom + column.insets.bottom / zoom
+        return low...max(low, high)
+    }
+
+    var start: CGPoint {
+        clamped(layout.column(CGPoint(x: column.origin.x, y: ends.lowerBound)))
+    }
+
+    var end: CGPoint {
+        clamped(layout.column(CGPoint(x: column.origin.x, y: ends.upperBound)))
     }
 
     /// `origin` moved into the scroll range. Across the pages, a document
@@ -104,10 +121,11 @@ nonisolated struct Viewport: Sendable {
         return layout.column(CGPoint(x: x, y: min(max(point.y, yRange.lowerBound), yRange.upperBound)))
     }
 
-    /// Whether the content is scrolled to its very end (and can scroll at
-    /// all: a document that fits is at its start, not its end).
+    /// Whether the content is scrolled to its end, or on into the padding
+    /// after it (and can scroll at all: a document that fits is at its
+    /// start, not its end).
     var isScrolledToEnd: Bool {
-        yRange.upperBound > yRange.lowerBound && column.origin.y >= yRange.upperBound - 0.5 / zoom
+        ends.upperBound > ends.lowerBound && column.origin.y >= ends.upperBound - 0.5 / zoom
     }
 
     // MARK: - Pages
@@ -137,8 +155,10 @@ nonisolated struct Viewport: Sendable {
 
     // MARK: - Jumps
 
-    /// Where to scroll to show a destination: its point on the reading line.
-    /// A destination without a point goes to the start of its page as shown.
+    /// Where to scroll to show a destination: its point on the reading line,
+    /// as far as the scroll range allows (past `end`, into the padding), but
+    /// never before the document's start (`start`). A destination without a
+    /// point goes to the start of its page as shown.
     /// One without one coordinate keeps that axis at the page's top-left as
     /// shown (a /FitH top on a page rotated 90° still lands on the page
     /// top). Across the pages the position stays unless the page is off to
@@ -164,7 +184,7 @@ nonisolated struct Viewport: Sendable {
 
         let column = self.column, frame = layout.column(shown)
         var origin = column.origin
-        origin.y = target.y - (column.insets.top + Self.readingMargin) / zoom
+        origin.y = max(target.y - (column.insets.top + Self.readingMargin) / zoom, ends.lowerBound)
         // A reading destination's point can sit beside its page (in a margin
         // of the view); it is in view, so x stays for it too.
         let band = layout.column(unobscured)

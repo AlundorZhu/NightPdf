@@ -26,7 +26,7 @@ nonisolated struct ViewportTests {
         let layout = DocumentLayout(pageSizes: pages.map(\.size), mode: mode)
         var viewport = Viewport(layout: layout, pages: pages, zoom: zoom, origin: .zero, size: size,
                                 insets: (top, 0, bottom, 0))
-        viewport.origin = viewport.clamped(origin ?? layout.column(CGPoint(x: 0, y: -.greatestFiniteMagnitude)))
+        viewport.origin = origin.map { viewport.clamped($0) } ?? viewport.start
         return viewport
     }
 
@@ -106,16 +106,25 @@ nonisolated struct ViewportTests {
         #expect(abs(viewport.readingLine - viewport.layout.frames[page].minY) < 1e-6)
     }
 
-    @Test func jumpsClampAtBothEnds() throws {
+    @Test func startEndAndTheScrollRangePastThem() throws {
         let viewport = Self.viewport(.continuous, zoom: 1, top: 59, bottom: 40)
+        let height = viewport.layout.size.height, last = Self.pages.count - 1
+        let start: CGFloat = 792 - 59
+        #expect(viewport.start.y == start, "the first page's margin at the bar, its length of padding above")
         let first = try #require(viewport.origin(for: PageDestination(pageIndex: 0)))
-        #expect(first.y == -59)
-        let last = Self.pages.count - 1
+        #expect(first.y == viewport.start.y, "a jump to the first page stops at the start")
+        #expect(abs(viewport.end.y - (height - 612 - 852 + 40)) < 1e-9, "the last page's margin at the bottom bar")
+        let lastStart = try #require(viewport.origin(for: PageDestination(pageIndex: last)))
+        #expect(abs(lastStart.y - (viewport.layout.frames[last].minY - 59 - 12)) < 1e-9
+                && lastStart.y > viewport.end.y, "the last page's start on the reading line, past the end")
         let bottom = CGPoint(x: 0, y: Self.pages[last].size.height).applying(Self.pages[last].fromDisplay)
-        let end = try #require(viewport.origin(for: PageDestination(pageIndex: last, left: bottom.x, top: bottom.y)))
-        #expect(abs(end.y - (viewport.layout.size.height - 852 + 40)) < 1e-9)
+        let lastEnd = try #require(viewport.origin(for: PageDestination(pageIndex: last, left: bottom.x,
+                                                                         top: bottom.y)))
+        #expect(abs(lastEnd.y - (height - 852 + 40)) < 1e-9, "its end can't reach the line: the range's end")
         #expect(viewport.clamped(CGPoint(x: 0, y: -1000)).y == -59)
-        #expect(viewport.clamped(CGPoint(x: 0, y: 1e9)).y == end.y)
+        #expect(abs(viewport.clamped(CGPoint(x: 0, y: 1e9)).y - (height - 852 + 40)) < 1e-9)
+        let row = Self.viewport(.horizontal, zoom: 1, top: 59, bottom: 40)
+        #expect(row.start.x == 612 && abs(row.end.x - (row.layout.span.upperBound - 393)) < 1e-9)
     }
 
     @Test func clampingKeepsANarrowDocumentBetweenTheSidesAndCentresAPage() {
@@ -152,7 +161,10 @@ nonisolated struct ViewportTests {
         #expect(viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) == 0)
         viewport.origin = try #require(viewport.origin(for: PageDestination(pageIndex: 3)))
         #expect(viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) == 3)
-        // Scrolled to the very end: the last page, even if it's short.
+        // Scrolled to the end, or past it: the last page, even if it's short.
+        viewport.origin = viewport.end
+        #expect(viewport.isScrolledToEnd)
+        #expect(viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) == Self.pages.count - 1)
         viewport.origin = viewport.clamped(CGPoint(x: 0, y: 1e9))
         #expect(viewport.isScrolledToEnd)
         #expect(viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) == Self.pages.count - 1)

@@ -9,9 +9,11 @@ import CoreGraphics
 /// The views scale the whole document by their zoom.
 ///
 /// Continuous: one column as wide as the widest page, pages centred, 6 pt
-/// above the first page, 12 pt between pages, 6 pt below the last.
-/// Horizontal: that column turned on its side, one row as tall as the
-/// tallest page, left to right.
+/// above the first page, 12 pt between pages, 6 pt below the last, and
+/// blank padding before and after (`span` is what lies between): as long as
+/// the first page before it, as long as the last after it, so either can be
+/// scrolled into the middle of the view. Horizontal: that column turned on
+/// its side, one row as tall as the tallest page, left to right.
 ///
 /// Both are worked out, and read, in column coordinates: `column(_:)` swaps
 /// x and y in the horizontal layout (and back), so the pages run along y
@@ -32,6 +34,7 @@ nonisolated struct DocumentLayout: Sendable {
     let frames: [CGRect]
     /// In the pages' order; together they hold every page once.
     let rows: [Row]
+    let span: ClosedRange<CGFloat>
     let size: CGSize
 
     init(pageSizes: [CGSize], mode: Mode) {
@@ -43,10 +46,11 @@ nonisolated struct DocumentLayout: Sendable {
             return sideways ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
         }
         let columnWidth = sizes.map(\.width).max() ?? 0
+        let before = sizes.first?.height ?? 0, after = sizes.last?.height ?? 0
 
         var frames = [CGRect](repeating: .zero, count: sizes.count)
         var rows: [Row] = []
-        var y = Self.topMargin
+        var y = before + Self.topMargin
         for (index, page) in sizes.enumerated() {
             let x = (columnWidth - page.width) / 2
             frames[index] = sideways ? CGRect(x: y, y: x, width: page.height, height: page.width)
@@ -57,7 +61,8 @@ nonisolated struct DocumentLayout: Sendable {
 
         self.frames = frames
         self.rows = rows
-        let length = rows.last.map { $0.y + $0.height + Self.bottomMargin } ?? 0
+        span = before...(rows.last.map { $0.y + $0.height + Self.bottomMargin } ?? before)
+        let length = span.upperBound + after
         size = rows.isEmpty ? .zero : sideways ? CGSize(width: length, height: columnWidth)
                                                : CGSize(width: columnWidth, height: length)
     }

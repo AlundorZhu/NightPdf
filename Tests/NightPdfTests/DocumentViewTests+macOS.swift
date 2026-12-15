@@ -117,7 +117,8 @@ struct MacDocumentViewTests {
         #expect(Self.close(view.zoom, fit, 1e-6) && view.autoScales)
         #expect(Self.close(fit, viewport.size.width / 612, 1e-6))
         #expect(view.currentPageIndex == 0)
-        #expect(Self.close(view.mac.clipView.bounds.minY, 0, 0.01), "scrolled to the top")
+        #expect(Self.close(view.mac.clipView.bounds.minY, view.layout.span.lowerBound - viewport.insets.top / fit, 0.01),
+                "at the start, the padding above out of view")
         // The zoom range around the fit (E7).
         #expect(Self.close(view.mac.scrollView.minMagnification, 0.1 * fit, 1e-6))
         #expect(Self.close(view.mac.scrollView.maxMagnification, 12 * fit, 1e-6))
@@ -126,15 +127,15 @@ struct MacDocumentViewTests {
         #expect(Self.close(layer.tiles?.contentsScale ?? 0, view.platformBackingScale * fit * 1.01, 1e-9))
     }
 
-    /// Page 0's layer sits at the top of the flipped content view, framed by
-    /// the layout as it is (y down), and renders the right way up through
-    /// the real scroll view hierarchy.
+    /// Page 0's layer sits below the padding at the top of the flipped
+    /// content view, framed by the layout as it is (y down), and renders the
+    /// right way up through the real scroll view hierarchy.
     @Test func pageLayersAreTopDownInTheRealHierarchy() throws {
         let harness = try Harness(Self.markers, size: CGSize(width: 400, height: 300))
         let view = harness.view
         let layer = try #require(view.livePageLayers[0])
         #expect(layer.superlayer === view.mac.contentView.layer)
-        #expect(layer.frame == view.layout.frames[0] && layer.frame.minY == 6)
+        #expect(layer.frame == view.layout.frames[0] && layer.frame.minY == 106)
         let zoom = view.zoom
         #expect(Self.close(zoom, 2, 1e-6))
 
@@ -346,7 +347,7 @@ struct MacDocumentViewTests {
         try harness.key(119, NSEndFunctionKey)
         #expect(view.currentPageIndex == 8)
         try harness.key(115, NSHomeFunctionKey)
-        #expect(view.currentPageIndex == 0 && Self.close(clip.bounds.minY, 0, 0.01))
+        #expect(view.currentPageIndex == 0 && Self.close(clip.bounds.minY, start, 0.01))
     }
 
     @Test func horizontalLayoutScrollsAlongTheRow() throws {
@@ -359,7 +360,8 @@ struct MacDocumentViewTests {
         #expect(Self.close(view.zoom, fit, 1e-6) && Self.close(fit, min(area.width / 612, area.height / 792), 1e-6))
         let clip = view.mac.clipView
         let start = clip.bounds.minX, top = clip.bounds.minY
-        #expect(view.currentPageIndex == 0 && Self.close(start, -viewport.insets.left / fit, 0.01))
+        #expect(view.currentPageIndex == 0
+                && Self.close(start, view.layout.span.lowerBound - viewport.insets.left / fit, 0.01))
 
         for (wheel, count) in [(-100, 1), (-400, 100), (400, 100)] as [(Int32, Int)] {
             let before = clip.bounds.minX
@@ -375,8 +377,10 @@ struct MacDocumentViewTests {
                 #expect(view.currentPageIndex == (wheel < 0 ? 8 : 0), "at the end: page \(view.currentPageIndex + 1)")
             }
         }
-        #expect(Self.close(clip.bounds.minX, start, 0.01))
+        #expect(Self.close(clip.bounds.minX, -viewport.insets.left / fit, 0.01), "the padding's start")
 
+        try harness.key(115, NSHomeFunctionKey)
+        #expect(Self.close(clip.bounds.minX, start, 0.01))
         try harness.key(121, NSPageDownFunctionKey)
         let width = try harness.viewport.unobscured.width
         #expect(Self.close(clip.bounds.minX - start, width - 40 / fit, 0.01), "page down: a screen less a line")
