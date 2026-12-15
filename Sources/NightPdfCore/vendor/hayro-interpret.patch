@@ -1,0 +1,85 @@
+Sources/NightPdfCore/vendor/hayro-interpret = hayro-interpret 0.10.0 from crates.io plus this patch: a print mode
+(InterpreterSettings::print) that draws the annotations with the Print flag, NoView ones
+included, instead of those shown on screen; nightpdf-core uses it for Output::Print tiles. And
+RasterImage::bits_per_component, which hayro's night-mode image coverage reads.
+Apply to a pristine hayro-interpret-0.10.0 with `patch -p1`.
+
+diff -ru a/src/interpret/mod.rs b/src/interpret/mod.rs
+--- a/src/interpret/mod.rs	2006-07-23 18:21:28
++++ b/src/interpret/mod.rs	2026-12-12 16:20:04
+@@ -29,6 +29,7 @@
+ pub(crate) mod text;
+ 
+ const ANNOTATION_HIDDEN: u32 = 1 << 1;
++const ANNOTATION_PRINT: u32 = 1 << 2;
+ const ANNOTATION_NO_VIEW: u32 = 1 << 5;
+ 
+ pub use state::ActiveTransferFunction;
+@@ -48,6 +49,9 @@
+     pub warning_sink: WarningSinkFn,
+     /// Which parts of a page should be rendered.
+     pub render_content: RenderContent,
++    /// Draw the annotations as printed: those with the Print flag, whether
++    /// or not they show on screen (NoView), instead of those shown on screen.
++    pub print: bool,
+ }
+ 
+ impl Default for InterpreterSettings {
+@@ -66,6 +70,7 @@
+             cmap_resolver: Arc::new(|_| None),
+             warning_sink: Arc::new(|_| {}),
+             render_content: RenderContent::all(),
++            print: false,
+         }
+     }
+ }
+@@ -123,7 +128,12 @@
+ ) {
+     let flags = annot.get::<u32>(F).unwrap_or(0);
+ 
+-    if flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0 {
++    let skipped = if context.settings.print {
++        flags & ANNOTATION_HIDDEN != 0 || flags & ANNOTATION_PRINT == 0
++    } else {
++        flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0
++    };
++    if skipped {
+         return;
+     }
+ 
+diff -ru a/src/types.rs b/src/types.rs
+--- a/src/types.rs	2006-07-23 18:21:28
++++ b/src/types.rs	2026-12-13 11:22:14
+@@ -4,7 +4,9 @@
+ use crate::util::hash128;
+ use crate::x_object::ImageXObject;
+ use crate::x_object::soft_mask::SoftMask;
++use hayro_syntax::Filter;
+ use hayro_syntax::object::Stream;
++use hayro_syntax::object::dict::keys::{BITS_PER_COMPONENT, BPC};
+ use kurbo::{Affine, BezPath, Cap, Join};
+ use smallvec::{SmallVec, smallvec};
+ 
+@@ -82,6 +84,22 @@
+     /// Return the underlying image stream.
+     pub fn stream(&self) -> &Stream<'_> {
+         self.0.stream()
++    }
++
++    /// Bits per component as the image dictionary gives them. Without the entry: 1 for the
++    /// bilevel filters (CCITTFaxDecode, JBIG2Decode), else 8 (JPXDecode keeps it in the codestream).
++    pub fn bits_per_component(&self) -> u8 {
++        let stream = self.0.stream();
++        let dict = stream.dict();
++        dict.get::<u8>(BPC)
++            .or_else(|| dict.get::<u8>(BITS_PER_COMPONENT))
++            .unwrap_or_else(|| {
++                let bilevel = stream
++                    .filters()
++                    .iter()
++                    .any(|f| matches!(f, Filter::CcittFaxDecode | Filter::Jbig2Decode));
++                if bilevel { 1 } else { 8 }
++            })
+     }
+ 
+     // Hidden: clients should use the dimensions of the decoded data.

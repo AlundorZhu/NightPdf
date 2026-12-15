@@ -1,5 +1,5 @@
 #!/bin/bash
-# Xcode "Build Rust core" phase of the NightPdfCore target. Builds rust/nightpdf-core
+# Xcode "Build Rust core" phase of the NightPdfCore target. Builds Sources/NightPdfCore/nightpdf-core
 # for the platform and architectures being built, then writes the UniFFI Swift
 # bindings for it:
 #   $BUILT_PRODUCTS_DIR/libnightpdf_core.a           the (fat) Rust library; the app links it
@@ -13,12 +13,12 @@
 # Rust is always optimized: Xcode Debug uses the `xcode-debug` profile
 # (opt-level 3, no LTO, incremental), Release uses `release` (fat LTO).
 # Set NIGHTPDF_CARGO_TARGET_DIR (build setting or environment) to move cargo's
-# output; the default is rust/target, shared by all Xcode builds and previews.
+# output; the default is Sources/NightPdfCore/target, shared by all Xcode builds and previews.
 # NIGHTPDF_RUST_PROFILE overrides the cargo profile (for size or speed experiments).
 
 set -euo pipefail
 
-rust_dir="$PROJECT_DIR/rust"
+rust_dir="$PROJECT_DIR/Sources/NightPdfCore"
 target_dir="${NIGHTPDF_CARGO_TARGET_DIR:-$rust_dir/target}"
 out_lib="$BUILT_PRODUCTS_DIR/libnightpdf_core.a"
 out_swift="$DERIVED_FILE_DIR/NightPdfCore.swift"
@@ -51,7 +51,7 @@ done
 cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 search_path="$cargo_home/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 if ! PATH="$search_path" command -v cargo >/dev/null; then
-    echo "error: cargo not found. Install Rust from https://rustup.rs (rust/rust-toolchain.toml picks the version)."
+    echo "error: cargo not found. Install Rust from https://rustup.rs (Sources/NightPdfCore/rust-toolchain.toml picks the version)."
     exit 1
 fi
 base_env=(HOME="$HOME" PATH="$search_path" TMPDIR="${TMPDIR:-/tmp}" DEVELOPER_DIR="$DEVELOPER_DIR" CARGO_HOME="$cargo_home")
@@ -101,7 +101,7 @@ fi
 install_if_changed "$out_lib.staged" "$out_lib"
 
 # Library mode: the generator reads the API from the library's UniFFI metadata
-# (every slice has the same) and rust/nightpdf-core/uniffi.toml. Every exported
+# (every slice has the same) and Sources/NightPdfCore/nightpdf-core/uniffi.toml. Every exported
 # type is in nightpdf-core, so cargo metadata needn't resolve dependencies.
 generated="$DERIVED_FILE_DIR/uniffi"
 rm -rf "$generated"

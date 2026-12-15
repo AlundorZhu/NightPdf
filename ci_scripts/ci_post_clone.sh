@@ -1,6 +1,6 @@
 #!/bin/sh
 # Xcode Cloud runs this after cloning. It installs Rust, which the "Build Rust
-# core" phase needs. rust/rust-toolchain.toml pins the compiler version and the
+# core" phase needs. Sources/NightPdfCore/rust-toolchain.toml pins the compiler version and the
 # Apple targets; rustup installs exactly those.
 set -eu
 
@@ -13,7 +13,7 @@ if [ ! -x "$cargo_home/bin/rustup" ]; then
 fi
 export PATH="$cargo_home/bin:$PATH"
 
-cd "$repo/rust"
+cd "$repo/Sources/NightPdfCore"
 rustup toolchain install
 rustup show active-toolchain
 cargo fetch --locked
