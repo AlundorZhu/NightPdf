@@ -80,18 +80,13 @@ nonisolated struct Viewport: Sendable {
     }
 
     /// `origin` moved into the scroll range. A document narrower than the
-    /// unobscured width is centred in it.
+    /// unobscured width may sit anywhere from flush left to flush right in it
+    /// (continuous); a page of the paged layout (`.single`) is centred in it.
     func clamped(_ origin: CGPoint) -> CGPoint {
-        let available = size.width - insets.left - insets.right
-        let contentWidth = layout.size.width * zoom
-        let x: CGFloat
-        if contentWidth <= available {
-            x = -(insets.left + (available - contentWidth) / 2) / zoom
-        } else {
-            let low = -insets.left / zoom
-            let high = layout.size.width - size.width / zoom + insets.right / zoom
-            x = min(max(origin.x, low), max(low, high))
-        }
+        let low = -insets.left / zoom
+        let high = layout.size.width - size.width / zoom + insets.right / zoom
+        let x = layout.mode == .single && high < low ? (low + high) / 2
+                                                     : min(max(origin.x, min(low, high)), max(low, high))
         return CGPoint(x: x, y: min(max(origin.y, yRange.lowerBound), yRange.upperBound))
     }
 

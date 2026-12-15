@@ -28,7 +28,7 @@ final class PagedContainer: UIScrollView {
         for cell in cells {
             cell.delegate = delegate
             cell.scrollsToTop = false
-            cell.centresVertically = true
+            cell.centresPage = true
             addSubview(cell)
         }
     }

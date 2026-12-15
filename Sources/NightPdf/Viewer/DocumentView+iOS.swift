@@ -618,13 +618,14 @@ extension DocumentView {
 
 /// A scroll view zooming one content view whose bounds are a layout's size
 /// in document points, so the zoom is screen points per document point.
-/// Content smaller than the unobscured area is centred in it.
+/// Content narrower than the unobscured area may sit anywhere across it
+/// (the continuous layout); paged cells centre it.
 class ZoomingScrollView: UIScrollView {
     let contentView = UIView()
     /// What the safe area and the bars cover along each edge.
     var obscured: UIEdgeInsets = .zero
-    /// Paged cells centre the page vertically as well.
-    var centresVertically = false
+    /// Paged cells centre a page smaller than the unobscured area both ways.
+    var centresPage = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -665,11 +666,13 @@ class ZoomingScrollView: UIScrollView {
         updateInsets()
     }
 
-    /// The obscured edges plus the centring of small content.
+    /// The obscured edges plus room to move narrow content from side to
+    /// side (continuous), or the centring of a small page (paged cells).
     func updateInsets() {
         let content = contentView.frame.size
-        let dx = max(0, (bounds.width - obscured.left - obscured.right - content.width) / 2)
-        let dy = centresVertically ? max(0, (bounds.height - obscured.top - obscured.bottom - content.height) / 2) : 0
+        let slack = max(0, bounds.width - obscured.left - obscured.right - content.width)
+        let dx = centresPage ? slack / 2 : slack
+        let dy = centresPage ? max(0, (bounds.height - obscured.top - obscured.bottom - content.height) / 2) : 0
         let inset = UIEdgeInsets(top: obscured.top + dy, left: obscured.left + dx,
                                  bottom: obscured.bottom + dy, right: obscured.right + dx)
         if contentInset != inset { contentInset = inset }

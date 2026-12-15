@@ -95,11 +95,13 @@ final class DocumentScrollView: NSScrollView {
     }
 }
 
-/// Centres pages narrower than the window (and in the paged layout a page
-/// that fits its height, leaving the layout's margins out), where AppKit
-/// would pin them to the top-left.
+/// Lets pages narrower than the window sit anywhere from its left side to
+/// its right in the continuous layout (the range `Viewport.clamped`
+/// allows), and in the paged layout centres a page that fits the window's
+/// width or height (leaving the layout's margins out), where AppKit would
+/// pin them to the top-left.
 final class CenteringClipView: NSClipView {
-    var centersVertically = false
+    var centersPage = false
 
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
@@ -110,14 +112,17 @@ final class CenteringClipView: NSClipView {
         let zoom = frame.width / rect.width
         let insets = enclosingScrollView?.contentInsets ?? NSEdgeInsetsZero
         let width = rect.width - (insets.left + insets.right) / zoom
+        let slack = width - document.frame.width
         // At the fit the document is as wide as the view, give or take
         // rounding, which mustn't leave it a sliver to scroll sideways.
-        if document.frame.width <= width + 0.5 / zoom {
-            rect.origin.x = -insets.left / zoom - (width - document.frame.width) / 2
+        if slack >= -0.5 / zoom {
+            let centre = -insets.left / zoom - slack / 2
+            let reach = !centersPage && slack > 0.5 / zoom ? slack / 2 : 0
+            rect.origin.x = min(max(proposedBounds.origin.x, centre - reach), centre + reach)
         }
         let height = rect.height - (insets.top + insets.bottom) / zoom
         let page = document.frame.height - DocumentLayout.topMargin - DocumentLayout.bottomMargin
-        if centersVertically, page <= height + 0.5 / zoom {
+        if centersPage, page <= height + 0.5 / zoom {
             rect.origin.y = DocumentLayout.topMargin + page / 2 - height / 2 - insets.top / zoom
         }
         return rect
@@ -322,7 +327,7 @@ extension DocumentView {
     /// `layout` (or `layoutMode`) changed: the next layout pass resizes the
     /// content and applies it.
     func platformLayoutChanged() {
-        mac.clipView.centersVertically = layoutMode == .paged
+        mac.clipView.centersPage = layoutMode == .paged
         mac.scrollView.needsLayout = true
     }
 

@@ -190,6 +190,31 @@ struct MacDocumentViewTests {
         for _ in 0..<40 { view.zoomOut() }
         let lowest = 0.1 * (try harness.fit())
         #expect(Self.close(view.zoom, lowest, 1e-6), "clamped to the range")
+
+        let clip = view.mac.clipView
+        let viewport = try harness.viewport
+        let least = viewport.clamped(CGPoint(x: -CGFloat.greatestFiniteMagnitude, y: viewport.origin.y)).x
+        let most = viewport.clamped(CGPoint(x: CGFloat.greatestFiniteMagnitude, y: viewport.origin.y)).x
+        let centred = clip.bounds.minX
+        #expect(least < centred - 1 && centred + 1 < most, "room to move either way: \(least) \(centred) \(most)")
+        for (wheel, count) in [(-100, 1), (-400, 100), (400, 100), (-100, 1)] as [(Int32, Int)] {
+            let before = clip.bounds.minX
+            for _ in 0..<count {
+                let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0,
+                                                 wheel2: wheel, wheel3: 0))
+                view.mac.scrollView.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+            }
+            let x = clip.bounds.minX
+            #expect(wheel < 0 ? x > before : x < before, "moved sideways by \(wheel) × \(count): \(before) → \(x)")
+            #expect(x >= least - 0.01 && x <= most + 0.01, "within \(least)...\(most): \(x)")
+            if count > 1 {
+                #expect(Self.close(x, wheel < 0 ? most : least, 0.01), "pushed to the side: \(x)")
+            }
+        }
+        let placed = clip.bounds.minX
+        #expect(!Self.close(placed, centred, 1), "off centre")
+        harness.layOut()
+        #expect(Self.close(clip.bounds.minX, placed, 0.01), "a layout pass keeps it where it was put")
     }
 
     @Test func jumpsAndRestoresBeforeTheFirstLayoutWait() throws {

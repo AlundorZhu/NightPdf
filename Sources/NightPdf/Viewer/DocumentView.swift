@@ -193,13 +193,8 @@ final class DocumentView: PlatformView {
     /// Link hits reach this far around a link, in page points.
     static let linkSlop: CGFloat = 4
     static let zoomStep: CGFloat = 1.25
-    /// Zoom range relative to the fit (Mac zooms out further: several pages
-    /// side by side on a large window).
-    #if os(macOS)
+    /// Zoom range relative to the fit.
     static let minimumZoomFactor: CGFloat = 0.1
-    #else
-    static let minimumZoomFactor: CGFloat = 1
-    #endif
     static let maximumZoomFactor: CGFloat = 12
     static let schemesToOpen: Set<String> = ["http", "https", "mailto", "tel"]
 

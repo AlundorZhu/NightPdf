@@ -123,12 +123,16 @@ nonisolated struct ViewportTests {
         #expect(viewport.clamped(CGPoint(x: 0, y: 1e9)).y == end.y)
     }
 
-    @Test func clampingCentresANarrowDocument() {
-        // Mac zoomed out: the document is narrower than the view.
+    @Test func clampingKeepsANarrowDocumentBetweenTheSidesAndCentresAPage() {
+        // Zoomed out: the document is narrower than the view.
         let viewport = Self.viewport(.continuous, zoom: 0.25, size: CGSize(width: 800, height: 600))
         let width = viewport.layout.size.width   // the widest page as shown: 792
-        let x = viewport.clamped(CGPoint(x: 500, y: 0)).x
-        #expect(abs((-x * 0.25) - (800 - width * 0.25) / 2) < 1e-9)
+        #expect(viewport.clamped(CGPoint(x: 500, y: 0)).x == 0)
+        #expect(abs(viewport.clamped(CGPoint(x: -1e9, y: 0)).x - (width - 800 / 0.25)) < 1e-9)
+        #expect(viewport.clamped(CGPoint(x: -1000, y: 0)).x == -1000)
+        let single = Self.viewport(.single, pages: [Self.pages[0]], zoom: 0.25, size: CGSize(width: 800, height: 600))
+        let x = single.clamped(CGPoint(x: 500, y: 0)).x
+        #expect(abs((-x * 0.25) - (800 - single.layout.size.width * 0.25) / 2) < 1e-9)
         // At the fit, the document fills the width exactly.
         let fit = Self.viewport(.continuous, zoom: 393 / width)
         #expect(abs(fit.clamped(CGPoint(x: 30, y: 0)).x) < 1e-9)
