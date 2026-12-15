@@ -347,7 +347,6 @@ extension DocumentView: UIScrollViewDelegate {
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         userDidInteract()
-        guard layoutMode == .horizontal else { return true }
         scrollToStart()
         return false
     }
@@ -447,12 +446,12 @@ extension DocumentView {
     @objc private func scrollLeft() { scrollByKey(dx: -Self.keyboardLineStep, dy: 0) }
     @objc private func scrollRight() { scrollByKey(dx: Self.keyboardLineStep, dy: 0) }
     @objc private func scrollToStart() {
-        let start = layout.column(CGPoint(x: 0, y: -CGFloat.greatestFiniteMagnitude))
-        scrollByKey(dx: start.x, dy: start.y)
+        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        scrollByKey(to: CGPoint(x: viewport.start.x * viewport.zoom, y: viewport.start.y * viewport.zoom))
     }
     @objc private func scrollToEnd() {
-        let end = layout.column(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude))
-        scrollByKey(dx: end.x, dy: end.y)
+        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        scrollByKey(to: CGPoint(x: viewport.end.x * viewport.zoom, y: viewport.end.y * viewport.zoom))
     }
 
     /// Scrolls by a key, on from where the scroll an earlier key started is
@@ -467,7 +466,12 @@ extension DocumentView {
                <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
             step = CGPoint(x: dy, y: 0)
         }
-        let target = scrollView.clampedOffset(CGPoint(x: base.x + step.x, y: base.y + step.y))
+        scrollByKey(to: CGPoint(x: base.x + step.x, y: base.y + step.y))
+    }
+
+    private func scrollByKey(to offset: CGPoint) {
+        let scrollView = ios.scrollView
+        let target = scrollView.clampedOffset(offset)
         guard target != scrollView.contentOffset else { return }
         userDidInteract()
         scrollView.setContentOffset(target, animated: true)

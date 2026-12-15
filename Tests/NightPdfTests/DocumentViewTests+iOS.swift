@@ -97,13 +97,14 @@ struct DocumentViewTests {
         #expect(view.autoScales)
         #expect(view.currentPageIndex == 0)
         // The page's top edge on the reading line, unless that would bring the
-        // document down past the top bar (a small zoom: the gap above the page
-        // is shorter on screen than the reading margin).
+        // padding above the page's margin down past the top bar (a small zoom:
+        // the margin is shorter on screen than the reading margin).
         #expect(view.readingDestination?.pageIndex == 0)
         let scrollView = view.ios.scrollView
         let readingLineOffset = view.layout.frames[0].minY * view.zoom - scrollView.contentInset.top - Viewport.readingMargin
-        #expect(abs(scrollView.contentOffset.y - max(readingLineOffset, -scrollView.contentInset.top)) < 0.5,
-                "\(scrollView.contentOffset.y) vs \(readingLineOffset), top \(-scrollView.contentInset.top)")
+        let start = view.layout.span.lowerBound * view.zoom - scrollView.contentInset.top
+        #expect(abs(scrollView.contentOffset.y - max(readingLineOffset, start)) < 0.5,
+                "\(scrollView.contentOffset.y) vs \(readingLineOffset), start \(start)")
         #expect(scrollView.minimumZoomScale <= host.fit + 1e-6 && scrollView.maximumZoomScale >= 12 * host.fit - 1e-6)
     }
 
@@ -263,7 +264,9 @@ struct DocumentViewTests {
             _ = view.perform(command.action)
         }
         let top = scrollView.contentOffset.y
-        let bottom = scrollView.clampedOffset(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y
+        let bottom = view.layout.span.upperBound * view.zoom - scrollView.bounds.height + scrollView.contentInset.bottom
+        #expect(scrollView.clampedOffset(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y > bottom + 100,
+                "room to scroll on past the end")
         try press(UIKeyCommand.inputDownArrow)
         try press(UIKeyCommand.inputDownArrow)
         #expect(abs((view.ios.keyScrollTarget?.y ?? .nan) - (top + 2 * DocumentView.keyboardLineStep)) < 0.5,
