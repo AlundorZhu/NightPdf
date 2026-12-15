@@ -3,7 +3,7 @@
 //  NightPdfUITests
 //
 //  Run with scripts/run-perf-tests.sh, which builds Release and seeds
-//  TestAssets/large.pdf (1,500 pages) along with the other test PDFs.
+//  Tests/Assets/large.pdf (1,500 pages) along with the other test PDFs.
 //
 //  The tests find the reader's controls by accessibility identifier and time
 //  themselves with the app's signposts (Support/Signposts.swift). The

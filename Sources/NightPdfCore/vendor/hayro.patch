@@ -1,4 +1,4 @@
-rust/vendor/hayro = hayro 0.10.0 from crates.io plus this patch: optional emboldening of filled
+Sources/NightPdfCore/vendor/hayro = hayro 0.10.0 from crates.io plus this patch: optional emboldening of filled
 outline glyphs (RenderSettings::embolden, src/embolden.rs), used by nightpdf-core's
 NPC_RENDER_EMBOLDEN on the Mac, a count of the glyph cache's bytes
 (RenderCache::glyph_cache_bytes), which nightpdf-core's workers hold to GLYPH_BUDGET, and

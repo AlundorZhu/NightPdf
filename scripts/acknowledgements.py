@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Writes NightPdf/Acknowledgements.txt: every crate linked into the app (rust/nightpdf-core
+"""Writes Sources/NightPdf/Acknowledgements.txt: every crate linked into the app (Sources/NightPdfCore/nightpdf-core
 and its normal dependencies on the Apple targets; proc-macros run at build time only), with its
 licence, its source, and the text of the licence it is used under, from Cargo's metadata and the
 licence files each crate ships.
 
-    python3 scripts/acknowledgements.py > NightPdf/Acknowledgements.txt
+    python3 scripts/acknowledgements.py > Sources/NightPdf/Acknowledgements.txt
 
-Run it again whenever rust/Cargo.lock changes.
+Run it again whenever Sources/NightPdfCore/Cargo.lock changes.
 """
 
 import json
@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-RUST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rust")
+RUST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Sources", "NightPdfCore")
 TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim"]
 # Of a crate's "A OR B" licences, the first of these it offers is the one it is used under.
 PREFERRED = ["MIT", "BSD-3-Clause", "Zlib", "Apache-2.0", "Unicode-3.0", "MPL-2.0"]
@@ -90,7 +90,7 @@ def main():
     without_files = []
     lines = [
         "NightPdf includes the following open-source software, unmodified unless marked \"changed\":",
-        "the changes are in rust/vendor/<name>.patch of NightPdf's source.",
+        "the changes are in Sources/NightPdfCore/vendor/<name>.patch of NightPdf's source.",
         "",
     ]
     for p in packages:

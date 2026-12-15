@@ -1,5 +1,5 @@
 NightPdf includes the following open-source software, unmodified unless marked "changed":
-the changes are in rust/vendor/<name>.patch of NightPdf's source.
+the changes are in Sources/NightPdfCore/vendor/<name>.patch of NightPdf's source.
 
 ab_glyph_rasterizer 0.1.10: Apache-2.0. Source: https://github.com/alexheretic/ab-glyph
 adler2 2.0.1: 0BSD OR MIT OR Apache-2.0, used under MIT. Source: https://github.com/oyvindln/adler2

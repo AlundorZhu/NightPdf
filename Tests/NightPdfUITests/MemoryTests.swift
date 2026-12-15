@@ -23,7 +23,7 @@ import UIKit
 import XCTest
 
 /// The budgets for this device's screen, in MB, per scenario, the same as
-/// the hosted tests' (NightPdfTests/MemoryTests.swift has the reasoning) on
+/// the hosted tests' (Tests/NightPdfTests/MemoryTests.swift has the reasoning) on
 /// top of the app's own `base`:
 /// - `tiles`: the whole 1024 px tiles covering the screen, (columns + 1) ×
 ///   (rows + 1), each kept once, at most 1.2 × the screen's density at rest.

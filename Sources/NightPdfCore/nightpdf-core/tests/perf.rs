@@ -121,7 +121,7 @@ fn open_and_outline_of_a_book_with_20000_named_destinations() {
 
 #[test]
 fn open_large_pdf() {
-    let bytes = std::fs::read(assets().join("large.pdf")).expect("TestAssets/large.pdf");
+    let bytes = std::fs::read(assets().join("large.pdf")).expect("Tests/Assets/large.pdf");
     let mut times = Vec::new();
     for _ in 0..5 {
         let copy = bytes.clone();

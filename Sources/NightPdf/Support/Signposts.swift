@@ -5,7 +5,7 @@
 
 import os
 
-/// Intervals for Instruments and the performance tests (NightPdfUITests/PerformanceTests).
+/// Intervals for Instruments and the performance tests (Tests/NightPdfUITests/PerformanceTests).
 ///
 /// - "Open Document": from reading the file until the first tile or thumbnail
 ///   is rendered. Within it, "Load Document" (parsing, with the outline and its

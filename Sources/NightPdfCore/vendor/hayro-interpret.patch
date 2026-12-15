@@ -1,4 +1,4 @@
-rust/vendor/hayro-interpret = hayro-interpret 0.10.0 from crates.io plus this patch: a print mode
+Sources/NightPdfCore/vendor/hayro-interpret = hayro-interpret 0.10.0 from crates.io plus this patch: a print mode
 (InterpreterSettings::print) that draws the annotations with the Print flag, NoView ones
 included, instead of those shown on screen; nightpdf-core uses it for Output::Print tiles. And
 RasterImage::bits_per_component, which hayro's night-mode image coverage reads.

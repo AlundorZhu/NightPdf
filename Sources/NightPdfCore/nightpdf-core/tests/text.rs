@@ -270,7 +270,7 @@ fn rotated_text_gives_rotated_quads() {
 #[ignore]
 fn large_pdf_equals_its_golden_text() {
     let dir = std::env::var("NIGHTPDF_LARGE_GOLDEN").expect("set NIGHTPDF_LARGE_GOLDEN to the golden directory");
-    let doc = open(std::fs::read(assets().join("large.pdf")).expect("TestAssets/large.pdf")).unwrap();
+    let doc = open(std::fs::read(assets().join("large.pdf")).expect("Tests/Assets/large.pdf")).unwrap();
     let w = doc.worker();
     let mut checked = 0;
     for page in 0..200u32.min(doc.page_count()) {

@@ -12,7 +12,7 @@
 #   written to the test runner's tmp folder on the device and copied back afterwards.
 # Env: ONLY=<test identifiers> runs just those (space-separated); CONFIG=Release builds Release.
 #      DERIVED=<dir> moves DerivedData (default build/DerivedData).
-#      EDGE_PDF=<file> is seeded as "Edge Cases.pdf" (default TestAssets/edge-cases.pdf).
+#      EDGE_PDF=<file> is seeded as "Edge Cases.pdf" (default Tests/Assets/edge-cases.pdf).
 #      UI_ARGS="<args>" are appended to the app's launch arguments (space-separated).
 #      NIGHTPDF_CARGO_TARGET_DIR, when set, is passed to xcodebuild for the Rust build.
 # The performance and memory-scenario tests are skipped unless ONLY selects them (see
@@ -34,7 +34,7 @@ cd "$(dirname "$0")/.."
 
 CONFIG="${CONFIG:-Debug}"
 DERIVED="${DERIVED:-build/DerivedData}"
-EDGE_PDF="${EDGE_PDF:-TestAssets/edge-cases.pdf}"
+EDGE_PDF="${EDGE_PDF:-Tests/Assets/edge-cases.pdf}"
 SETTINGS=()
 [[ -n "${NIGHTPDF_CARGO_TARGET_DIR:-}" ]] && SETTINGS=(NIGHTPDF_CARGO_TARGET_DIR="$NIGHTPDF_CARGO_TARGET_DIR")
 # The plan also builds the unit tests, whose @testable import needs a testable app in Release too.
@@ -43,7 +43,7 @@ export TEST_RUNNER_NIGHTPDF_EXTRA_ARGS="${UI_ARGS:-}"
 if [[ -n "${ONLY:-}" ]]; then SELECT=(); for TEST in ${=ONLY}; do SELECT+=(-only-testing:"$TEST"); done
 else SELECT=(-skip-testing:NightPdfUITests/PerformanceTests -skip-testing:NightPdfUITests/MemoryScenarioTests); fi
 
-[[ -f TestAssets/large.pdf ]] || swift TestAssets/tools/make-large-pdf.swift
+[[ -f Tests/Assets/large.pdf ]] || swift Tests/Assets/tools/make-large-pdf.swift
 
 udid() { xcrun simctl list devices available | grep -F "$1 (" | tail -1 | grep -oE '[0-9A-F-]{36}'; }
 
@@ -63,9 +63,9 @@ seed() {
     xcrun simctl install "$1" "$DERIVED/Build/Products/$CONFIG-iphonesimulator/NightPdf.app"
     local docs="$(xcrun simctl get_app_container "$1" com.alundor.NightPdf data)/Documents"
     mkdir -p "$docs"
-    cp TestAssets/sample.pdf "$docs/Sample Paper.pdf"
+    cp Tests/Assets/sample.pdf "$docs/Sample Paper.pdf"
     cp "$EDGE_PDF" "$docs/Edge Cases.pdf"
-    cp TestAssets/large.pdf "$docs/Large.pdf"
+    cp Tests/Assets/large.pdf "$docs/Large.pdf"
 }
 
 # Runs the built tests on a simulator, with screenshots in $2 when given.
@@ -85,7 +85,7 @@ if [[ $DEVICE == device ]]; then
         -destination "id=$PHYSICAL" -derivedDataPath "$DERIVED" "${SETTINGS[@]}" build-for-testing -quiet
     xcrun devicectl device install app --device "$PHYSICAL" "$DERIVED/Build/Products/$CONFIG-iphoneos/NightPdf.app" \
         >/dev/null
-    for SOURCE NAME in TestAssets/sample.pdf "Sample Paper.pdf" "$EDGE_PDF" "Edge Cases.pdf" TestAssets/large.pdf Large.pdf; do
+    for SOURCE NAME in Tests/Assets/sample.pdf "Sample Paper.pdf" "$EDGE_PDF" "Edge Cases.pdf" Tests/Assets/large.pdf Large.pdf; do
         xcrun devicectl device copy to --device "$PHYSICAL" --domain-type appDataContainer \
             --domain-identifier com.alundor.NightPdf --source "$SOURCE" --destination "Documents/$NAME" >/dev/null
     done

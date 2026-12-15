@@ -91,7 +91,7 @@ pub fn ready_now<F: Future + Unpin>(future: &mut F) -> Option<F::Output> {
 }
 
 pub fn sample() -> Vec<u8> {
-    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../TestAssets/sample.pdf")).expect("TestAssets/sample.pdf")
+    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Tests/Assets/sample.pdf")).expect("Tests/Assets/sample.pdf")
 }
 
 pub fn fixture(name: &str) -> Vec<u8> {

@@ -242,7 +242,7 @@ struct WindowLifetimeMemoryTests {
     }
 
     static let largePDF = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TestAssets/large.pdf")
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Assets/large.pdf")
 
     /// sample.pdf and large.pdf in turn, `count` windows, each read, zoomed
     /// and closed; above the reading before the first.

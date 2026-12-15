@@ -110,12 +110,28 @@
 		8A21F5B8307C9A1B0007454A = {
 			isa = PBXGroup;
 			children = (
-				8A21F5C3307C9A1B0007454A /* NightPdf */,
-				AA000000000000000000000D /* NightPdfCore.swift */,
-				8A21F612307C9A1C0007454A /* NightPdfTests */,
-				8A21F5F2307C9A1C0007454A /* NightPdfUITests */,
+				AB0000000000000000000001 /* Sources */,
+				AB0000000000000000000002 /* Tests */,
 				8A21F5C2307C9A1B0007454A /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		AB0000000000000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				8A21F5C3307C9A1B0007454A /* NightPdf */,
+				AA000000000000000000000D /* NightPdfCore.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		AB0000000000000000000002 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				8A21F612307C9A1C0007454A /* NightPdfTests */,
+				8A21F5F2307C9A1C0007454A /* NightPdfUITests */,
+			);
+			path = Tests;
 			sourceTree = "<group>";
 		};
 		8A21F5C2307C9A1B0007454A /* Products */ = {
@@ -509,7 +525,7 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = NightPdf/Info.plist;
+				INFOPLIST_FILE = Sources/NightPdf/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = NightPdf;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
@@ -564,7 +580,7 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = NightPdf/Info.plist;
+				INFOPLIST_FILE = Sources/NightPdf/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = NightPdf;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";

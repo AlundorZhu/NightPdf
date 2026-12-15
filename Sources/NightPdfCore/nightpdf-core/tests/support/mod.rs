@@ -20,11 +20,11 @@ pub use nightpdf_core::testing::{
 };
 
 pub fn assets() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../TestAssets"))
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Tests/Assets"))
 }
 
 pub fn sample() -> Vec<u8> {
-    std::fs::read(assets().join("sample.pdf")).expect("TestAssets/sample.pdf")
+    std::fs::read(assets().join("sample.pdf")).expect("Tests/Assets/sample.pdf")
 }
 
 pub fn fixture(name: &str) -> Vec<u8> {

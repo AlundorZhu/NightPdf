@@ -1,6 +1,6 @@
-// Generates TestAssets/large.pdf: 1,500 text-heavy pages with a three-level outline,
+// Generates Tests/Assets/large.pdf: 1,500 text-heavy pages with a three-level outline,
 // for the performance tests. Not committed; scripts/run-ui-tests.sh builds it when missing.
-// Run from the repo root: swift TestAssets/tools/make-large-pdf.swift
+// Run from the repo root: swift Tests/Assets/tools/make-large-pdf.swift
 
 import CoreGraphics
 import CoreText
@@ -8,7 +8,7 @@ import Foundation
 
 let pageCount = 1500
 let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792)
-let url = URL(fileURLWithPath: "TestAssets/large.pdf")
+let url = URL(fileURLWithPath: "Tests/Assets/large.pdf")
 let words = "night reader page document render outline figure section table chapter result method"
     .split(separator: " ")
 

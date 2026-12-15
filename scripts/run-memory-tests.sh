@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Runs the memory budgets against a Release build: the hosted suites (NightPdfTests/MemoryTests*.swift,
-# the document view in the test host) and the scenarios on the real app (NightPdfUITests/MemoryTests.swift).
+# Runs the memory budgets against a Release build: the hosted suites (Tests/NightPdfTests/MemoryTests*.swift,
+# the document view in the test host) and the scenarios on the real app (Tests/NightPdfUITests/MemoryTests.swift).
 # Usage: scripts/run-memory-tests.sh [simulator name | all]   hosted iOS suite + app scenarios
 #        scripts/run-memory-tests.sh device <device id>        the same on a connected iPhone or iPad
 #        scripts/run-memory-tests.sh mac                       hosted Mac suite, one test host per test
