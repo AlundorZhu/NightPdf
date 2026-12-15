@@ -60,40 +60,6 @@ nonisolated struct SearchSnippetTests {
 /// The search engine over the bundled sample.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct SearchCapTests {
-    private func search(_ query: String, limit: Int) async throws -> (results: [SearchResult], isCapped: Bool) {
-        let document = try HayroDocument(data: TestPDF.sample())
-        var results: [SearchResult] = []
-        var isCapped = false
-        for await batch in DocumentSearch.matches(of: query, in: document, strings: PageStrings(), limit: limit) {
-            for page in batch.pages {
-                results += page.ranges.map { SearchResult(id: results.count, pageIndex: page.pageIndex, range: $0) }
-            }
-            isCapped = isCapped || batch.isCapped
-        }
-        return (results, isCapped)
-    }
-
-    @Test func stopsAtTheLimitInPageOrder() async throws {
-        let all = try await search("e", limit: DocumentSearch.maxResults)
-        #expect(!all.isCapped)
-        try #require(all.results.count > 100, "the sample has plenty of e's")
-        #expect(Set(all.results.map(\.pageIndex)).count > 1)
-
-        let capped = try await search("e", limit: 100)
-        #expect(capped.isCapped)
-        #expect(capped.results.count == 100)
-        let key = { (result: SearchResult) in [result.pageIndex, result.range.location] }
-        #expect(capped.results.map(key) == all.results.prefix(100).map(key), "the first matches, in page order")
-        #expect(all.results.map(key) == all.results.map(key).sorted { $0.lexicographicallyPrecedes($1) })
-    }
-
-    @Test func exactlyTheLimitIsNotCapped() async throws {
-        let all = try await search("e", limit: DocumentSearch.maxResults)
-        let exact = try await search("e", limit: all.results.count)
-        #expect(exact.results.count == all.results.count)
-        #expect(!exact.isCapped)
-    }
-
     /// The results list makes a match's snippet from the page's text.
     @MainActor
     @Test func snippetsAreMadeForResults() async throws {

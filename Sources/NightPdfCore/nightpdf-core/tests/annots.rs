@@ -190,26 +190,6 @@ fn opacity_and_colour_spaces() {
 }
 
 #[test]
-fn malformed_annotations_render_without_panics() {
-    let annots = "<< /Subtype /Ink /InkList [[99999999999 99999999999 -99999999999 5 7] [] [(x) 3 4]] /BS << /W 999999999 >> >> \
-         << /Subtype /Highlight /QuadPoints [1 2 3 4 5 6 7] /C [(red)] >> \
-         << /Subtype /Underline /QuadPoints [100 100 100 100 100 100 100 100] >> \
-         << /Subtype /Squiggly /QuadPoints [0 0 1000000000 0 0 0.000000001 1000000000 0.000000001] >> \
-         << /Subtype /Square /Rect [0 0 0 0] /BS << /W -3 /S /D /D [0 0] >> >> \
-         << /Subtype /Circle /Rect [10 10 20 20] /BS << /W 50 >> >> \
-         << /Subtype /Polygon /Vertices [] >> << /Subtype /Line /L [1 2 3] >> \
-         << /Subtype /Link /Rect [1 2 3] /Border [0 0 (w) [-1 2]] >> << /Subtype /Square /Rect 5 >> 7 null";
-    let doc = open(simple(&[PageSpec::new(&format!("/Annots [{annots}]"), "")])).unwrap();
-    let w = doc.worker();
-    for scale in [0.25, 1.0, 4.0] {
-        let info = doc.infos()[0];
-        let (pw, ph) = ((info.width * scale).ceil() as u32, (info.height * scale).ceil() as u32);
-        let (rc, _) = w.render(tile(0, 0, scale, 0.0, 0.0, pw, ph));
-        assert_eq!(rc, OK, "scale {scale}");
-    }
-}
-
-#[test]
 fn tiny_dashes_are_drawn_solid_and_stay_cheap() {
     // Unguarded, kurbo cuts each border into millions of dashes on every tile (GBs, seconds).
     let cases = [

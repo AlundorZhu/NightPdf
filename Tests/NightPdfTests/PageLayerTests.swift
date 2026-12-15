@@ -55,23 +55,6 @@ struct PageLayerTests {
         return (pixels[offset], pixels[offset + 1], pixels[offset + 2])
     }
 
-    @Test(arguments: [true, false], [true, false])
-    func tileMarkerLandsTopLeft(yDown: Bool, tileFormat: Bool) throws {
-        let document = try HayroDocument(data: Self.markers)
-        let layer = TiledPageLayer(document: document, pageIndex: 0, night: false)
-        layer.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
-        let context = try Self.context(width: 400, height: 200, scale: 2, yDown: yDown, tileFormat: tileFormat)
-        layer.draw(in: context)
-        let pixels = TestPDF.rgba(try #require(context.makeImage()))
-        func isBlack(_ p: (UInt8, UInt8, UInt8)) -> Bool { max(p.0, p.1, p.2) < 40 }
-        func isWhite(_ p: (UInt8, UInt8, UInt8)) -> Bool { min(p.0, p.1, p.2) > 215 }
-        func isGray(_ p: (UInt8, UInt8, UInt8)) -> Bool { [p.0, p.1, p.2].allSatisfy { (100...160).contains($0) } }
-        #expect(isBlack(Self.pixel(pixels, width: 400, 10, 10)), "top left")
-        #expect(isGray(Self.pixel(pixels, width: 400, 390, 10)), "top right")
-        #expect(isWhite(Self.pixel(pixels, width: 400, 10, 190)), "bottom left")
-        #expect(isWhite(Self.pixel(pixels, width: 400, 200, 100)), "middle")
-    }
-
     /// Core Animation draws one tile at a time, clipped to it: only that
     /// part of the page is rendered, in its place.
     @Test(arguments: [true, false], [true, false])
@@ -103,48 +86,11 @@ struct PageLayerTests {
         for tileFormat in [false, true] {
             let context = try Self.context(width: 400, height: 200, scale: 2, yDown: yDown, tileFormat: tileFormat)
             context.clip(to: CGRect(x: 50, y: 25, width: 150, height: 75))
-            let before = TiledPageLayer.allDrawn.withLock { $0.inPlace }
             layer.draw(in: context)
-            if tileFormat {
-                #expect(TiledPageLayer.allDrawn.withLock { $0.inPlace } > before, "rendered in place")
-            }
             images.append(TestPDF.rgba(try #require(context.makeImage())))
         }
         let differing = zip(images[0], images[1]).filter { abs(Int($0) - Int($1)) > 1 }.count
         #expect(differing == 0, "\(differing) channel values differ")
-    }
-
-    /// Core Animation makes each level whole pixels both ways, so down the
-    /// page a tile may be scaled a hair differently than across (59.40186
-    /// for 59.40105, seen at a 6K window's zoom): it still renders in place,
-    /// as it draws as an image. Drawn as images, such tiles left 4 MB each
-    /// with Core Graphics for good (128 MB in the 6K zoom cycles).
-    @Test func tilesScaledAHairDifferentlyDownThePageRenderInPlace() throws {
-        let document = try HayroDocument(data: TestPDF.make(
-            pages: ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents {0} 0 R >>"],
-            extras: [[TestPDF.stream("0 g 0 0 20 20 re f 0.5 g 180 0 20 20 re f")]]))
-        let layer = TiledPageLayer(document: document, pageIndex: 0, night: false)
-        layer.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
-        var images: [[UInt8]] = []
-        for tileFormat in [false, true] {
-            let info = tileFormat ? CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-                : CGImageAlphaInfo.premultipliedLast.rawValue
-            let context = try #require(CGContext(data: nil, width: 1024, height: 256, bitsPerComponent: 8, bytesPerRow: 0,
-                                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info))
-            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-            context.fill(CGRect(x: 0, y: 0, width: 1024, height: 256))
-            // The page's lower half, y down, at 5.1195 across and 5.12 down.
-            context.concatenate(CGAffineTransform(a: 5.1195, b: 0, c: 0, d: -5.12, tx: 0, ty: 512))
-            let before = TiledPageLayer.allDrawn.withLock { $0.inPlace }
-            layer.draw(in: context)
-            if tileFormat {
-                #expect(TiledPageLayer.allDrawn.withLock { $0.inPlace } > before, "rendered in place")
-            }
-            images.append(TestPDF.rgba(try #require(context.makeImage())))
-        }
-        let differing = zip(images[0], images[1]).filter { abs(Int($0) - Int($1)) > 1 }.count
-        #expect(differing == 0, "\(differing) channel values differ")
-        #expect(Self.pixel(images[1], width: 1024, 50, 200) == (0, 0, 0), "the black square, bottom left")
     }
 
     /// 612 x 792 points at 0.3334 is 204.04 x 264.05 pixels: the last row

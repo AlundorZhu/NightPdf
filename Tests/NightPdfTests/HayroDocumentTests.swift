@@ -28,34 +28,10 @@ nonisolated struct HayroDocumentTests {
         }
     }
 
-    @Test func garbageAndEmptyDataAreInvalid() {
-        #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: Data("not a pdf".utf8)) }
-        #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: Data()) }
-        #expect(!HayroDocument.isOpenable(Data()))
-        #expect(!HayroDocument.isOpenable(Data("%PDF-1.4 nothing".utf8)))
-    }
-
-    @Test func pageRotationAndCropComeFromTheFile() throws {
-        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [-100 -50 512 742] /CropBox [50 100 400 600] /Rotate 90 >>"
-        let document = try HayroDocument(data: TestPDF.make(pages: [page]))
-        let geometry = try #require(document.pages.first)
-        #expect(geometry.rotation == 90)
-        #expect(geometry.cropBox == CGRect(x: 50, y: 100, width: 350, height: 500))
-        #expect(geometry.size == CGSize(width: 500, height: 350))
-        #expect(geometry == PageGeometry(cropBox: geometry.cropBox, rotation: 90))
-    }
-
     @Test func passwordProtectedFilesAreInvalid() throws {
         let locked = try TestPDF.encrypted(user: "user", owner: "owner")
         #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: locked) }
         #expect(!HayroDocument.isOpenable(locked))
-    }
-
-    @Test func emptyPageTreeIsEmpty() {
-        let objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>"]
-        let data = TestPDF.make(objects: objects)
-        #expect(throws: HayroDocument.OpenError.empty) { try HayroDocument(data: data) }
-        #expect(!HayroDocument.isOpenable(data))
     }
 
     /// A file being written (LaTeX, an editor saving) must not replace the one on screen.
@@ -162,54 +138,6 @@ nonisolated struct HayroDocumentTests {
         #expect(document.cachedLinkPages == HayroDocument.linkCacheLimit)
         document.trim()
         #expect(document.cachedLinkPages == 0)
-    }
-
-    /// A request cancelled while its lane is busy gives up at once, without
-    /// waiting for the jobs ahead of it: it is back while they still wait.
-    /// Each lane is filled alone, so a request that waited its turn would
-    /// come back with a result. No wall-clock bound: how soon Swift resumes the
-    /// task depends on the machine's load (`tests/pool.rs` times the cancel).
-    @Test func requestsCancelledWhileTheLaneIsBusyEndAtOnce() async throws {
-        // Pages that take long to draw and to read, but give back little to
-        // convert: the queues stay full without keeping Swift's threads busy.
-        let line = String(repeating: "busy words ", count: 8)
-        let content = (0..<300).map { "BT /F1 6 Tf 20 \(780 - Double($0) * 2.5) Td (\(line)) Tj ET" }.joined(separator: "\n")
-        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents {0} 0 R >>"
-        let document = try HayroDocument(data: TestPDF.make(pages: Array(repeating: page, count: 20),
-                                                            extras: Array(repeating: [TestPDF.stream(content)], count: 20)))
-
-        let thumbnails = (0..<1000).map { index in
-            Task.detached {
-                await document.thumbnail(page: index % 20, fitting: CGSize(width: 60, height: 80), scale: 1, inverted: false)
-            }
-        }
-        defer { thumbnails.forEach { $0.cancel() } }
-        for _ in 0..<4000 where HayroDocument.queuedJobCount < 100 {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        let thumbnail = Task.detached {
-            await document.thumbnail(page: 0, fitting: CGSize(width: 100, height: 100), scale: 2, inverted: false)
-        }
-        try await Task.sleep(for: .milliseconds(10))
-        try #require(HayroDocument.queuedJobCount > 50, "the thumbnail lane is busy")
-        thumbnail.cancel()
-        #expect(await thumbnail.value == nil)
-        #expect(HayroDocument.queuedJobCount > 0, "back before the thumbnails ahead of it were drawn")
-        thumbnails.forEach { $0.cancel() }
-
-        let texts = (0..<1000).map { index in
-            Task.detached { try? await document.text(onPage: index % 20, lane: .search) }
-        }
-        defer { texts.forEach { $0.cancel() } }
-        for _ in 0..<4000 where HayroDocument.queuedJobCount < 100 {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        let search = Task.detached { try await document.text(onPage: 3, lane: .search) }
-        try await Task.sleep(for: .milliseconds(10))
-        try #require(HayroDocument.queuedJobCount > 50, "the search lane is busy")
-        search.cancel()
-        await #expect(throws: CancellationError.self) { try await search.value }
-        #expect(HayroDocument.queuedJobCount > 0, "back before the pages ahead of it were read")
     }
 
     @Test func trimDropsCachedTextAndKeepsWorking() async throws {

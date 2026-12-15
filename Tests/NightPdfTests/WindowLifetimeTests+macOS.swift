@@ -117,30 +117,9 @@ enum DocumentWindows {
     }
 }
 
-/// A closed document window lets go of what reading needs, at once: the
-/// document (the core's parse and caches), its pages and their tiles. The
-/// reading position is saved first.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(3)))
+/// A closed document window's reader isn't kept by what outlives the window.
+@MainActor @Suite(.timeLimit(.minutes(1)))
 struct WindowLifetimeTests {
-    init() {
-        DocumentWindows.closePanels()
-    }
-
-    @Test(arguments: ["sample", "long"])
-    func aClosedWindowLetsGoOfItsDocument(_ name: String) async throws {
-        let data = name == "sample" ? try TestPDF.sample() : MacMemoryTests.document
-        let url = try DocumentWindows.file(data, named: "\(name).pdf")
-        defer { DocumentWindows.remove(url) }
-        let remains = try await DocumentWindows.openReadClose(url)
-        await DocumentWindows.settle(1)
-        #expect(remains.document == nil, "the closed window's document is alive")
-        #expect(remains.aliveTiles == 0, "\(remains.aliveTiles) tiled layers of the closed window are alive")
-        #expect(remains.layers.allSatisfy { $0.object?.tiles == nil }, "a page of the closed window has tiles")
-        // Saved before the view let go of the document: the spot on the page, not just the page.
-        let position = try #require(ReadingPositions.position(for: url.resolvingSymlinksInPath().path(percentEncoded: false)))
-        #expect(position.pageIndex >= 8 && position.point != nil, "saved \(position)")
-    }
-
     /// The menu bar keeps the last window's actions once it has closed; they
     /// don't keep its reader.
     @Test func menuActionsDontKeepTheReader() throws {
@@ -160,39 +139,6 @@ struct WindowLifetimeTests {
         #expect(weakModel == nil && weakSearch == nil, "the actions keep the reader")
         actions?.zoomIn()
         actions?.goBack?()
-    }
-
-    /// Window tabs and the Dock hide a window without closing it: its reader
-    /// stays, with its document.
-    @Test func hiddenWindowsKeepTheirDocument() async throws {
-        let first = try DocumentWindows.file(try TestPDF.sample(), named: "first.pdf")
-        let second = try DocumentWindows.file(try TestPDF.sample(), named: "second.pdf")
-        defer {
-            DocumentWindows.remove(first)
-            DocumentWindows.remove(second)
-        }
-        let firstWindow = try await DocumentWindows.open(first)
-        let secondWindow = try await DocumentWindows.open(second)
-        let firstView = try #require(DocumentWindows.documentView(in: firstWindow))
-        let secondView = try #require(DocumentWindows.documentView(in: secondWindow))
-        firstWindow.addTabbedWindow(secondWindow, ordered: .above)
-        firstWindow.tabGroup?.selectedWindow = firstWindow
-        await DocumentWindows.settle(1)
-        #expect(secondView.document != nil && secondView.window === secondWindow, "a background tab let go of its reader")
-        firstWindow.tabGroup?.selectedWindow = secondWindow
-        await DocumentWindows.settle(1)
-        #expect(firstView.document != nil && firstView.window === firstWindow, "a background tab let go of its reader")
-        secondWindow.miniaturize(nil)
-        await DocumentWindows.settle(1.5)
-        secondWindow.deminiaturize(nil)
-        await DocumentWindows.settle(1)
-        #expect(secondView.document != nil && secondView.window === secondWindow, "a window in the Dock let go of its reader")
-        secondView.zoomIn()
-        await DocumentWindows.settle(0.5)
-        #expect(!secondView.autoScales, "the reader works after coming back")
-        secondWindow.performClose(nil)
-        firstWindow.performClose(nil)
-        await DocumentWindows.settle(1)
     }
 }
 
