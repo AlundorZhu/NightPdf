@@ -87,7 +87,7 @@ nonisolated struct HayroDocumentTests {
             let first = try HayroDocument(data: TestPDF.sample())
             firstID = first.id
             closed = first
-            _ = try await first.text(onPage: 1, lane: .interactive)
+            _ = try await first.text(onPage: 1)
             #expect(await first.thumbnail(page: 0, fitting: CGSize(width: 60, height: 80), scale: 2, inverted: false) != nil)
         }
         let deadline = ContinuousClock.now + .seconds(30)
@@ -96,28 +96,26 @@ nonisolated struct HayroDocumentTests {
 
         let second = try HayroDocument(data: TestPDF.text("Second file"))
         #expect(second.id != firstID)
-        let text = try await second.text(onPage: 0, lane: .interactive)
+        let text = try await second.text(onPage: 0)
         #expect(text.string == "Second file")
         #expect(second.renderTile(HayroDocument.Tile(pageIndex: 0, scale: 1, origin: .zero, width: 64, height: 64,
                                                       night: false)) != nil)
     }
 
-    @Test func textIsKeptForRecentPagesButNotForSearch() async throws {
+    @Test func textIsKeptForRecentPages() async throws {
         let document = try HayroDocument(data: TestPDF.text(pages: Array(repeating: "x", count: 30)))
         #expect(document.textIfLoaded(onPage: 0) == nil)
-        let text = try await document.text(onPage: 0, lane: .interactive)
+        let text = try await document.text(onPage: 0)
         #expect(document.textIfLoaded(onPage: 0) === text)
-        _ = try await document.text(onPage: 1, lane: .search)
-        #expect(document.textIfLoaded(onPage: 1) == nil)
 
         for page in 1...HayroDocument.textCacheLimit {
-            _ = try await document.text(onPage: page, lane: .interactive)
+            _ = try await document.text(onPage: page)
         }
         #expect(document.textIfLoaded(onPage: 0) == nil, "the least recently used page goes first")
         #expect(document.textIfLoaded(onPage: HayroDocument.textCacheLimit) != nil)
         #expect(try document.textSync(onPage: 29).string == "x")
 
-        await #expect(throws: HayroDocument.Failure.pageRange) { try await document.text(onPage: 30, lane: .interactive) }
+        await #expect(throws: HayroDocument.Failure.pageRange) { try await document.text(onPage: 30) }
         #expect(throws: HayroDocument.Failure.pageRange) { try document.textSync(onPage: -1) }
     }
 
@@ -142,10 +140,10 @@ nonisolated struct HayroDocumentTests {
 
     @Test func trimDropsCachedTextAndKeepsWorking() async throws {
         let document = try HayroDocument(data: TestPDF.sample())
-        let before = try await document.text(onPage: 2, lane: .interactive)
+        let before = try await document.text(onPage: 2)
         document.trim()
         #expect(document.textIfLoaded(onPage: 2) == nil)
-        let after = try await document.text(onPage: 2, lane: .interactive)
+        let after = try await document.text(onPage: 2)
         #expect(after.string == before.string)
         #expect(await document.thumbnail(page: 2, fitting: CGSize(width: 100, height: 100), scale: 1, inverted: true) != nil)
     }

@@ -92,7 +92,7 @@ struct MacDocumentViewTests {
 
         /// The sample's page 1 text, loaded.
         func text(onPage page: Int) async throws -> PageText {
-            try await #require(view.document).text(onPage: page, lane: .interactive)
+            try await #require(view.document).text(onPage: page)
         }
     }
 
@@ -434,7 +434,7 @@ struct MacDocumentViewTests {
     /// The link to section 3 in the sample's table of contents.
     func figuresLink(_ view: DocumentView) async throws -> PageLink {
         let document = try #require(view.document)
-        let text = try await document.text(onPage: 0, lane: .interactive)
+        let text = try await document.text(onPage: 0)
         return try #require(document.links(onPage: 0).first { DocumentView.label(of: $0, text: text).contains("Figures") })
     }
 

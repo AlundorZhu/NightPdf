@@ -35,9 +35,6 @@ nonisolated final class TiledPageLayer: CATiledLayer {
                                                                inPlace: 0))
 
     #if DEBUG
-    /// Tests: documents whose tiles take this much longer to render, as on
-    /// a busy device.
-    static let renderDelays = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: TimeInterval]())
     /// Tests: documents whose next so many tiles come out blank, as a
     /// failed render (or one Core Animation threw away) would.
     static let lostTiles = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: Int]())
@@ -262,10 +259,6 @@ nonisolated final class TiledPageLayer: CATiledLayer {
         }
         guard let document, !drawing.withLock({ $0.isDiscarded }) else { return }   // the paper shows instead
         #if DEBUG
-        if let delay = Self.renderDelays.withLock({ $0[ObjectIdentifier(document)] }) {
-            Thread.sleep(forTimeInterval: delay)
-            guard !drawing.withLock({ $0.isDiscarded }) else { return }
-        }
         let lost = Self.lostTiles.withLock { lost in
             guard let count = lost[ObjectIdentifier(document)], count > 0 else { return false }
             lost[ObjectIdentifier(document)] = count - 1

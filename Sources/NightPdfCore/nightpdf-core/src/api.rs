@@ -27,7 +27,7 @@ use crate::nav::Nav;
 pub use crate::pool::{CancelToken, Lane};
 use crate::pool::{ThreadState, pool};
 use crate::worker::panic_message;
-use crate::{doc, render, text};
+use crate::{doc, render, search, text};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum CoreError {
@@ -79,12 +79,27 @@ pub struct Quad {
     pub y3: f64,
 }
 
-/// A page's crop box (intersected with its media box) and `/Rotate`, in degrees (0, 90, 180,
-/// 270). Size and display transform follow from these.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct Transform {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub tx: f64,
+    pub ty: f64,
+}
+
+/// A page's crop box (intersected with its media box), `/Rotate` in degrees (0, 90, 180, 270),
+/// display size in points (width and height swapped for 90 and 270), and the transform from
+/// user space to display space (origin at the top left of the crop box, y down, rotation
+/// applied), as hayro renders the page.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
 pub struct PageBox {
     pub crop: Rect,
     pub rotation: u16,
+    pub width: f64,
+    pub height: f64,
+    pub to_display: Transform,
 }
 
 /// A resolved destination: the page, and where on it when the PDF says.
@@ -160,6 +175,30 @@ pub struct TextRange {
     pub end: u32,
 }
 
+/// One page's matches, in the order they are on the page.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PageMatches {
+    pub page: u32,
+    pub ranges: Vec<TextRange>,
+}
+
+/// What a search found since the last update, in the order searched. `capped`: the search
+/// stopped at its limit; there are more matches. `done`: no more updates come.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchUpdate {
+    pub pages: Vec<PageMatches>,
+    pub capped: bool,
+    pub done: bool,
+}
+
+/// A match with some text on either side, whitespace collapsed.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Snippet {
+    pub head: String,
+    pub matched: String,
+    pub tail: String,
+}
+
 /// Where the core's messages go. Installed once, before the first document.
 #[uniffi::export]
 pub fn set_log_sink(sink: Arc<dyn LogSink>) {
@@ -170,12 +209,6 @@ pub fn set_log_sink(sink: Arc<dyn LogSink>) {
 #[uniffi::export]
 pub fn worker_count() -> u32 {
     pool().thread_count() as u32
-}
-
-/// Jobs waiting for a pool thread (for tests that need tiles queued).
-#[uniffi::export]
-pub fn queued_jobs() -> u32 {
-    pool().queued_jobs() as u32
 }
 
 /// Lets every pool thread drop the caches and render buffers of all its workers, without
@@ -191,6 +224,7 @@ pub struct Document {
     /// The pool's key for this document's workers; never reused.
     pub(crate) id: u64,
     pub(crate) inner: Arc<doc::Document>,
+    pub(crate) search_texts: Arc<search::Texts>,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -207,7 +241,11 @@ impl Document {
                 ERR_NO_PAGES => CoreError::NoPages,
                 _ => CoreError::Invalid,
             })?;
-            Ok(Arc::new(Self { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), inner: Arc::new(inner) }))
+            Ok(Arc::new(Self {
+                id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+                inner: Arc::new(inner),
+                search_texts: Arc::default(),
+            }))
         })
     }
 
@@ -219,9 +257,15 @@ impl Document {
         self.inner
             .infos
             .iter()
-            .map(|i| PageBox {
-                crop: Rect { x0: i.crop_x0, y0: i.crop_y0, x1: i.crop_x1, y1: i.crop_y1 },
-                rotation: i.rotation as u16,
+            .map(|i| {
+                let [a, b, c, d, tx, ty] = i.transform;
+                PageBox {
+                    crop: Rect { x0: i.crop_x0, y0: i.crop_y0, x1: i.crop_x1, y1: i.crop_y1 },
+                    rotation: i.rotation as u16,
+                    width: i.width,
+                    height: i.height,
+                    to_display: Transform { a, b, c, d, tx, ty },
+                }
             })
             .collect()
     }
@@ -297,11 +341,46 @@ impl Document {
             .await
     }
 
+    /// Searches the pages for `query` (whitespace collapsed) from `start` on, round to the page
+    /// before it, on the `Search` lane; pull the matches with `Search::next_update`.
+    pub fn search(&self, query: String, start: u32) -> Result<Arc<Search>, CoreError> {
+        guarded(|| {
+            let texts = self.search_texts.clone();
+            let run = search::Run::start(self.id, self.inner.clone(), texts, &query, start, search::MAX_RESULTS);
+            Ok(Arc::new(Search(run)))
+        })
+    }
+
+    /// The match at `range` of the page with some text on either side, for a results list, from
+    /// the page's text as searched (read again on the `Interactive` lane if search let go of it).
+    pub async fn snippet(
+        &self,
+        page: u32,
+        range: TextRange,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> Result<Snippet, CoreError> {
+        self.check(page)?;
+        if let Some(text) = self.search_texts.get(page) {
+            return guarded(|| Ok(search::snippet(&text, range)));
+        }
+        let (id, inner) = (self.id, self.inner.clone());
+        pool()
+            .run_async(Lane::Interactive, cancel, move |ts| search::extracted_snippet(ts, id, &inner, page, range))
+            .await
+    }
+
+    /// Lets go of the page texts searches keep.
+    pub fn drop_search_texts(&self) {
+        self.search_texts.clear();
+    }
+
     /// Gives back memory: re-parses (dropping the decoded page content the old parse holds),
-    /// then lets every pool thread drop this document's caches and render buffers.
+    /// then lets every pool thread drop this document's caches and render buffers, and lets go
+    /// of the page texts searches keep.
     pub fn trim(&self) {
         query((), || self.inner.trim());
         pool().trim(self.id);
+        self.search_texts.clear();
     }
 }
 
@@ -314,6 +393,29 @@ impl Document {
 impl Drop for Document {
     fn drop(&mut self) {
         pool().release(self.id);
+    }
+}
+
+/// A search under way (`Document::search`); dropping it stops it.
+#[derive(uniffi::Object)]
+pub struct Search(pub(crate) Arc<search::Run>);
+
+#[uniffi::export]
+impl Search {
+    /// The matches found since the last update, once there are some (about ten times a second)
+    /// or the search is over; `Cancelled` once `cancel()` was called.
+    pub async fn next_update(&self) -> Result<SearchUpdate, CoreError> {
+        self.0.next_update().await
+    }
+
+    pub fn cancel(&self) {
+        query((), || self.0.cancel());
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        query((), || self.0.cancel());
     }
 }
 

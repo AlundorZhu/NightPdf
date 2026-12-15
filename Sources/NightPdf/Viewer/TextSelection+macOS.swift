@@ -137,7 +137,7 @@ extension DocumentView {
     private func loadTextForDrag(onPage page: Int) {
         guard let document, mac.press?.loading.insert(page).inserted == true else { return }
         Task { [weak self] in
-            guard (try? await document.text(onPage: page, lane: .interactive)) != nil,
+            guard (try? await document.text(onPage: page)) != nil,
                   let self, let event = self.mac.press?.lastDrag else { return }
             self.extendSelection(to: event)
         }
@@ -302,7 +302,7 @@ extension DocumentView {
             // A long copy pushes the pages on screen out of the text cache.
             defer { if let self, self.document === document { self.scheduleTextPrefetch(after: 0) } }
             for page in pages {
-                guard let text = try? await document.text(onPage: page, lane: .interactive), !Task.isCancelled else { return }
+                guard let text = try? await document.text(onPage: page), !Task.isCancelled else { return }
                 if let range = selection.range(onPage: page, length: text.string.length) {
                     parts.append(text.string.substring(with: range))
                 }
@@ -414,7 +414,7 @@ extension DocumentView {
         guard parts.count == 3, parts[0] >= 1, parts[0] <= document.pageCount, parts[1] < parts[2] else { return }
         let page = parts[0] - 1
         Task { [weak self] in
-            guard (try? await document.text(onPage: page, lane: .interactive)) != nil, let self else { return }
+            guard (try? await document.text(onPage: page)) != nil, let self else { return }
             let start = TextPosition(page: page, offset: parts[1]), end = TextPosition(page: page, offset: parts[2])
             self.setSelection(MacTextSelection(anchor: start...start, head: end...end, granularity: .character))
             self.reveal(page: page, range: NSRange(location: parts[1], length: parts[2] - parts[1]))

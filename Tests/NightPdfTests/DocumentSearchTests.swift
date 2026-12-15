@@ -7,8 +7,7 @@ import Foundation
 import Testing
 @testable import NightPdf
 
-/// The search engine on generated pages: matches across line breaks, case
-/// and accents, caps, page order, and the search's own state.
+/// The search's own state on generated pages.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct DocumentSearchTests {
     /// One 612 x 792 page per entry, each line of it shown 30 pt below the
@@ -21,91 +20,12 @@ nonisolated struct DocumentSearchTests {
         })
     }
 
-    /// The matches as the stream yields them, one result per match.
-    private static func search(_ query: String, in data: Data, strings: PageStrings = PageStrings(), from start: Int = 0,
-                               limit: Int = DocumentSearch.maxResults) async throws
-        -> (results: [SearchResult], isCapped: Bool, document: HayroDocument) {
-        let document = try HayroDocument(data: data)
-        var results: [SearchResult] = []
-        var isCapped = false
-        for await batch in DocumentSearch.matches(of: DocumentSearch.normalized(query), in: document,
-                                                  strings: strings, from: start, limit: limit) {
-            for page in batch.pages {
-                results += page.ranges.map { SearchResult(id: results.count, pageIndex: page.pageIndex, range: $0) }
-            }
-            isCapped = isCapped || batch.isCapped
-        }
-        return (results, isCapped, document)
-    }
-
     /// Waits for the search under way to finish.
     @MainActor
     private static func finish(_ search: DocumentSearch) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while search.isFinding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!search.isFinding)
-    }
-
-    @Test func phrasesMatchAcrossLineBreaks() async throws {
-        let data = Self.pages([["Wear goggles for night", "vision at the lake."]])
-        let found = try await Self.search("night vision", in: data)
-        #expect(found.results.count == 1)
-        let result = try #require(found.results.first)
-        let text = try await found.document.text(onPage: 0, lane: .interactive)
-        #expect(text.string.substring(with: result.range) == "night\nvision", "the range is in the page's own text")
-        #expect(SearchSnippet(range: result.range, in: PageStrings.searchable(text.string)).match == "night vision")
-
-        // However the query is spaced or cased.
-        #expect(try await Self.search("  NIGHT \t vision ", in: data).results.map(\.range) == [result.range])
-        #expect(try await Self.search("night  vision at", in: data).results.count == 1)
-        #expect(try await Self.search("nightvision", in: data).results.isEmpty)
-    }
-
-    @Test func ignoresCaseAndAccents() async throws {
-        let data = Self.pages([["Seats are r\\351serv\\351 tonight."]])
-        #expect(try await Self.search("reserve", in: data).results.count == 1)
-        #expect(try await Self.search("RÉSERVÉ", in: data).results.count == 1)
-        #expect(try await Self.search("TONIGHT", in: data).results.count == 1)
-        #expect(try await Self.search("Night", in: data).results.count == 1)
-    }
-
-    @Test func matchesDoNotOverlap() async throws {
-        let found = try await Self.search("aa", in: Self.pages([["aaaaa"]]))
-        #expect(found.results.map(\.range) == [NSRange(location: 0, length: 2), NSRange(location: 2, length: 2)])
-    }
-
-    @Test func stopsAtTheLimitAndSaysSo() async throws {
-        let data = Self.pages([["night night night"], ["night night"]])
-        let all = try await Self.search("night", in: data)
-        #expect(all.results.count == 5 && !all.isCapped)
-        let exact = try await Self.search("night", in: data, limit: 5)
-        #expect(exact.results.count == 5 && !exact.isCapped)
-        let capped = try await Self.search("night", in: data, limit: 4)
-        #expect(capped.results.count == 4 && capped.isCapped)
-        #expect(capped.results.map(\.pageIndex) == [0, 0, 0, 1])
-    }
-
-    /// Pages are searched several at a time; results still come in page order.
-    @Test func resultsComeInPageOrder() async throws {
-        let counts = (0..<40).map { $0 % 3 }
-        let data = Self.pages(counts.map { count in [Array(repeating: "night", count: count).joined(separator: " ") + " end"] })
-        let strings = PageStrings()
-        let found = try await Self.search("night", in: data, strings: strings)
-        #expect(found.results.count == counts.reduce(0, +))
-        let order = found.results.map { [$0.pageIndex, $0.range.location] }
-        #expect(order == order.sorted { $0.lexicographicallyPrecedes($1) })
-        #expect((0..<40).map { page in found.results.filter { $0.pageIndex == page }.count } == counts)
-        #expect(strings.count == 40, "every page's text is kept for the next query")
-    }
-
-    /// The stream starts at the given page, goes on to the last one, then
-    /// from the first page back round to it.
-    @Test func searchesFromTheStartPageAndWrapsRound() async throws {
-        let data = Self.pages((0..<5).map { ["night \($0)"] })
-        let found = try await Self.search("night", in: data, from: 3)
-        #expect(found.results.map(\.pageIndex) == [3, 4, 0, 1, 2])
-        let capped = try await Self.search("night", in: data, from: 3, limit: 3)
-        #expect(capped.isCapped && capped.results.map(\.pageIndex) == [3, 4, 0])
     }
 
     /// A common word deep in a long document: the search starts at the
@@ -172,7 +92,7 @@ nonisolated struct DocumentSearchTests {
     }
 
     /// Clearing the field drops the matches and their highlights, and
-    /// leaves search open with its page texts.
+    /// leaves search open.
     @MainActor
     @Test func clearingTheQueryClearsTheMatches() async throws {
         let search = DocumentSearch(document: try HayroDocument(data: Self.pages([["a night out"], ["night"]])))
@@ -186,36 +106,12 @@ nonisolated struct DocumentSearchTests {
         #expect(search.query.isEmpty && search.searchedQuery.isEmpty)
         #expect(search.count == 0 && search.currentIndex == nil && search.statusText == nil)
         #expect(search.highlights.isEmpty && search.highlights.version > version)
-        #expect(search.isActive && search.strings.count == 2)
+        #expect(search.isActive)
         search.end()
     }
 
-    @Test func pageStringsTrimToEmpty() {
-        let strings = PageStrings()
-        strings[0] = "night"
-        strings[3] = "vision"
-        #expect(strings.count == 2 && strings[3] == "vision")
-        strings.trim()
-        #expect(strings.count == 0 && strings[0] == nil)
-        #expect(PageStrings.searchable("a\nb\nc") == "a b c")
-    }
-
-    /// However long the document, the kept texts stay within their budget;
-    /// pages past it are read again by the next query.
-    @Test func pageStringsStayWithinBudget() {
-        let strings = PageStrings()
-        let page = String(repeating: "night vision ", count: 400) as NSString   // 10.4 KB of UTF-16
-        for index in 0..<2_000 { strings[index] = page }
-        #expect(strings.bytes <= PageStrings.byteBudget)
-        #expect(strings.count == PageStrings.byteBudget / (page.length * 2))
-        #expect(strings[0] == page && strings[1_999] == nil)
-        strings[0] = nil
-        strings[1_999] = page
-        #expect(strings[1_999] == page && strings.bytes <= PageStrings.byteBudget)
-    }
-
     /// The first match selected is the first on or after the reader's page;
-    /// ending the search drops its matches and page texts.
+    /// ending the search drops its matches.
     @MainActor
     @Test func selectsFromTheReadersPageAndEndsClean() async throws {
         let document = try HayroDocument(data: Self.pages(Array(repeating: ["a night out"], count: 40)))
@@ -238,7 +134,6 @@ nonisolated struct DocumentSearchTests {
         #expect(revealed.map(\.pageIndex) == [25])
         #expect(search.highlights.current?.page == 25)
         #expect(search.highlights.ranges.count == 40)
-        #expect(search.strings.count == 40)
 
         // Return again moves on, and wraps at the end.
         search.submit()
@@ -249,13 +144,12 @@ nonisolated struct DocumentSearchTests {
         search.previous()
         #expect(search.currentIndex == 39)
 
-        _ = try await document.text(onPage: 25, lane: .interactive)
+        _ = try await document.text(onPage: 25)
         #expect(document.textIfLoaded(onPage: 25) != nil)
         let version = search.highlights.version
         search.end()
         #expect(!search.isActive && search.query.isEmpty && search.count == 0)
         #expect(search.highlights.isEmpty && search.highlights.version > version)
-        #expect(search.strings.count == 0)
         #expect(document.textIfLoaded(onPage: 25) == nil, "the document's text cache is trimmed too")
     }
 
@@ -359,7 +253,7 @@ nonisolated struct DocumentSearchTests {
     @Test func cancelStopsTheSearchWithoutTrimming() async throws {
         let document = try HayroDocument(data: Self.pages(Array(repeating: ["a night out"], count: 40)))
         let search = DocumentSearch(document: document)
-        _ = try await document.text(onPage: 0, lane: .interactive)
+        _ = try await document.text(onPage: 0)
         var revealed = 0
         search.reveal = { _ in revealed += 1 }
         search.begin()
@@ -380,7 +274,7 @@ nonisolated struct DocumentSearchTests {
     @Test func endCuesTheViewWhenItTrims() async throws {
         let document = try HayroDocument(data: Self.pages([["a night out"], ["a day out"]]))
         let search = DocumentSearch(document: document)
-        _ = try await document.text(onPage: 0, lane: .interactive)
+        _ = try await document.text(onPage: 0)
 
         search.begin()
         search.end()

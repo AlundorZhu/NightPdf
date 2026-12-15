@@ -12,7 +12,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct PageTextTests {
     private func samplePage(_ index: Int) async throws -> PageText {
-        try await HayroDocument(data: TestPDF.sample()).text(onPage: index, lane: .interactive)
+        try await HayroDocument(data: TestPDF.sample()).text(onPage: index)
     }
 
     @Test func wordsLinesAndHits() async throws {

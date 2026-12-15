@@ -45,12 +45,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         case failed
     }
 
-    /// Who is waiting for a page's text. Interactive text goes ahead of the
-    /// tiles (a press or a drag waits for it); search runs behind everything.
-    nonisolated enum Lane: Sendable {
-        case interactive, search
-    }
-
     /// What a tile's pixels are for: the Mac draws screen text heavier, to
     /// match its font smoothing; print output never is.
     nonisolated enum Output: Sendable {
@@ -91,9 +85,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     /// The most threads the core renders on.
     static var workerCount: Int { Int(NightPdfCore.workerCount()) }
 
-    /// Jobs waiting for one of the core's threads (for tests).
-    static var queuedJobCount: Int { Int(NightPdfCore.queuedJobs()) }
-
     /// Lets the core's threads drop every document's glyph caches and render
     /// buffers, without re-parsing (for tests that settle memory with a
     /// document open).
@@ -107,7 +98,10 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         self.core = core
         pageCount = Int(core.pageCount())
         pages = core.pages().map { page in
-            PageGeometry(cropBox: CGRect(page.crop), rotation: Int(page.rotation))
+            let t = page.toDisplay
+            return PageGeometry(cropBox: CGRect(page.crop), rotation: Int(page.rotation),
+                                size: CGSize(width: page.width, height: page.height),
+                                toDisplay: CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty))
         }
         id = Self.nextID.add(1, ordering: .relaxed).newValue
         (outline, outlinePageIndices) = Self.outline(of: core, pageCount: pageCount)
@@ -167,10 +161,9 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
 
     // MARK: - Text
 
-    /// Extracts the page's text on the core's threads. Kept (the last
-    /// `textCacheLimit` pages) unless it was for search, which walks every
-    /// page and would push out the pages on screen.
-    func text(onPage page: Int, lane: Lane) async throws -> PageText {
+    /// Extracts the page's text on the core's threads, ahead of the tiles (a
+    /// press or a drag waits for it). Kept (the last `textCacheLimit` pages).
+    func text(onPage page: Int) async throws -> PageText {
         if let text = textIfLoaded(onPage: page) { return text }
         guard page >= 0, page < pageCount else { throw Failure.pageRange }
         let core = core
@@ -178,7 +171,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         let extracted: NightPdfCore.PageText
         do {
             extracted = try await withTaskCancellationHandler {
-                try await core.text(page: UInt32(page), lane: lane == .search ? .search : .interactive, cancel: token)
+                try await core.text(page: UInt32(page), lane: .interactive, cancel: token)
             } onCancel: {
                 token.cancel()
             }
@@ -186,11 +179,11 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
             throw Self.translated(error)
         }
         let text = PageText(extracted, pageIndex: page)
-        if lane != .search { remember(text) }
+        remember(text)
         return text
     }
 
-    /// Like `text(onPage:lane:)` on the interactive lane, but blocks the
+    /// Like `text(onPage:)`, but blocks the
     /// calling thread until the page's text is extracted, which waits only
     /// for the core's threads to finish what they are drawing (not for the
     /// tiles queued behind). For a selection that needs a page right away.
@@ -227,6 +220,66 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
             return evicted
         }
         withExtendedLifetime(evicted) {}   // freed outside the lock
+    }
+
+    // MARK: - Search
+
+    /// A search under way in the core, for `query` from `page` on (see
+    /// `NightPdfCore.Search`).
+    nonisolated final class Search: Sendable {
+        private let core: NightPdfCore.Search
+
+        fileprivate init(_ core: NightPdfCore.Search) {
+            self.core = core
+        }
+
+        /// The matches found since the last call, in the order searched;
+        /// throws `CancellationError` once the task is cancelled.
+        func next() async throws -> (pages: [PageMatches], isCapped: Bool, isDone: Bool) {
+            let core = core
+            let update: NightPdfCore.SearchUpdate
+            do {
+                update = try await withTaskCancellationHandler {
+                    try await core.nextUpdate()
+                } onCancel: {
+                    core.cancel()
+                }
+            } catch {
+                throw HayroDocument.translated(error)
+            }
+            let pages = update.pages.map { page in
+                PageMatches(pageIndex: Int(page.page), ranges: page.ranges.map {
+                    NSRange(location: Int($0.start), length: Int($0.end - $0.start))
+                })
+            }
+            return (pages, update.capped, update.done)
+        }
+    }
+
+    func search(_ query: String, from page: Int) -> Search? {
+        (try? core.search(query: query, start: UInt32(max(page, 0)))).map(Search.init)
+    }
+
+    /// The match at `range` of the page with some text on either side,
+    /// whitespace collapsed; nil if the page can't be read.
+    func snippet(for range: NSRange, onPage page: Int) async -> (head: String, match: String, tail: String)? {
+        guard page >= 0, page < pageCount, range.location >= 0, range.length >= 0 else { return nil }
+        let core = core
+        let token = NightPdfCore.CancelToken()
+        let snippet = try? await withTaskCancellationHandler {
+            try await core.snippet(page: UInt32(page),
+                                   range: NightPdfCore.TextRange(start: UInt32(range.location),
+                                                                 end: UInt32(NSMaxRange(range))),
+                                   cancel: token)
+        } onCancel: {
+            token.cancel()
+        }
+        return snippet.map { ($0.head, $0.matched, $0.tail) }
+    }
+
+    /// Lets go of the page texts searches keep.
+    func dropSearchTexts() {
+        core.dropSearchTexts()
     }
 
     // MARK: - Rendering
@@ -381,7 +434,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     }
 
     /// The error a caller sees for one from the core.
-    private static func translated(_ error: any Error) -> any Error {
+    fileprivate static func translated(_ error: any Error) -> any Error {
         switch error as? NightPdfCore.CoreError {
         case .Cancelled: return CancellationError()
         case .PageRange: return Failure.pageRange

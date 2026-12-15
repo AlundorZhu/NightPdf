@@ -37,7 +37,7 @@ cargo builds hayro and the bindings generator.
 | `Sources/NightPdf/Viewer` | The document view: tiled page layers, zoom and scrolling, selection, accessibility, printing |
 | `Sources/NightPdf/Reader` | The reader around it: bars and menus, search, contents, knock to scroll, settings |
 | `Sources/NightPdf/App`, `Sources/NightPdf/Support` | The app's entry point, file watching, logging, memory pressure |
-| `Sources/NightPdfCore/nightpdf-core` | Rendering, night colors, page text, links, outline and annotations, and the worker pool, exposed to Swift through UniFFI |
+| `Sources/NightPdfCore/nightpdf-core` | Rendering, night colors, page geometry, page text, search, links, outline and annotations, and the worker pool, exposed to Swift through UniFFI |
 | `Sources/NightPdfCore/vendor` | hayro and hayro-interpret 0.10.0 with this app's changes |
 | `Tests` | Unit tests, UI tests, the test plans, and the PDFs they open (`Tests/Assets`) |
 | `scripts` | The Rust build phase, the test runners, screenshots, acknowledgements |
@@ -73,13 +73,6 @@ Xcode Cloud has two workflows. Pull requests into `main` run the unit tests on
 iOS and macOS; changes to `main` archive both apps and publish to TestFlight.
 `ci_scripts/ci_post_clone.sh` installs the Rust toolchain and fetches the crates
 there. The UI, memory and performance tests run locally only.
-
-## To do
-
-- Move search into the Rust core (scanning, matching, ordering from the reader's
-  page, wrap-around, snippets), exposed to Swift as an async pull, e.g.
-  `await search.nextUpdate()` in a loop. Swift keeps the field, the counter, the
-  results list and the highlights.
 
 ## License
 

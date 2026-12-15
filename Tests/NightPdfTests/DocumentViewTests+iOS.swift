@@ -231,7 +231,7 @@ struct DocumentViewTests {
         view.onBackgroundTap = { backgroundTaps += 1 }
 
         // "3 Figures" in the table of contents on page 1.
-        let text = try await host.document.text(onPage: 0, lane: .interactive)
+        let text = try await host.document.text(onPage: 0)
         let range = text.string.range(of: "Figures")
         #expect(range.location != NSNotFound)
         let quad = try #require(text.quads(for: range).first)
@@ -337,7 +337,7 @@ struct DocumentViewTests {
         cell.setZoom(4 * cell.zoomScale)
         view.didEndZooming()
         cell.contentOffset = cell.clampedOffset(CGPoint(x: -CGFloat.infinity, y: -CGFloat.infinity))
-        let text = try await host.document.text(onPage: 2, lane: .interactive)
+        let text = try await host.document.text(onPage: 2)
         // Every character but line breaks, and where it sits.
         let items = (0..<text.string.length).compactMap { offset -> (range: NSRange, quad: Quad)? in
             let range = NSRange(location: offset, length: 1)
@@ -430,7 +430,7 @@ struct DocumentViewTests {
     @Test func pagesAndLinksAreAccessibilityElementsWithLiveFrames() async throws {
         let host = try Host()
         let view = host.view
-        _ = try await host.document.text(onPage: 0, lane: .interactive)
+        _ = try await host.document.text(onPage: 0)
         let elements = try #require(view.accessibilityElements as? [UIAccessibilityElement])
         let page = try #require(elements.first { $0.accessibilityIdentifier == "page.1" })
         #expect(page.accessibilityLabel == "Page 1")

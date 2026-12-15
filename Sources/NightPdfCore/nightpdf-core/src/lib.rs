@@ -12,6 +12,7 @@ pub mod night;
 #[doc(hidden)]
 pub mod pool;
 mod render;
+mod search;
 #[doc(hidden)]
 pub mod testing;
 mod text;

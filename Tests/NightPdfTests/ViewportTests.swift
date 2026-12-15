@@ -15,11 +15,10 @@ nonisolated struct ViewportTests {
     static let iPhone = CGSize(width: 393, height: 852)
 
     /// Twelve pages: every rotation, letter-sized or with a small offset crop box.
-    static let pages: [PageGeometry] = (0..<12).map { index in
-        let crop = index % 3 == 1 ? CGRect(x: 50, y: 100, width: 350, height: 500)
-                                  : CGRect(x: 0, y: 0, width: 612, height: 792)
-        return PageGeometry(cropBox: crop, rotation: rotations[index % 4])
-    }
+    static let pages: [PageGeometry] = try! HayroDocument(data: TestPDF.make(pages: (0..<12).map { index in
+        let crop = index % 3 == 1 ? " /CropBox [50 100 400 600]" : ""
+        return "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]\(crop) /Rotate \(rotations[index % 4]) >>"
+    })).pages
 
     static func viewport(_ mode: DocumentLayout.Mode, pages: [PageGeometry] = pages, zoom: CGFloat,
                          top: CGFloat = 0, bottom: CGFloat = 0, size: CGSize = iPhone,

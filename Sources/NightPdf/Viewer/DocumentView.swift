@@ -269,7 +269,7 @@ final class DocumentView: PlatformView {
         guard let document, document.pages.indices.contains(page) else { return }
         revealTask?.cancel()
         revealTask = Task { [weak self] in
-            guard let text = try? await document.text(onPage: page, lane: .interactive),
+            guard let text = try? await document.text(onPage: page),
                   !Task.isCancelled, let self, self.document === document
             else { return }
             self.refreshHighlights(onPage: page)
@@ -1010,7 +1010,7 @@ final class DocumentView: PlatformView {
             guard !Task.isCancelled, let self, let document = self.document else { return }
             var loaded = false
             for page in self.prefetchPages() where document.textIfLoaded(onPage: page) == nil {
-                guard (try? await document.text(onPage: page, lane: .interactive)) != nil,
+                guard (try? await document.text(onPage: page)) != nil,
                       !Task.isCancelled, self.document === document else { continue }
                 self.refreshHighlights(onPage: page)
                 loaded = true

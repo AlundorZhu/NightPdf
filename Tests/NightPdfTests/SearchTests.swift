@@ -7,60 +7,10 @@ import Foundation
 import Testing
 @testable import NightPdf
 
-nonisolated struct SearchSnippetTests {
-    private func snippet(_ text: String, _ match: String, occurrence: Int = 0) -> SearchSnippet {
-        let string = text as NSString
-        var range = string.range(of: match)
-        for _ in 0..<occurrence {
-            let from = NSMaxRange(range)
-            range = string.range(of: match, range: NSRange(location: from, length: string.length - from))
-        }
-        return SearchSnippet(range: range, in: string)
-    }
-
-    @Test func shortTextIsWhole() {
-        let parts = snippet("Hello brave world  ", "brave")
-        #expect(parts.head == "Hello ")
-        #expect(parts.match == "brave")
-        #expect(parts.tail == " world", "trailing space at the end of the page is dropped")
-    }
-
-    @Test func cutsAtWordsInLongText() {
-        let text = (0..<60).map { "word\($0)" }.joined(separator: " ")
-        let parts = snippet(text, "word30")
-        #expect(parts.match == "word30")
-        #expect(parts.head.hasPrefix("…word"), "the partial word at the start is dropped")
-        #expect(parts.head.hasSuffix(" "))
-        #expect(text.contains(parts.head.dropFirst()))
-        #expect(parts.tail.hasPrefix(" word31"))
-        #expect(parts.tail.hasSuffix(" …") == false && parts.tail.hasSuffix("…"))
-        #expect(text.contains(parts.tail.dropLast()), "the partial word at the end is dropped")
-    }
-
-    @Test func collapsesWhitespace() {
-        let parts = snippet("one\n\n  two\tthree", "two")
-        #expect(parts.head == "one ")
-        #expect(parts.tail == " three")
-    }
-
-    @Test func boldsTheMatchedOccurrence() {
-        let parts = snippet("cat dog cat", "cat", occurrence: 1)
-        #expect(parts.head == "cat dog ")
-        #expect(parts.match == "cat")
-        #expect(parts.tail == "")
-    }
-
-    @Test func rangePastTheTextIsEmpty() {
-        let parts = SearchSnippet(range: NSRange(location: 5, length: 10), in: "short")
-        #expect(parts == SearchSnippet(range: NSRange(location: 0, length: 0), in: ""))
-        #expect(parts.match.isEmpty)
-    }
-}
-
 /// The search engine over the bundled sample.
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct SearchCapTests {
-    /// The results list makes a match's snippet from the page's text.
+    /// The results list makes a match's snippet in the core.
     @MainActor
     @Test func snippetsAreMadeForResults() async throws {
         let search = DocumentSearch(document: try HayroDocument(data: TestPDF.sample()))
@@ -73,8 +23,6 @@ nonisolated struct SearchCapTests {
         let snippet = try #require(await search.snippet(for: first))
         let bold = snippet.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
         #expect(bold.map { String(snippet[$0.range].characters).lowercased() } == ["conclusion"])
-        search.strings.trim()
-        #expect(await search.snippet(for: first) == snippet, "read again once search let go of the text")
         search.end()
     }
 }

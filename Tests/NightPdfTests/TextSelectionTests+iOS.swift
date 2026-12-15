@@ -21,7 +21,7 @@ struct TextSelectionTests {
     /// the document (so the view's own document needn't load the text).
     static func quad(of word: String, page: Int) async throws -> (quad: Quad, range: NSRange) {
         let reference = try HayroDocument(data: TestPDF.sample())
-        let text = try await reference.text(onPage: page, lane: .interactive)
+        let text = try await reference.text(onPage: page)
         let range = text.string.range(of: word)
         #expect(range.location != NSNotFound)
         return (try #require(text.quads(for: range).first), range)
@@ -63,8 +63,8 @@ struct TextSelectionTests {
     @Test func positionsWalkAcrossPagesWithOneLineBreakBetween() async throws {
         let host = try Host()
         let selection = try Self.selectionView(host)
-        let first = try await host.document.text(onPage: 0, lane: .interactive)
-        let second = try await host.document.text(onPage: 1, lane: .interactive)
+        let first = try await host.document.text(onPage: 0)
+        let second = try await host.document.text(onPage: 1)
         let end0 = PageTextPosition(page: 0, offset: first.string.length)
         let start1 = PageTextPosition(page: 1, offset: 0)
         #expect(selection.offset(from: end0, to: start1) == 1)
@@ -93,7 +93,7 @@ struct TextSelectionTests {
         view.go(toPage: 1, addsToHistory: false)
         host.layout()
         let selection = try Self.selectionView(host)
-        let text = try await host.document.text(onPage: 1, lane: .interactive)
+        let text = try await host.document.text(onPage: 1)
         let word = text.string.range(of: "consectetuer")
         selection.setSelection(Self.range(page: 1, word))
         #expect(view.selectedText == "consectetuer")
@@ -148,7 +148,7 @@ struct TextSelectionTests {
         let host = try Host(before: { $0.invertsPages = true })
         let view = host.view
         let selection = try Self.selectionView(host)
-        let text = try await host.document.text(onPage: 0, lane: .interactive)
+        let text = try await host.document.text(onPage: 0)
         let layer = try #require(view.livePageLayers[0])
         selection.setSelection(Self.range(page: 0, NSRange(location: 0, length: 8)))
         let band = try #require(layer.selection.path?.boundingBoxOfPath)
@@ -170,8 +170,8 @@ struct TextSelectionTests {
         let host = try Host()
         let selection = try Self.selectionView(host)
         selection.pasteboard = pasteboard
-        let first = try await host.document.text(onPage: 0, lane: .interactive)
-        _ = try await host.document.text(onPage: 1, lane: .interactive)
+        let first = try await host.document.text(onPage: 0)
+        _ = try await host.document.text(onPage: 1)
         let across = PageTextRange(PageTextPosition(page: 0, offset: first.string.length - 4),
                                    PageTextPosition(page: 1, offset: 3))
         selection.setSelection(across)
@@ -204,7 +204,7 @@ struct TextSelectionTests {
                 && selection.inputAssistantItem.trailingBarButtonGroups.isEmpty)
         #expect(view.ios.singleTap.state == .possible)
 
-        let text = try await host.document.text(onPage: 0, lane: .interactive)
+        let text = try await host.document.text(onPage: 0)
         selection.setSelection(Self.range(page: 0, NSRange(location: 0, length: 8)))
         #expect(selection.becomeFirstResponder())
         #expect(selection.isFirstResponder)
@@ -250,7 +250,7 @@ struct TextSelectionTests {
     @Test func thePointerShowsABeamOverTextAndTheLinkOverLinks() async throws {
         let host = try Host()
         let view = host.view
-        let text = try await host.document.text(onPage: 0, lane: .interactive)
+        let text = try await host.document.text(onPage: 0)
         let figures = try #require(text.quads(for: text.string.range(of: "Figures")).first)
         let linkPoint = try host.viewPoint(CGPoint(x: figures.bounds.midX, y: figures.bounds.midY), page: 0)
         let link = try #require(view.pointerTarget(at: linkPoint))

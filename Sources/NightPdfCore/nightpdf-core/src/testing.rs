@@ -6,12 +6,13 @@ use std::sync::{Arc, Weak};
 
 use hayro::hayro_syntax::Pdf;
 
-use crate::api::{CoreError, Document, PageText};
+use crate::api::{CoreError, Document, PageText, Search, Snippet, TextRange};
 use crate::nav::Nav;
 use crate::pool::pool;
 use crate::render;
 
 pub use crate::doc::DECODED_BUDGET;
+pub use crate::search::{MAX_RESULTS, TEXT_BUDGET, Texts};
 pub use crate::types::*;
 pub use crate::worker::GLYPH_BUDGET;
 
@@ -89,6 +90,43 @@ pub fn items(text: &PageText) -> Vec<TextItem> {
 /// The page text's lines, in text order.
 pub fn lines(text: &PageText) -> Vec<TextLine> {
     text.inner.lines.clone()
+}
+
+/// A search like `Document::search` that stops at `limit` matches.
+pub fn search(document: &Document, query: &str, start: u32, limit: usize) -> Arc<Search> {
+    let run = crate::search::Run::start(document.id, document.inner.clone(), document.search_texts.clone(), query, start, limit);
+    Arc::new(Search(run))
+}
+
+/// The pages whose text searches keep, and their bytes.
+pub fn search_texts(document: &Document) -> (usize, usize) {
+    document.search_texts.size()
+}
+
+/// The matches of `query` in a page's `text`, as a search finds them.
+pub fn find(text: &str, query: &str) -> Vec<TextRange> {
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    crate::search::find(&crate::search::searchable(&utf16), &crate::search::fold_query(query), usize::MAX)
+}
+
+/// `text` as matching sees it, line breaks as spaces.
+pub fn folded(text: &str) -> String {
+    let mut folded = String::new();
+    for c in text.chars() {
+        crate::search::fold(if c == '\n' { ' ' } else { c }, &mut |f| folded.push(f));
+    }
+    folded
+}
+
+/// The query as matching sees it.
+pub fn folded_query(query: &str) -> String {
+    crate::search::fold_query(query).into_iter().collect()
+}
+
+/// The snippet a results list shows for `range` of a page's `text`.
+pub fn snippet(text: &str, range: TextRange) -> Snippet {
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    crate::search::snippet(&crate::search::searchable(&utf16), range)
 }
 
 /// A worker for a document on the calling thread, outside the pool: one worker's caches, a stack

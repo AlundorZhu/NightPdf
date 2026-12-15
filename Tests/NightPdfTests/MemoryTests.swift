@@ -89,8 +89,8 @@ nonisolated final class FootprintPeak: @unchecked Sendable {
 ///   pages just off screen one screenful (`DocumentView.limitTiles`).
 /// - hayro: per thread of the core its glyph cache (`GLYPH_BUDGET`, 4 MB), its
 ///   render buffers (≤ 4 MB measured) and a tile in flight (4 MB); the
-///   decoded page content (`DECODED_BUDGET`, 8 MB), the search strings
-///   (`PageStrings.byteBudget`, 8 MB) and the idle tile buffers
+///   decoded page content (`DECODED_BUDGET`, 8 MB), the search texts
+///   (`TEXT_BUDGET`, 8 MB) and the idle tile buffers
 ///   (`TileBuffers.limit` × 4 MB). Measured: 108–117 MB given back by a
 ///   memory warning after zooming in a 1440 × 900 window. At the fit the
 ///   glyph caches hold one scale's glyphs (`hayroAtFit`: a memory warning
@@ -108,11 +108,11 @@ nonisolated struct MemoryBudget {
     }
 
     static var hayro: Int {
-        HayroDocument.workerCount * (12 << 20) + (8 << 20) + PageStrings.byteBudget + TileBuffers.limit * TileBuffers.size
+        HayroDocument.workerCount * (12 << 20) + (8 << 20) + (8 << 20) + TileBuffers.limit * TileBuffers.size
     }
 
     static var hayroAtFit: Int {
-        HayroDocument.workerCount * (4 << 20) + (8 << 20) + PageStrings.byteBudget + TileBuffers.limit * TileBuffers.size
+        HayroDocument.workerCount * (4 << 20) + (8 << 20) + (8 << 20) + TileBuffers.limit * TileBuffers.size
     }
 
     static let view = 12 << 20

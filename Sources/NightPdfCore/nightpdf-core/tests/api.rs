@@ -60,11 +60,11 @@ fn pages_carry_the_crop_box_in_full_precision_and_the_rotation() {
     .unwrap();
     assert_eq!(doc.page_count(), 3);
     assert_eq!(
-        doc.pages(),
+        doc.pages().iter().map(|b| (b.crop, b.rotation)).collect::<Vec<_>>(),
         [
-            PageBox { crop: Rect { x0: 10.125, y0: 20.5, x1: 290.0625, y1: 380.25 }, rotation: 90 },
-            PageBox { crop: Rect { x0: 0.0, y0: 0.0, x1: 612.0, y1: 792.0 }, rotation: 270 },
-            PageBox { crop: Rect { x0: 0.0, y0: 0.0, x1: 200.0, y1: 100.0 }, rotation: 180 },
+            (Rect { x0: 10.125, y0: 20.5, x1: 290.0625, y1: 380.25 }, 90),
+            (Rect { x0: 0.0, y0: 0.0, x1: 612.0, y1: 792.0 }, 270),
+            (Rect { x0: 0.0, y0: 0.0, x1: 200.0, y1: 100.0 }, 180),
         ]
     );
 }
@@ -601,6 +601,9 @@ fn pages_links_and_outline_are_the_internal_results() {
         for (b, info) in doc.pages().iter().zip(&infos) {
             assert_eq!([b.crop.x0, b.crop.y0, b.crop.x1, b.crop.y1], [info.crop_x0, info.crop_y0, info.crop_x1, info.crop_y1]);
             assert_eq!(b.rotation as i32, info.rotation);
+            assert_eq!((b.width, b.height), (info.width, info.height));
+            let t = b.to_display;
+            assert_eq!([t.a, t.b, t.c, t.d, t.tx, t.ty], info.transform);
         }
         for page in 0..doc.page_count() {
             let (raw, quads, strings) = testing::links(&doc, page);

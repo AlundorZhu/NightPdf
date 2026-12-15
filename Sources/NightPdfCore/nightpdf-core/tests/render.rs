@@ -64,6 +64,9 @@ fn page_infos_for_rotation_and_crop() {
     let info = info_case("/MediaBox [0 0 300 300] /CropBox [-50 100 200 500]");
     assert_eq!((info.crop_x0, info.crop_y0, info.crop_x1, info.crop_y1), (0.0, 100.0, 200.0, 300.0));
     assert_eq!((info.width, info.height), (200.0, 200.0));
+    // A page without area is A4.
+    let info = info_case("/MediaBox [10 10 10 510]");
+    assert!((info.width - 595.2756).abs() < 0.001 && (info.height - 841.8898).abs() < 0.001, "{info:?}");
 }
 
 #[test]
