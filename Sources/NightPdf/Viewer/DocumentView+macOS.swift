@@ -39,11 +39,6 @@ final class MacState {
         memoryPressure.cancel()
     }
 
-    /// Paged layout: how far the reader has pushed past the page's top or
-    /// bottom in the current scroll gesture, and whether it already turned.
-    var edgePush: CGFloat = 0
-    var turnedInGesture = false
-
     // Selection (TextSelection+macOS.swift)
     var selection: MacTextSelection?
     var press: MousePress?
@@ -71,9 +66,10 @@ struct AccessibilityKey {
 
 /// The scroll view around the pages: runs the document view's layout (its
 /// size, insets and the layout's changes all land here; `DocumentView` can't
-/// override `layout()`, its `layout` property has that name), lets the
-/// paged layout turn pages with the trackpad, and moves a continuous
-/// document narrower than the window sideways, which AppKit doesn't.
+/// override `layout()`, its `layout` property has that name), and moves
+/// what AppKit doesn't: a document narrower than the window sideways, and a
+/// horizontal one whose row fits the window's height along the row for up
+/// and down scrolls (a mouse wheel's only kind; down goes forward).
 final class DocumentScrollView: NSScrollView {
     weak var owner: DocumentView?
 
@@ -90,13 +86,14 @@ final class DocumentScrollView: NSScrollView {
     override func scrollWheel(with event: NSEvent) {
         if let owner {
             owner.userDidInteract()
-            if owner.handlePagedScroll(event) { return }
-            if owner.layoutMode == .continuous, event.scrollingDeltaX != 0, let viewport = owner.platformViewport(),
-               viewport.isUsable,
-               viewport.layout.size.width * viewport.zoom
-                   < viewport.size.width - viewport.insets.left - viewport.insets.right - 0.5 {
-                let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaX
-                                                            : event.scrollingDeltaX * DocumentView.keyLine
+            let horizontal = owner.layoutMode == .horizontal
+            let wheel = horizontal ? event.scrollingDeltaY : event.scrollingDeltaX
+            if wheel != 0, let viewport = owner.platformViewport(), viewport.isUsable,
+               horizontal ? viewport.layout.size.height * viewport.zoom
+                                <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5
+                          : viewport.layout.size.width * viewport.zoom
+                                < viewport.size.width - viewport.insets.left - viewport.insets.right - 0.5 {
+                let delta = event.hasPreciseScrollingDeltas ? wheel : wheel * DocumentView.keyLine
                 var origin = viewport.origin
                 origin.x -= delta / viewport.zoom
                 owner.platformScroll(to: viewport.clamped(origin), animated: false)
@@ -107,12 +104,11 @@ final class DocumentScrollView: NSScrollView {
 }
 
 /// Lets pages narrower than the window sit anywhere from its left side to
-/// its right in the continuous layout (the range `Viewport.clamped`
-/// allows), and in the paged layout centres a page that fits the window's
-/// width or height (leaving the layout's margins out), where AppKit would
-/// pin them to the top-left.
+/// its right (in the horizontal layout, a row shorter than the window from
+/// its top to its bottom: the range `Viewport.clamped` allows), where AppKit
+/// would pin them to the top-left.
 final class CenteringClipView: NSClipView {
-    var centersPage = false
+    var isHorizontal = false
 
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
@@ -122,19 +118,17 @@ final class CenteringClipView: NSClipView {
         // the current zoom, not the proposed one).
         let zoom = frame.width / rect.width
         let insets = enclosingScrollView?.contentInsets ?? NSEdgeInsetsZero
-        let width = rect.width - (insets.left + insets.right) / zoom
-        let slack = width - document.frame.width
+        let (length, before, after, content, proposed) = isHorizontal
+            ? (rect.height, insets.top, insets.bottom, document.frame.height, proposedBounds.origin.y)
+            : (rect.width, insets.left, insets.right, document.frame.width, proposedBounds.origin.x)
+        let slack = length - (before + after) / zoom - content
         // At the fit the document is as wide as the view, give or take
         // rounding, which mustn't leave it a sliver to scroll sideways.
         if slack >= -0.5 / zoom {
-            let centre = -insets.left / zoom - slack / 2
-            let reach = !centersPage && slack > 0.5 / zoom ? slack / 2 : 0
-            rect.origin.x = min(max(proposedBounds.origin.x, centre - reach), centre + reach)
-        }
-        let height = rect.height - (insets.top + insets.bottom) / zoom
-        let page = document.frame.height - DocumentLayout.topMargin - DocumentLayout.bottomMargin
-        if centersPage, page <= height + 0.5 / zoom {
-            rect.origin.y = DocumentLayout.topMargin + page / 2 - height / 2 - insets.top / zoom
+            let centre = -before / zoom - slack / 2
+            let reach = slack > 0.5 / zoom ? slack / 2 : 0
+            let across = min(max(proposed, centre - reach), centre + reach)
+            if isHorizontal { rect.origin.y = across } else { rect.origin.x = across }
         }
         return rect
     }
@@ -217,9 +211,6 @@ extension DocumentView {
     /// Lines scrolled by the arrow keys, and kept from the last screen by
     /// Page Down, in screen points.
     static let keyLine: CGFloat = 40
-    /// Paged layout: how far past a page's edge a scroll gesture must push to
-    /// turn the page, in screen points.
-    static let pageTurnPush: CGFloat = 60
 
     /// Once, from `init(frame:)`: builds the view hierarchy.
     func platformInstall() {
@@ -270,10 +261,8 @@ extension DocumentView {
         updateSelectionColor()
     }
 
-    /// What is on screen: the whole document in scrolling layouts, the
-    /// current page (`layout` is that page alone) in the paged one. nil while
-    /// the content doesn't have the layout's size yet (a layout pass is due).
-    /// Doesn't need a window.
+    /// What is on screen. nil while the content doesn't have the layout's
+    /// size yet (a layout pass is due). Doesn't need a window.
     func platformViewport() -> Viewport? {
         guard document != nil, mac.isLayingOut || mac.contentView.frame.size == layout.size else { return nil }
         let clip = mac.clipView
@@ -338,14 +327,11 @@ extension DocumentView {
     /// `layout` (or `layoutMode`) changed: the next layout pass resizes the
     /// content and applies it.
     func platformLayoutChanged() {
-        mac.clipView.centersPage = layoutMode == .paged
+        let horizontal = layoutMode == .horizontal
+        mac.clipView.isHorizontal = horizontal
+        mac.scrollView.verticalScrollElasticity = horizontal ? .automatic : .allowed
+        mac.scrollView.horizontalScrollElasticity = horizontal ? .allowed : .automatic
         mac.scrollView.needsLayout = true
-    }
-
-    /// Paged layout: shows a page, from its top (or with `fromEnd`, its
-    /// bottom: turning back by scrolling up), keeping a chosen zoom.
-    func platformShowPage(_ page: Int, animated: Bool) {
-        showPage(page, fromEnd: false)
     }
 
     var platformSelectedText: String? {
@@ -463,16 +449,14 @@ extension DocumentView {
         return [size.width, size.height, insets.top, insets.left, insets.bottom, insets.right]
     }
 
-    /// Scrollers only where there is somewhere to scroll: sideways once
-    /// zoomed in past the fit (at the fit, rounding would make AppKit show
-    /// one whose knob fills its track), and in the paged layout up and down
-    /// only for a page taller than the view.
+    /// Scrollers only where there is somewhere to scroll: along the pages,
+    /// and across them once zoomed in past the fit (at the fit, rounding
+    /// would make AppKit show one whose knob fills its track).
     private func updateScrollers() {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
-        let area = contentArea
-        let wide = layout.size.width * viewport.zoom > area.width + 0.5
-        let page = layout.size.height - DocumentLayout.topMargin - DocumentLayout.bottomMargin
-        let tall = layoutMode != .paged || page * viewport.zoom > area.height + 0.5
+        let horizontal = layoutMode == .horizontal
+        let wide = horizontal || layout.size.width * viewport.zoom > contentArea.width + 0.5
+        let tall = !horizontal || layout.size.height * viewport.zoom > contentArea.height + 0.5
         let scrollView = mac.scrollView
         if scrollView.hasHorizontalScroller != wide { scrollView.hasHorizontalScroller = wide }
         if scrollView.hasVerticalScroller != tall { scrollView.hasVerticalScroller = tall }
@@ -508,37 +492,36 @@ extension DocumentView {
 
     // MARK: - Keys
 
-    /// Arrow keys: a line up or down.
+    /// Arrow keys: a line up or down; in the horizontal layout, along the
+    /// row when it fits the view's height.
     func keyScroll(lines: CGFloat) {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         userDidInteract()
         var origin = viewport.origin
-        origin.y += lines * Self.keyLine / viewport.zoom
+        let step = lines * Self.keyLine / viewport.zoom
+        if layoutMode == .horizontal, viewport.layout.size.height * viewport.zoom
+               <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
+            origin.x += step
+        } else {
+            origin.y += step
+        }
         platformScroll(to: viewport.clamped(origin), animated: false)
     }
 
-    /// Page Up/Down and Space: a screenful less a line; the paged layout
-    /// turns the page once its end is shown.
+    /// Page Up/Down and Space: a screenful less a line.
     func keyPage(forward: Bool) {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         userDidInteract()
-        let step = max(viewport.unobscured.height - Self.keyLine / viewport.zoom, viewport.unobscured.height / 2)
-        var origin = viewport.origin
+        let length = layout.column(viewport.unobscured).height
+        let step = max(length - Self.keyLine / viewport.zoom, length / 2)
+        var origin = layout.column(viewport.origin)
         origin.y += forward ? step : -step
-        if layoutMode == .paged, isAtPageEdge(down: forward) {
-            turnPage(forward: forward)
-            return
-        }
-        platformScroll(to: viewport.clamped(origin), animated: false)
+        platformScroll(to: viewport.clamped(layout.column(origin)), animated: false)
     }
 
-    /// Left and right arrows: turn pages in the paged layout, else scroll
-    /// sideways when zoomed in.
+    /// Left and right arrows: scroll sideways (in the vertical layout, when
+    /// zoomed in).
     func keySideways(forward: Bool) {
-        if layoutMode == .paged {
-            turnPage(forward: forward)
-            return
-        }
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         userDidInteract()
         var origin = viewport.origin
@@ -546,103 +529,14 @@ extension DocumentView {
         platformScroll(to: viewport.clamped(origin), animated: false)
     }
 
-    /// Home and End: the document's start or end (paged: the first or last page).
+    /// Home and End: the document's start or end.
     func keyEnd(atStart: Bool) {
         guard let document, document.pageCount > 0 else { return }
         userDidInteract()
-        if layoutMode == .paged {
-            showPage(atStart ? 0 : document.pageCount - 1, fromEnd: false)
-            return
-        }
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         let y: CGFloat = atStart ? -.greatestFiniteMagnitude : .greatestFiniteMagnitude
-        platformScroll(to: viewport.clamped(CGPoint(x: viewport.origin.x, y: y)), animated: false)
-    }
-
-    // MARK: - Paged layout
-
-    /// Shows a page of the paged layout: its top, or its bottom when going
-    /// back by scrolling up past a page's top.
-    func showPage(_ page: Int, fromEnd: Bool) {
-        guard layoutMode == .paged, let document, page >= 0, page < document.pageCount else { return }
-        setPagedLayoutPage(page)
-        let wasLayingOut = mac.isLayingOut
-        mac.isLayingOut = true
-        defer { mac.isLayingOut = wasLayingOut }
-        if mac.contentView.frame.size != layout.size {
-            mac.contentView.setFrameSize(layout.size)
-        }
-        guard let viewport = platformViewport(), viewport.isUsable, let fit = viewport.fit else { return }
-        updateZoomRange()
-        let range = Self.zoomRange(fit: fit)
-        let zoom = autoScales ? fit : min(max(viewport.zoom, range.lowerBound), range.upperBound)
-        if abs(zoom - viewport.zoom) > zoom * 0.0001 {
-            mac.scrollView.magnification = zoom
-        }
-        guard let shown = platformViewport(), shown.isUsable else { return }
-        let start = CGPoint(x: -.greatestFiniteMagnitude, y: fromEnd ? .greatestFiniteMagnitude : -.greatestFiniteMagnitude)
-        platformScroll(to: shown.clamped(start), animated: false)
-        didScroll()
-    }
-
-    /// Whether the paged layout's page can't scroll further down (or up).
-    private func isAtPageEdge(down: Bool) -> Bool {
-        let clip = mac.clipView
-        var beyond = clip.bounds
-        beyond.origin.y += down ? layout.size.height : -layout.size.height
-        let landed = clip.constrainBoundsRect(beyond).origin.y
-        return abs(landed - clip.bounds.minY) < 0.5 / mac.scrollView.magnification
-    }
-
-    func turnPage(forward: Bool, fromEnd: Bool = false) {
-        guard let document else { return }
-        let page = currentPageIndex + (forward ? 1 : -1)
-        guard page >= 0, page < document.pageCount else { return }
-        userDidInteract()
-        showPage(page, fromEnd: fromEnd)
-    }
-
-    /// The paged layout's trackpad gestures: a horizontal swipe turns the
-    /// page; scrolling on past the top or bottom of the page by
-    /// `pageTurnPush` turns it too (not momentum, so a fling stops at the
-    /// page's end). True when the event was used up.
-    func handlePagedScroll(_ event: NSEvent) -> Bool {
-        guard layoutMode == .paged, let document, let viewport = platformViewport(), viewport.isUsable else { return false }
-        if event.phase == .began {
-            mac.edgePush = 0
-            mac.turnedInGesture = false
-        }
-        let fitsWidth = layout.size.width * viewport.zoom <= viewport.size.width - viewport.insets.left - viewport.insets.right + 0.5
-        if event.phase == .began, fitsWidth, NSEvent.isSwipeTrackingFromScrollEventsEnabled,
-           abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
-            let page = currentPageIndex
-            event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount],
-                                  dampenAmountThresholdMin: page < document.pageCount - 1 ? -1 : 0,
-                                  max: page > 0 ? 1 : 0) { [weak self] amount, phase, _, _ in
-                MainActor.assumeIsolated {
-                    // Fingers moving right (positive) go back, as in Safari.
-                    guard phase == .ended, amount != 0, let self, self.currentPageIndex == page else { return }
-                    self.turnPage(forward: amount < 0)
-                }
-            }
-            mac.turnedInGesture = true
-            return true
-        }
-        guard event.momentumPhase.isEmpty, !mac.turnedInGesture, event.scrollingDeltaY != 0 else { return false }
-        let up = event.scrollingDeltaY > 0
-        guard isAtPageEdge(down: !up) else {
-            mac.edgePush = 0
-            return false
-        }
-        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * Self.keyLine
-        mac.edgePush += abs(delta)
-        if mac.edgePush >= Self.pageTurnPush {
-            mac.edgePush = 0
-            mac.turnedInGesture = !event.phase.isEmpty
-            turnPage(forward: !up, fromEnd: up)
-            return true
-        }
-        return false
+        let origin = layout.column(CGPoint(x: layout.column(viewport.origin).x, y: y))
+        platformScroll(to: viewport.clamped(origin), animated: false)
     }
 
     // MARK: - Window

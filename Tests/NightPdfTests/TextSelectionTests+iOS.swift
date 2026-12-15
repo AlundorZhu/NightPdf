@@ -10,7 +10,7 @@ import UIKit
 
 /// The iOS text selection (`TextSelectionView`, the system's
 /// `UITextInteraction` on top) in a document view in a real window: words
-/// under a point, rectangles through zooms, Copy, taps, the paged layout and
+/// under a point, rectangles through zooms, Copy, taps, a layout switch and
 /// the pointer.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
@@ -194,30 +194,9 @@ struct TextSelectionTests {
 
         // A layout switch drops the selection with the text it was in.
         selection.setSelection(Self.range(page: 0, NSRange(location: 0, length: 8)))
-        view.layoutMode = .paged
+        view.layoutMode = .horizontal
         host.layout()
         #expect(view.selectedText == nil)
-    }
-
-    @Test func pagedLayoutSelectsOnThePageShown() async throws {
-        let host = try Host(mode: .paged)
-        let view = host.view
-        let selection = try Self.selectionView(host)
-        let cell = try #require(view.ios.pager?.cell(showing: 0))
-        #expect(selection.superview === cell && selection.frame == cell.contentView.frame)
-        let (quad, _) = try await Self.quad(of: "Contents", page: 0)
-        let point = try host.viewPoint(CGPoint(x: quad.bounds.midX, y: quad.bounds.midY), page: 0)
-        let word = try #require(selection.characterRange(at: selection.convert(point, from: view)))
-        #expect(selection.text(in: word) == "Contents")
-        selection.setSelection(word as? PageTextRange)
-
-        view.go(toPage: 3, addsToHistory: false)
-        host.layout()
-        #expect(view.selectedText == nil, "a page turn drops the selection")
-        let next = try #require(view.ios.pager?.cell(showing: 3))
-        #expect(selection.superview === next && selection.frame == next.contentView.frame)
-        #expect(selection.selectionRects(for: try #require(word as? PageTextRange)).isEmpty,
-                "a page not shown has no rectangles")
     }
 
     // MARK: - Pointer

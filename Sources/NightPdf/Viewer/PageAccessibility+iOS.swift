@@ -82,20 +82,20 @@ extension DocumentView {
         set {}
     }
 
-    /// Page turns and screenfuls for VoiceOver's three-finger swipes.
+    /// Screenfuls for VoiceOver's three-finger swipes (sideways ones in the
+    /// horizontal layout).
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let (ahead, back): (UIAccessibilityScrollDirection, UIAccessibilityScrollDirection) =
+            layoutMode == .horizontal ? (.right, .left) : (.down, .up)
         let forward: Bool
         switch direction {
-        case .down, .next: forward = true
-        case .up, .previous: forward = false
+        case ahead, .next: forward = true
+        case back, .previous: forward = false
         default: return false
         }
         guard let document, document.pageCount > 0 else { return false }
         userDidInteract()
-        if layoutMode == .paged {
-            let page = min(max(currentPageIndex + (forward ? 1 : -1), 0), document.pageCount - 1)
-            platformShowPage(page, animated: false)
-        } else if let viewport = platformViewport(), viewport.isUsable {
+        if let viewport = platformViewport(), viewport.isUsable {
             platformScroll(to: viewport.origin(stepping: forward), animated: false)
         }
         UIAccessibility.post(notification: .pageScrolled,
@@ -122,9 +122,8 @@ extension DocumentView {
         let local: CGRect
         if let pageLayer = livePageLayers[page], pageLayer.superlayer != nil {
             local = pageLayer.convert(rect, to: layer)
-        } else if layoutMode != .paged, layoutPages.contains(page), let viewport = platformViewport(),
-                  viewport.isUsable {
-            let frame = layout.frames[page - layoutPages.lowerBound]
+        } else if layout.frames.indices.contains(page), let viewport = platformViewport(), viewport.isUsable {
+            let frame = layout.frames[page]
             local = CGRect(x: (frame.minX + rect.minX - viewport.origin.x) * viewport.zoom,
                            y: (frame.minY + rect.minY - viewport.origin.y) * viewport.zoom,
                            width: rect.width * viewport.zoom, height: rect.height * viewport.zoom)
@@ -167,14 +166,12 @@ extension DocumentView {
         return state.elements
     }
 
-    /// The pages on screen and one either side (paged: the page shown).
+    /// The pages on screen and one either side.
     private func accessibilityPages() -> [Int] {
         guard let document, document.pageCount > 0, let viewport = platformViewport(), viewport.isUsable else {
             return []
         }
-        if layoutMode == .paged { return [currentPageIndex] }
         let shown = layout.rows(intersecting: viewport.visible).flatMap { Array(layout.rows[$0].pages) }
-            .map { $0 + layoutPages.lowerBound }
         guard let first = shown.min(), let last = shown.max() else { return [] }
         return Array(max(first - 1, 0)...min(last + 1, document.pageCount - 1))
     }

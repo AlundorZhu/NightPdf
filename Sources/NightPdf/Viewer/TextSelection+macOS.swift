@@ -290,9 +290,8 @@ extension DocumentView {
         guard let viewport = platformViewport(), viewport.isUsable,
               let text = document?.textIfLoaded(onPage: target.page),
               let quad = text.quads(for: target.range).first else { return }
-        let local = target.page - layoutPages.lowerBound
-        guard layoutPages.contains(target.page) else { return }
-        let rect = viewport.documentRect(quad.bounds, page: local)
+        guard layout.frames.indices.contains(target.page) else { return }
+        let rect = viewport.documentRect(quad.bounds, page: target.page)
         let font = NSFont.systemFont(ofSize: max(rect.height * 0.8, 4))
         mac.contentView.showDefinition(for: NSAttributedString(string: target.text, attributes: [.font: font]),
                                        at: CGPoint(x: rect.minX, y: rect.maxY - rect.height * 0.2))

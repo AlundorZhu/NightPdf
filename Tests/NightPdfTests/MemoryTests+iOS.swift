@@ -10,7 +10,8 @@ import UIKit
 
 /// The iOS document view's memory over a long document, in a real window of
 /// the test host: scrolling end to end with flings, zooming to the maximum
-/// and back, paging, a memory warning and closing.
+/// and back, stepping through the horizontal layout, a memory warning and
+/// closing.
 ///
 /// Budgets: `MemoryBudget` for the screen's pixels, in bytes of footprint
 /// above the host's before the document opened.
@@ -35,7 +36,7 @@ struct IOSMemoryTests {
             view.layoutIfNeeded()
         }
 
-        var scrollView: ZoomingScrollView { view.activeScrollView! }
+        var scrollView: ZoomingScrollView { view.ios.scrollView }
 
         var maxY: CGFloat {
             max(scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height, 0)
@@ -193,14 +194,14 @@ struct IOSMemoryTests {
         }
     }
 
-    @Test func pagedHundredPages() async throws {
-        try await run("paged", layout: .paged) { host, reading in
+    @Test func horizontalHundredSteps() async throws {
+        try await run("horizontal", layout: .horizontal) { host, reading in
             for _ in 0..<100 {
                 host.view.step(forward: true)
                 await host.frames(0.1)
             }
             await host.frames(1)
-            let end = reading("100 pages")
+            let end = reading("100 steps")
             #expect(end.peak <= Self.budget.moving)
             #expect(end.now <= Self.budget.settled)
         }

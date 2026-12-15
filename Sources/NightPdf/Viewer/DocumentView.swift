@@ -10,8 +10,9 @@ import AppKit
 import UIKit
 #endif
 
-/// Shows a `HayroDocument` and reads it with the reader: scrolling or paged
-/// layouts, zoom, jumps, links, search highlights, the saved position.
+/// Shows a `HayroDocument` and reads it with the reader: vertical or
+/// horizontal scrolling, zoom, jumps, links, search highlights, the saved
+/// position.
 ///
 /// This file holds everything that doesn't depend on UIKit or AppKit
 /// scrolling, working through `Viewport` and `PageLayer`. The platform files
@@ -36,8 +37,8 @@ final class DocumentView: PlatformView {
         }
     }
 
-    /// Switching keeps the current page, shows its top, fits the new layout,
-    /// and adds nothing to the history.
+    /// Switching keeps the current page, shows its start, fits the new
+    /// layout, and adds nothing to the history.
     var layoutMode: PageLayout = .continuous {
         didSet {
             guard layoutMode != oldValue else { return }
@@ -77,17 +78,14 @@ final class DocumentView: PlatformView {
     private(set) var currentPageIndex = 0
 
     /// The spot on the reading line, in the page's user space: where `go(to:)`
-    /// comes back to the same scroll position. Paged layouts give the page
-    /// alone. Doesn't need a window, so it can still be read after the view
-    /// has left one (saving when a window closes).
+    /// comes back to the same scroll position. Doesn't need a window, so it
+    /// can still be read after the view has left one (saving when a window
+    /// closes).
     var readingDestination: PageDestination? {
-        guard document != nil else { return nil }
-        if layoutMode == .paged { return PageDestination(pageIndex: currentPageIndex) }
-        guard var destination = platformViewport()?.readingDestination() else { return nil }
-        destination.pageIndex += layoutPages.lowerBound
+        guard document != nil, let destination = platformViewport()?.readingDestination() else { return nil }
         // Until the reader scrolls, the spot jumped to, when the reading line
         // is on another page: the one before it near the end.
-        if let anchor, anchor.pageIndex != destination.pageIndex, layoutPages.contains(anchor.pageIndex) { return anchor }
+        if let anchor, anchor.pageIndex != destination.pageIndex { return anchor }
         return destination
     }
 
@@ -116,8 +114,8 @@ final class DocumentView: PlatformView {
 
     #if os(iOS)
     /// Height of the floating bars over the bottom of the view, beyond the
-    /// safe area. The scrolling layouts leave room for it so the end of the
-    /// document can scroll clear of the bars.
+    /// safe area. The layouts leave room for it so the end of the document
+    /// can scroll clear of the bars.
     var bottomObscuredHeight: CGFloat = 0 {
         didSet {
             guard bottomObscuredHeight != oldValue else { return }
@@ -140,11 +138,8 @@ final class DocumentView: PlatformView {
 
     // MARK: Layout state (read by the platform files)
 
-    /// Where the pages sit, in document points. Scrolling layouts hold every
-    /// page; the paged layout holds one page (`.single`), the current one.
+    /// Where the pages sit, in document points.
     private(set) var layout = DocumentLayout(pageSizes: [], mode: .continuous)
-    /// The document pages `layout` holds, in order.
-    private(set) var layoutPages: Range<Int> = 0..<0
     /// Pages with a layer on screen (or just off it), by page index.
     private(set) var livePageLayers: [Int: PageLayer] = [:]
 
@@ -164,13 +159,14 @@ final class DocumentView: PlatformView {
     /// height off.
     private var anchor: PageDestination?
     private var hasLaidOut = false
+    private var startsCentred = false
     private var reusablePageLayers: [PageLayer] = []
     /// The content area (view size minus insets) the render base was made
     /// for, and the backing scale; nil until the first layout.
     private var renderArea: CGSize?
     private var renderBacking: CGFloat = 2
-    /// The zoom the scrolling layouts' tiles are rendered for, once the
-    /// reader has zoomed away from the fit (`limitTiles`); nil: the fit.
+    /// The zoom the tiles are rendered for, once the reader has zoomed away
+    /// from the fit (`limitTiles`); nil: the fit.
     private var renderZoom: CGFloat?
     /// iOS: the area waiting for its 0.3 s to pass.
     private var renderAreaTask: (area: CGSize, task: Task<Void, Never>)?
@@ -227,8 +223,8 @@ final class DocumentView: PlatformView {
 
     // MARK: - Commands
 
-    /// Moves to a destination's spot on the reading line (paged: shows its
-    /// page). With `addsToHistory`, `onJump` hears about it first.
+    /// Moves to a destination's spot on the reading line. With
+    /// `addsToHistory`, `onJump` hears about it first.
     func go(to destination: PageDestination, addsToHistory: Bool, animated: Bool = false) {
         guard let document, document.pageCount > 0 else { return }
         var destination = destination
@@ -245,7 +241,7 @@ final class DocumentView: PlatformView {
         }
     }
 
-    /// The top of a page.
+    /// The start of a page.
     func go(toPage page: Int, addsToHistory: Bool) {
         go(to: PageDestination(pageIndex: page), addsToHistory: addsToHistory)
     }
@@ -302,16 +298,10 @@ final class DocumentView: PlatformView {
     }
 
     #if os(iOS)
-    /// About a screenful forward or back (knocks); paged layouts turn the
-    /// page. Never adds to the history.
+    /// About a screenful forward or back (knocks). Never adds to the history.
     func step(forward: Bool) {
         guard let document, document.pageCount > 0 else { return }
         anchor = nil
-        if layoutMode == .paged {
-            let page = min(max(currentPageIndex + (forward ? 1 : -1), 0), document.pageCount - 1)
-            if page != currentPageIndex { platformShowPage(page, animated: true) }
-            return
-        }
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         platformScroll(to: viewport.origin(stepping: forward), animated: true)
     }
@@ -364,8 +354,7 @@ final class DocumentView: PlatformView {
               viewPoint.x.isFinite, viewPoint.y.isFinite else { return nil }
         let documentPoint = CGPoint(x: viewport.origin.x + viewPoint.x / viewport.zoom,
                                     y: viewport.origin.y + viewPoint.y / viewport.zoom)
-        guard let (page, point) = viewport.userPoint(documentPoint) else { return nil }
-        return (page + layoutPages.lowerBound, point)
+        return viewport.userPoint(documentPoint)
     }
 
     // MARK: - Zoom rules
@@ -451,45 +440,27 @@ final class DocumentView: PlatformView {
         anchor = nil
     }
 
-    /// The paged layouts' page changed (scrolling layouts work it out
-    /// themselves in `didScroll`).
-    func setCurrentPage(_ page: Int) {
-        guard page != currentPageIndex, let document, page >= 0, page < document.pageCount else { return }
-        currentPageIndex = page
-        onPageChange?(page)
-    }
-
-    /// The paged layout shows `page`: `layout` becomes that page alone.
-    func setPagedLayoutPage(_ page: Int) {
-        guard layoutMode == .paged, let document, page >= 0, page < document.pageCount,
-              layoutPages != page..<(page + 1) else { return }
-        layoutPages = page..<(page + 1)
-        layout = DocumentLayout(pageSizes: [document.pages[page].size], mode: .single)
-        platformLayoutChanged()
-        setCurrentPage(page)
-    }
-
     /// Builds a viewport over `layout` from the platform's scroll geometry.
     func makeViewport(zoom: CGFloat, origin: CGPoint, size: CGSize,
                       insets: (top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat)) -> Viewport? {
-        guard let document, layoutPages.upperBound <= document.pages.count else { return nil }
-        return Viewport(layout: layout, pages: Array(document.pages[layoutPages]), zoom: zoom,
-                        origin: origin, size: size, insets: insets)
+        guard let document else { return nil }
+        return Viewport(layout: layout, pages: document.pages, zoom: zoom, origin: origin, size: size, insets: insets)
     }
 
     // MARK: - Page layers
 
     /// Gives every page in a row the visible document rectangle (of `layout`)
     /// touches a live layer in `platformContainerLayer`, however many that
-    /// is, plus up to `marginPageLimit` more within a screen above and below.
-    /// Layers that fall out are recycled.
+    /// is, plus up to `marginPageLimit` more within a screen before and
+    /// after. Layers that fall out are recycled.
     func arrangePages(visible: CGRect) {
-        guard let container = platformContainerLayer, document != nil, visible.height > 0,
-              !visible.isNull, visible.minY.isFinite, visible.maxY.isFinite else { return }
+        let span = layout.column(visible)
+        guard let container = platformContainerLayer, document != nil, span.height > 0,
+              !span.isNull, span.minY.isFinite, span.maxY.isFinite else { return }
         let rows = layout.rows(intersecting: visible)
         var wanted = rows.flatMap { Array(layout.rows[$0].pages) }
         let visibleCount = wanted.count
-        let margin = layout.rows(intersecting: visible.insetBy(dx: 0, dy: -visible.height))
+        let margin = layout.rows(intersecting: layout.column(span.insetBy(dx: 0, dy: -span.height)))
         var below = rows.isEmpty ? margin.lowerBound : rows.upperBound
         var above = (rows.isEmpty ? margin.lowerBound : rows.lowerBound) - 1
         // Alternate below and above, nearest rows first.
@@ -501,7 +472,7 @@ final class DocumentView: PlatformView {
             below += 1
             above -= 1
         }
-        let pages = Set(wanted.map { $0 + layoutPages.lowerBound })
+        let pages = Set(wanted)
         let changed = pages != Set(livePageLayers.keys)
 
         CATransaction.begin()
@@ -511,7 +482,7 @@ final class DocumentView: PlatformView {
         }
         for page in pages {
             let layer = livePageLayers[page] ?? pageLayer(forPage: page)
-            layer.frame = layout.frames[page - layoutPages.lowerBound]
+            layer.frame = layout.frames[page]
             if layer.superlayer !== container { container.addSublayer(layer) }
         }
         CATransaction.commit()
@@ -524,7 +495,7 @@ final class DocumentView: PlatformView {
     func pageLayer(forPage page: Int) -> PageLayer {
         if let layer = livePageLayers[page] { return layer }
         let document = document!
-        let scale = renderScale(forPage: page)
+        let scale = renderScale
         let layer: PageLayer
         if let reused = reusablePageLayers.popLast() {
             reused.show(document: document, pageIndex: page, night: invertsPages, renderScale: scale)
@@ -562,39 +533,22 @@ final class DocumentView: PlatformView {
     }
 
     /// Whether a live layer shows part of the visible document rectangle (of
-    /// `layout`). In the paged layout only the current page's does: its
-    /// neighbours sit in cells of their own, at the same frame.
+    /// `layout`).
     func isOnScreen(_ layer: PageLayer, visible: CGRect) -> Bool {
-        guard layoutMode != .paged || layer.pageIndex == layoutPages.lowerBound else { return false }
-        return layer.frame.intersects(visible)
+        layer.frame.intersects(visible)
     }
 
     // MARK: - Render base
 
-    /// The tiles' `contentsScale` for a page: backing scale × the zoom the
-    /// tiles are for × 1.01. That zoom is the fit the render area gives (the
-    /// document's fit, or in paged layouts the page's whole-page fit) until
-    /// the reader zooms: then the scrolling layouts' `renderZoom`, and the
-    /// paged layout's page shown at its zoom (the pages beside it, on iOS,
-    /// are at their fit).
-    func renderScale(forPage page: Int) -> CGFloat {
-        if layoutMode == .paged, !autoScales, page == layoutPages.lowerBound, let zoom = platformViewport()?.zoom {
-            return min(PageLayer.renderScale(backing: renderBacking, zoom: zoom), TiledPageLayer.maxScale)
-        }
-        if let renderZoom, layoutMode != .paged {
+    /// The tiles' `contentsScale`: backing scale × the zoom the tiles are
+    /// for × 1.01. That zoom is the fit the render area gives until the
+    /// reader zooms, then `renderZoom`.
+    var renderScale: CGFloat {
+        if let renderZoom {
             return min(PageLayer.renderScale(backing: renderBacking, zoom: renderZoom), TiledPageLayer.maxScale)
         }
-        return PageLayer.renderScale(backing: renderBacking, zoom: renderFit(forPage: page) ?? 1)
-    }
-
-    private func renderFit(forPage page: Int) -> CGFloat? {
-        guard let area = renderArea, let document, document.pages.indices.contains(page) else { return nil }
-        if layoutMode == .paged {
-            let size = document.pages[page].size
-            let fit = min(area.width / size.width, area.height / size.height)
-            return fit.isFinite && fit > 0 ? fit : nil
-        }
-        return layout.fitScale(viewportWidth: area.width)
+        let fit = renderArea.flatMap { layout.fitScale(viewport: $0) }
+        return PageLayer.renderScale(backing: renderBacking, zoom: fit ?? 1)
     }
 
     /// Notes the content area; a change re-renders live pages (once the size
@@ -653,7 +607,7 @@ final class DocumentView: PlatformView {
         let viewport = duringLayout ? nil : platformViewport()
         let visible = viewport?.isUsable == true ? viewport?.visible ?? .null : .null
         for layer in livePageLayers.values {
-            let scale = renderScale(forPage: layer.pageIndex)
+            let scale = renderScale
             guard abs(scale - layer.renderScale) > layer.renderScale * 0.01 else { continue }
             let shown = isOnScreen(layer, visible: visible) ? layer.frame.intersection(visible) : .null
             if shown.isNull || shown.isEmpty {
@@ -671,38 +625,20 @@ final class DocumentView: PlatformView {
 
     private func rebuildLayout() {
         for layer in Array(livePageLayers.values) { recycle(layer) }
+        startsCentred = true
         renderZoom = nil
-        if let document {
-            switch layoutMode {
-            case .continuous:
-                layoutPages = 0..<document.pageCount
-                layout = DocumentLayout(pageSizes: document.pages.map(\.size), mode: .continuous)
-            case .paged:
-                let page = min(currentPageIndex, max(document.pageCount - 1, 0))
-                layoutPages = page..<min(page + 1, document.pageCount)
-                layout = DocumentLayout(pageSizes: document.pages[layoutPages].map(\.size), mode: .single)
-            }
-        } else {
-            layoutPages = 0..<0
-            layout = DocumentLayout(pageSizes: [], mode: .continuous)
-        }
+        layout = DocumentLayout(pageSizes: document?.pages.map(\.size) ?? [],
+                                mode: layoutMode == .horizontal ? .horizontal : .continuous)
         platformLayoutChanged()
     }
 
-    /// Scrolls (or turns) to a destination now; false when the view can't
-    /// scroll yet.
+    /// Scrolls to a destination now; false when the view can't scroll yet.
     @discardableResult
     private func move(to destination: PageDestination, animated: Bool) -> Bool {
-        if layoutMode == .paged {
-            guard hasLaidOut else { return false }
-            platformShowPage(destination.pageIndex, animated: animated)
-            return true
-        }
-        guard hasLaidOut, let viewport = platformViewport(), viewport.isUsable,
-              layoutPages.contains(destination.pageIndex) else { return false }
-        var local = destination
-        local.pageIndex -= layoutPages.lowerBound
-        guard let origin = viewport.origin(for: local) else { return true }   // non-finite: dropped
+        guard hasLaidOut, let viewport = platformViewport(), viewport.isUsable else { return false }
+        guard var origin = viewport.origin(for: destination) else { return true }   // non-finite: dropped
+        origin = viewport.clamped(origin, centred: startsCentred)
+        startsCentred = false
         platformScroll(to: origin, animated: animated)
         if !animated { refreshPages() }
         return true
@@ -751,13 +687,14 @@ final class DocumentView: PlatformView {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         arrangePages(visible: viewport.visible)
         limitTiles(viewport, settling: true, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
-        if layoutMode != .paged {
-            // Until the reader scrolls, the page jumped to, while on screen.
-            let jumped = anchor.map(\.pageIndex).flatMap { page in
-                layoutPages.contains(page) && layout.frames[page - layoutPages.lowerBound].intersects(viewport.visible) ? page : nil
-            }
-            setCurrentPage(jumped ?? viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd) + layoutPages.lowerBound)
+        // Until the reader scrolls, the page jumped to, while on screen.
+        let jumped = anchor.map(\.pageIndex).flatMap { page in
+            layout.frames.indices.contains(page) && layout.frames[page].intersects(viewport.visible) ? page : nil
         }
+        let page = jumped ?? viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd)
+        guard page != currentPageIndex else { return }
+        currentPageIndex = page
+        onPageChange?(page)
     }
 
     /// Keeps the tiles Core Animation holds near what the screen needs.
@@ -806,7 +743,7 @@ final class DocumentView: PlatformView {
                 offscreen.append((distance, layer))
             } else if let tiles = layer.tiles {
                 let shown = shown.offsetBy(dx: -layer.frame.minX, dy: -layer.frame.minY)
-                let target = autoScales ? renderScale(forPage: layer.pageIndex) : zoomScale
+                let target = autoScales ? renderScale : zoomScale
                 // Zooming out, tiles much denser than the end's start over too.
                 let stale = rebaseScale.map { !densities.contains(tiles.levelScale(for: $0) / $0) } ?? false
                     || (start != nil && layer.renderScale > 2 * target)
@@ -826,10 +763,10 @@ final class DocumentView: PlatformView {
                 extra.append((max(tiles.drawnBytes - needed, 0), shown, layer))
             }
         }
-        if rebased, let rebaseZoom, layoutMode != .paged {
+        if rebased, let rebaseZoom {
             renderZoom = autoScales ? nil : rebaseZoom
             for (_, layer) in offscreen {
-                let scale = renderScale(forPage: layer.pageIndex)
+                let scale = renderScale
                 if abs(scale - layer.renderScale) > layer.renderScale * 0.01 { layer.setRenderScale(scale) }
             }
         }
@@ -949,24 +886,21 @@ final class DocumentView: PlatformView {
         }
         let visible = viewport.visible
         let offscreen = livePageLayers.values.filter { !isOnScreen($0, visible: visible) && $0.tileBytes > 0 }
-            .sorted { abs($0.frame.midY - visible.midY) > abs($1.frame.midY - visible.midY) }
+            .sorted { abs(layout.column($0.frame).midY - layout.column(visible).midY)
+                > abs(layout.column($1.frame).midY - layout.column(visible).midY) }
         for layer in offscreen where held > cap {
             held -= layer.tileBytes
             layer.dropTiles()
         }
     }
 
-    /// The paged layout turns to the match's page first (at once), then
-    /// scrolls within it like the scrolling layouts: a zoomed-in page shows
-    /// the match, not its top.
     private func reveal(page: Int, quads: [Quad]) {
-        if quads.isEmpty || (layoutMode == .paged && !layoutPages.contains(page)) {
+        guard !quads.isEmpty else {
             go(toPage: page, addsToHistory: false)
+            return
         }
-        guard !quads.isEmpty, let viewport = platformViewport(), viewport.isUsable,
-              layoutPages.contains(page) else { return }
-        let local = page - layoutPages.lowerBound
-        let rect = quads.map { viewport.documentRect($0.bounds, page: local) }.reduce(CGRect.null) { $0.union($1) }
+        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        let rect = quads.map { viewport.documentRect($0.bounds, page: page) }.reduce(CGRect.null) { $0.union($1) }
         let top = viewport.insets.top + Viewport.readingMargin
         #if os(iOS)
         // Clear of the search bar above and the keyboard below.
@@ -1022,11 +956,8 @@ final class DocumentView: PlatformView {
     private func prefetchPages() -> [Int] {
         guard let document, document.pageCount > 0 else { return [] }
         var pages: [Int]
-        if layoutMode == .paged {
-            pages = [currentPageIndex]
-        } else if let viewport = platformViewport(), viewport.isUsable {
+        if let viewport = platformViewport(), viewport.isUsable {
             pages = layout.rows(intersecting: viewport.visible).flatMap { Array(layout.rows[$0].pages) }
-                .map { $0 + layoutPages.lowerBound }
         } else {
             pages = [currentPageIndex]
         }

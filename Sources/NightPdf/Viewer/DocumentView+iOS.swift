@@ -10,10 +10,7 @@ import UIKit.UIGestureRecognizerSubclass
 /// The iOS document view's stored state (extensions can't add stored
 /// properties to `DocumentView`).
 final class IOSState {
-    /// The scrolling layouts' scroll view; hidden in the paged layout.
     let scrollView = ZoomingScrollView()
-    /// The paged layout's pages; nil in the scrolling layouts.
-    var pager: PagedContainer?
     let touchObserver = TouchObserver()
     /// The window's scene activity and its text fields' editing.
     var windowObservers: [NSObjectProtocol] = []
@@ -35,7 +32,7 @@ final class IOSState {
     /// Where the scroll the last arrow key started ends; nil once it has.
     var keyScrollTarget: CGPoint?
     let accessibility = PageAccessibility()
-    /// The text selection, over the zoomed content of the scroll view in use.
+    /// The text selection, over the scroll view's zoomed content.
     var selectionView: TextSelectionView?
 }
 
@@ -95,13 +92,11 @@ extension DocumentView {
         releaseMemory()
     }
 
-    /// What is on screen: the whole document in scrolling layouts, the
-    /// current page (`layout` is that page alone) in the paged one. nil while
-    /// the view can't scroll (no size, no document). Doesn't need a window.
+    /// What is on screen. nil while the view can't scroll (no size, no
+    /// document). Doesn't need a window.
     func platformViewport() -> Viewport? {
-        guard let scrollView = activeScrollView, scrollView.bounds.width > 0, scrollView.bounds.height > 0 else {
-            return nil
-        }
+        let scrollView = ios.scrollView
+        guard scrollView.bounds.width > 0, scrollView.bounds.height > 0 else { return nil }
         let zoom = scrollView.zoomScale
         let insets = scrollView.obscured
         return makeViewport(zoom: zoom,
@@ -112,7 +107,8 @@ extension DocumentView {
 
     /// Scrolls so `origin` (a document point of `layout`) is at the top-left.
     func platformScroll(to origin: CGPoint, animated: Bool) {
-        guard let scrollView = activeScrollView, origin.x.isFinite, origin.y.isFinite else { return }
+        guard origin.x.isFinite, origin.y.isFinite else { return }
+        let scrollView = ios.scrollView
         ios.keyScrollTarget = nil
         let zoom = scrollView.zoomScale
         let offset = scrollView.clampedOffset(CGPoint(x: origin.x * zoom, y: origin.y * zoom))
@@ -127,8 +123,8 @@ extension DocumentView {
     /// Sets the zoom, keeping `viewPoint` (or the middle of the unobscured
     /// area) in place. Doesn't decide `autoScales`: the shared code does.
     func platformSetZoom(_ zoom: CGFloat, centeredAt viewPoint: CGPoint?, animated: Bool) {
-        guard let scrollView = activeScrollView, let viewport = platformViewport(), viewport.isUsable,
-              zoom.isFinite, zoom > 0 else { return }
+        guard let viewport = platformViewport(), viewport.isUsable, zoom.isFinite, zoom > 0 else { return }
+        let scrollView = ios.scrollView
         ios.keyScrollTarget = nil
         let insets = scrollView.obscured
         let point = viewPoint ?? CGPoint(x: insets.left + (bounds.width - insets.left - insets.right) / 2,
@@ -152,7 +148,7 @@ extension DocumentView {
         UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
             self.withoutScrollCallbacks(apply)
             // Pages for the whole way, not just the end: none goes blank mid-zoom.
-            if scrollView === self.ios.scrollView, let after = self.platformViewport()?.visible {
+            if let after = self.platformViewport()?.visible {
                 self.arrangePages(visible: before.union(after))
             }
         } completion: { _ in
@@ -165,33 +161,10 @@ extension DocumentView {
 
     /// `layout` (or `layoutMode`) changed: resize the content and lay out again.
     func platformLayoutChanged() {
-        // Another layout, document or page (paged): the selection's text is gone.
+        // Another layout or document: the selection's text is gone.
         clearSelection()
-        if layoutMode == .paged {
-            ios.pager?.dropStaleCells(live: livePageLayers)
-        } else {
-            removePager()
-        }
         takeKeyboardIfFree()
         setNeedsLayout()
-    }
-
-    /// Paged layout: show a page (and make it the current one).
-    func platformShowPage(_ page: Int, animated: Bool) {
-        guard let pager = ios.pager, pager.bounds.width > 0 else {
-            setPagedLayoutPage(page)
-            return
-        }
-        let offset = CGPoint(x: CGFloat(page) * pager.bounds.width, y: 0)
-        if animated {
-            pager.setContentOffset(offset, animated: true)
-        } else {
-            withoutScrollCallbacks {
-                pager.setContentOffset(offset, animated: false)
-                tileCells(around: page)
-            }
-            pagedPageDidChange(to: page)
-        }
     }
 
     var platformSelectedText: String? {
@@ -217,13 +190,12 @@ extension DocumentView {
     }
 
     var platformIsPinching: Bool {
-        activeScrollView.map { $0.isZooming || $0.isZoomBouncing } ?? false
+        ios.scrollView.isZooming || ios.scrollView.isZoomBouncing
     }
 
-    /// The layer `arrangePages` puts page layers in (the zoomed content); nil
-    /// in the paged layout, whose cells place their own.
+    /// The layer `arrangePages` puts page layers in (the zoomed content).
     var platformContainerLayer: CALayer? {
-        layoutMode == .paged ? nil : ios.scrollView.contentView.layer
+        ios.scrollView.contentView.layer
     }
 
     func platformBottomInsetChanged() {
@@ -234,15 +206,6 @@ extension DocumentView {
 // MARK: - Layout
 
 extension DocumentView {
-    /// The scroll view that holds `layout`: the scrolling layouts' one, or
-    /// the paged layout's cell for the current page.
-    var activeScrollView: ZoomingScrollView? {
-        if layoutMode == .paged {
-            return ios.pager?.cell(showing: layoutPages.lowerBound)
-        }
-        return ios.scrollView
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
@@ -250,19 +213,13 @@ extension DocumentView {
         defer { ios.isLayingOut = false }
         let sizeChanged = ios.lastBoundsSize != .zero && ios.lastBoundsSize != bounds.size
         // Read before the new size moves anything: the reading spot to keep.
-        let keep = sizeChanged && layoutMode != .paged ? ios.settledDestination : nil
+        let keep = sizeChanged ? ios.settledDestination : nil
         ios.lastBoundsSize = bounds.size
         if window != nil { ios.lastSafeInsets = safeAreaInsets }
-        let safe = ios.lastSafeInsets
-
-        if layoutMode == .paged {
-            layoutPaged(safe: safe)
-        } else {
-            layoutScrolling(safe: safe)
-        }
+        layoutScrolling(safe: ios.lastSafeInsets)
         if let keep { go(to: keep, addsToHistory: false) }
         didLayout()
-        if layoutMode != .paged { ios.settledDestination = readingDestination }
+        ios.settledDestination = readingDestination
         placeSelectionView()
     }
 
@@ -273,9 +230,9 @@ extension DocumentView {
 
     private func layoutScrolling(safe: UIEdgeInsets) {
         let scrollView = ios.scrollView
-        scrollView.isHidden = false
         withoutScrollCallbacks {
             if scrollView.frame != bounds { scrollView.frame = bounds }
+            scrollView.isHorizontal = layout.mode == .horizontal
             scrollView.obscured = UIEdgeInsets(top: safe.top, left: safe.left,
                                                bottom: safe.bottom + bottomObscuredHeight, right: safe.right)
             scrollView.setDocumentSize(layout.size)
@@ -309,21 +266,16 @@ extension DocumentView {
     func noteScrolled() {
         guard !ios.isLayingOut else { return }
         didScroll()
-        if layoutMode != .paged { ios.settledDestination = readingDestination }
+        ios.settledDestination = readingDestination
         placeSelectionView()
     }
 
-    /// Puts the selection over the zoomed content of the scroll view in use
-    /// (the paged layout's current cell), its frame the content's. Hidden
-    /// while a zoom is under way: its rectangles are the old zoom's until
-    /// the zoom ends and the system asks again.
+    /// Puts the selection over the scroll view's zoomed content, its frame
+    /// the content's. Hidden while a zoom is under way: its rectangles are
+    /// the old zoom's until the zoom ends and the system asks again.
     func placeSelectionView() {
         guard let selection = ios.selectionView else { return }
-        guard let host = activeScrollView else {
-            selection.clearSelection()
-            selection.removeFromSuperview()
-            return
-        }
+        let host = ios.scrollView
         if selection.superview !== host {
             selection.clearSelection()
             host.addSubview(selection)
@@ -364,20 +316,15 @@ extension DocumentView: UIScrollViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if let pager = scrollView as? PagedContainer {
-            pagerDidScroll(pager)
-            return
-        }
-        guard scrollView === activeScrollView, !scrollCallbacksAreOurs else { return }
+        guard !scrollCallbacksAreOurs else { return }
         // Not ours, so the reader's: a drag, the keyboard, a tap on the status bar.
         userDidInteract()
         noteScrolled()
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        guard let scrollView = scrollView as? ZoomingScrollView else { return }
-        withoutScrollCallbacks { scrollView.updateInsets() }
-        guard scrollView === activeScrollView, !scrollCallbacksAreOurs else { return }
+        withoutScrollCallbacks { ios.scrollView.updateInsets() }
+        guard !scrollCallbacksAreOurs else { return }
         noteScrolled()
     }
 
@@ -393,23 +340,20 @@ extension DocumentView: UIScrollViewDelegate {
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         defer { placeSelectionView() }
-        guard scrollView === activeScrollView, ios.callbackSuppression == 0, ios.zoomAnimations == 0 else { return }
+        guard ios.callbackSuppression == 0, ios.zoomAnimations == 0 else { return }
         didEndZooming()
         ios.settledDestination = readingDestination
     }
 
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
         userDidInteract()
-        return true
-    }
-
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        if scrollView is PagedContainer { pagerDidSettle() }
+        guard layoutMode == .horizontal else { return true }
+        scrollToStart()
+        return false
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        if scrollView === ios.scrollView { ios.keyScrollTarget = nil }
-        if scrollView is PagedContainer { pagerDidSettle() }
+        ios.keyScrollTarget = nil
     }
 }
 
@@ -463,32 +407,20 @@ extension DocumentView {
     override var canBecomeFirstResponder: Bool { true }
 
     override var keyCommands: [UIKeyCommand]? {
-        let keys: [(String, UIKeyModifierFlags, Selector)]
-        if layoutMode == .paged {
-            keys = [
-                (UIKeyCommand.inputLeftArrow, [], #selector(stepBack)),
-                (UIKeyCommand.inputRightArrow, [], #selector(stepForward)),
-                (UIKeyCommand.inputPageUp, [], #selector(stepBack)),
-                (UIKeyCommand.inputPageDown, [], #selector(stepForward)),
-                (" ", .shift, #selector(stepBack)),
-                (" ", [], #selector(stepForward)),
-            ]
-        } else {
-            keys = [
-                (UIKeyCommand.inputUpArrow, [], #selector(scrollUp)),
-                (UIKeyCommand.inputDownArrow, [], #selector(scrollDown)),
-                (UIKeyCommand.inputLeftArrow, [], #selector(scrollLeft)),
-                (UIKeyCommand.inputRightArrow, [], #selector(scrollRight)),
-                (UIKeyCommand.inputPageUp, [], #selector(stepBack)),
-                (UIKeyCommand.inputPageDown, [], #selector(stepForward)),
-                (" ", .shift, #selector(stepBack)),
-                (" ", [], #selector(stepForward)),
-                (UIKeyCommand.inputHome, [], #selector(scrollToStart)),
-                (UIKeyCommand.inputEnd, [], #selector(scrollToEnd)),
-                (UIKeyCommand.inputUpArrow, .command, #selector(scrollToStart)),
-                (UIKeyCommand.inputDownArrow, .command, #selector(scrollToEnd)),
-            ]
-        }
+        let keys: [(String, UIKeyModifierFlags, Selector)] = [
+            (UIKeyCommand.inputUpArrow, [], #selector(scrollUp)),
+            (UIKeyCommand.inputDownArrow, [], #selector(scrollDown)),
+            (UIKeyCommand.inputLeftArrow, [], #selector(scrollLeft)),
+            (UIKeyCommand.inputRightArrow, [], #selector(scrollRight)),
+            (UIKeyCommand.inputPageUp, [], #selector(stepBack)),
+            (UIKeyCommand.inputPageDown, [], #selector(stepForward)),
+            (" ", .shift, #selector(stepBack)),
+            (" ", [], #selector(stepForward)),
+            (UIKeyCommand.inputHome, [], #selector(scrollToStart)),
+            (UIKeyCommand.inputEnd, [], #selector(scrollToEnd)),
+            (UIKeyCommand.inputUpArrow, .command, #selector(scrollToStart)),
+            (UIKeyCommand.inputDownArrow, .command, #selector(scrollToEnd)),
+        ]
         return keys.map { input, modifiers, action in
             let command = UIKeyCommand(input: input, modifierFlags: modifiers, action: action)
             command.wantsPriorityOverSystemBehavior = true
@@ -499,7 +431,7 @@ extension DocumentView {
     /// How far an arrow key scrolls, in screen points.
     static let keyboardLineStep: CGFloat = 50
 
-    /// Page Up/Down and space: a screenful, or a page in the paged layout.
+    /// Page Up/Down and space: a screenful.
     @objc private func stepBack() {
         userDidInteract()
         step(forward: false)
@@ -514,16 +446,28 @@ extension DocumentView {
     @objc private func scrollDown() { scrollByKey(dx: 0, dy: Self.keyboardLineStep) }
     @objc private func scrollLeft() { scrollByKey(dx: -Self.keyboardLineStep, dy: 0) }
     @objc private func scrollRight() { scrollByKey(dx: Self.keyboardLineStep, dy: 0) }
-    @objc private func scrollToStart() { scrollByKey(dx: 0, dy: -.greatestFiniteMagnitude) }
-    @objc private func scrollToEnd() { scrollByKey(dx: 0, dy: .greatestFiniteMagnitude) }
+    @objc private func scrollToStart() {
+        let start = layout.column(CGPoint(x: 0, y: -CGFloat.greatestFiniteMagnitude))
+        scrollByKey(dx: start.x, dy: start.y)
+    }
+    @objc private func scrollToEnd() {
+        let end = layout.column(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude))
+        scrollByKey(dx: end.x, dy: end.y)
+    }
 
-    /// Scrolls the scrolling layouts by a key, on from where the scroll an
-    /// earlier key started is heading, so quick presses add up.
+    /// Scrolls by a key, on from where the scroll an earlier key started is
+    /// heading, so quick presses add up. In the horizontal layout, an up or
+    /// down step goes along the row when the row fits the view's height.
     private func scrollByKey(dx: CGFloat, dy: CGFloat) {
-        guard layoutMode != .paged else { return }
         let scrollView = ios.scrollView
         let base = ios.keyScrollTarget ?? scrollView.contentOffset
-        let target = scrollView.clampedOffset(CGPoint(x: base.x + dx, y: base.y + dy))
+        var step = CGPoint(x: dx, y: dy)
+        if layoutMode == .horizontal, dx == 0, let viewport = platformViewport(), viewport.isUsable,
+           viewport.layout.size.height * viewport.zoom
+               <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
+            step = CGPoint(x: dy, y: 0)
+        }
+        let target = scrollView.clampedOffset(CGPoint(x: base.x + step.x, y: base.y + step.y))
         guard target != scrollView.contentOffset else { return }
         userDidInteract()
         scrollView.setContentOffset(target, animated: true)
@@ -619,13 +563,12 @@ extension DocumentView {
 /// A scroll view zooming one content view whose bounds are a layout's size
 /// in document points, so the zoom is screen points per document point.
 /// Content narrower than the unobscured area may sit anywhere across it
-/// (the continuous layout); paged cells centre it.
+/// (shorter, in the horizontal layout).
 class ZoomingScrollView: UIScrollView {
     let contentView = UIView()
     /// What the safe area and the bars cover along each edge.
     var obscured: UIEdgeInsets = .zero
-    /// Paged cells centre a page smaller than the unobscured area both ways.
-    var centresPage = false
+    var isHorizontal = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -667,17 +610,19 @@ class ZoomingScrollView: UIScrollView {
     }
 
     /// The obscured edges plus room to move narrow content from side to
-    /// side (continuous), or the centring of a small page (paged cells).
+    /// side (short content up and down, in the horizontal layout).
     func updateInsets() {
         let content = contentView.frame.size
-        let slack = max(0, bounds.width - obscured.left - obscured.right - content.width)
-        let dx = centresPage ? slack / 2 : slack
-        let dy = centresPage ? max(0, (bounds.height - obscured.top - obscured.bottom - content.height) / 2) : 0
+        let dx = isHorizontal ? 0 : max(0, bounds.width - obscured.left - obscured.right - content.width)
+        let dy = isHorizontal ? max(0, bounds.height - obscured.top - obscured.bottom - content.height) : 0
         let inset = UIEdgeInsets(top: obscured.top + dy, left: obscured.left + dx,
                                  bottom: obscured.bottom + dy, right: obscured.right + dx)
         if contentInset != inset { contentInset = inset }
         let indicators = UIEdgeInsets(top: obscured.top, left: 0, bottom: obscured.bottom, right: 0)
         if verticalScrollIndicatorInsets != indicators { verticalScrollIndicatorInsets = indicators }
+        let along = isHorizontal ? UIEdgeInsets(top: 0, left: obscured.left, bottom: obscured.bottom, right: obscured.right)
+                                 : .zero
+        if horizontalScrollIndicatorInsets != along { horizontalScrollIndicatorInsets = along }
     }
 
     /// An offset moved into the scroll range.

@@ -10,7 +10,7 @@ import UIKit
 
 /// The iOS document view in a real window of the test host: fit, refit on
 /// size changes, manual zoom, pending jumps and restores, insets, links and
-/// taps, the paged layout, and the tiles' render base.
+/// taps, and the tiles' render base.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct DocumentViewTests {
@@ -56,8 +56,7 @@ struct DocumentViewTests {
         /// A user-space point of a page, in the view's coordinates.
         func viewPoint(_ user: CGPoint, page: Int) throws -> CGPoint {
             let viewport = try #require(view.platformViewport())
-            let local = page - view.layoutPages.lowerBound
-            let document = viewport.documentPoint(user, page: local)
+            let document = viewport.documentPoint(user, page: page)
             return CGPoint(x: (document.x - viewport.origin.x) * viewport.zoom,
                            y: (document.y - viewport.origin.y) * viewport.zoom)
         }
@@ -213,11 +212,6 @@ struct DocumentViewTests {
         view.bottomObscuredHeight = 0
         host.layout()
         #expect(abs(view.ios.scrollView.contentInset.bottom - safe.bottom) < 1e-6)
-
-        view.bottomObscuredHeight = 56
-        view.layoutMode = .paged
-        host.layout()
-        #expect(abs((view.platformViewport()?.insets.bottom ?? -1) - safe.bottom) < 1e-6, "paged pages ignore it")
     }
 
     // MARK: - Links and taps
@@ -277,115 +271,15 @@ struct DocumentViewTests {
 
         try press(UIKeyCommand.inputEnd)
         #expect(abs((view.ios.keyScrollTarget?.y ?? .nan) - bottom) < 0.5, "End")
-    }
 
-    // MARK: - Paged
-
-    @Test func pagedShowsJumpsAndStepsAndZoomsPerPage() async throws {
-        let host = try Host(mode: .paged)
-        let view = host.view
-        #expect(view.currentPageIndex == 0)
-        let pager = try #require(view.ios.pager)
-        #expect(view.ios.scrollView.isHidden)
-        #expect(view.platformContainerLayer == nil)
-
-        view.go(to: PageDestination(pageIndex: 6), addsToHistory: false)
-        #expect(view.currentPageIndex == 6)
-        #expect(abs(pager.contentOffset.x - 6 * pager.bounds.width) < 0.5)
-        let cell = try #require(pager.cell(showing: 6))
-        #expect(cell.pageLayer === view.livePageLayers[6])
-        #expect(pager.cell(showing: 5) != nil && pager.cell(showing: 7) != nil, "neighbours ready to swipe to")
-
-        // The whole page fits between the safe area's edges.
-        let safe = view.safeAreaInsets
-        let available = CGSize(width: view.bounds.width - safe.left - safe.right,
-                               height: view.bounds.height - safe.top - safe.bottom)
-        let fit = min(available.width / 612, available.height / 792)
-        #expect(abs(view.zoom - fit) < 1e-6)
-
-        view.step(forward: true)
-        for _ in 0..<400 where view.currentPageIndex != 7 || abs(pager.contentOffset.x - 7 * pager.bounds.width) >= 0.5 {
-            await Self.wait(0.05)
-        }
-        #expect(view.currentPageIndex == 7)
-        view.step(forward: false)
-        for _ in 0..<400 where view.currentPageIndex != 6 || abs(pager.contentOffset.x - 6 * pager.bounds.width) >= 0.5 {
-            await Self.wait(0.05)
-        }
-        #expect(view.currentPageIndex == 6)
-
-        // Double-tap zooms the page shown, and back.
-        let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-        view.toggleZoom(at: middle)
-        for _ in 0..<400 where view.platformIsAnimatingZoom { await Self.wait(0.05) }
-        #expect(abs(view.zoom - 2 * fit) < 1e-3 && !view.autoScales)
-        view.toggleZoom(at: middle)
-        for _ in 0..<400 where view.platformIsAnimatingZoom { await Self.wait(0.05) }
-        #expect(abs(view.zoom - fit) < 1e-6 && view.autoScales)
-    }
-
-    /// Search on a zoomed-in page shows the match, wherever it is on the page.
-    @Test func pagedSearchRevealsTheMatchOnAZoomedPage() async throws {
-        let host = try Host(mode: .paged)
-        let view = host.view
-        view.go(toPage: 2, addsToHistory: false)
-        let cell = try #require(view.ios.pager?.cell(showing: 2))
-        cell.setZoom(4 * cell.zoomScale)
-        view.didEndZooming()
-        cell.contentOffset = cell.clampedOffset(CGPoint(x: -CGFloat.infinity, y: -CGFloat.infinity))
-        let text = try await host.document.text(onPage: 2)
-        // Every character but line breaks, and where it sits.
-        let items = (0..<text.string.length).compactMap { offset -> (range: NSRange, quad: Quad)? in
-            let range = NSRange(location: offset, length: 1)
-            guard text.string.character(at: offset) != 0x0A, let quad = text.quads(for: range).first else { return nil }
-            return (range, quad)
-        }
-        let low = try #require(items.min { $0.quad.bounds.midY < $1.quad.bounds.midY })
-        let high = try #require(items.max { $0.quad.bounds.midY < $1.quad.bounds.midY })
-
-        func shows(_ item: (range: NSRange, quad: Quad)) throws -> Bool {
-            let viewport = try #require(view.platformViewport())
-            return viewport.unobscured.contains(viewport.documentRect(item.quad.bounds, page: 0))
-        }
-        #expect(try !shows(low))
-        for item in [low, high, low] {
-            view.reveal(page: 2, range: item.range)
-            for _ in 0..<400 where try !shows(item) {
-                await Self.wait(0.05)
-            }
-            #expect(try shows(item), "\(item.range)")
-        }
-        #expect(view.currentPageIndex == 2 && !view.autoScales)
-    }
-
-    /// The neighbours of the page shown sit in their own cells: a zoom on
-    /// the page shown leaves their tiles at their fit, and a memory warning
-    /// drops their tiles but not the shown page's.
-    @Test func pagedNeighboursAreNotOnScreen() throws {
-        let host = try Host(mode: .paged)
-        let view = host.view
-        view.go(toPage: 3, addsToHistory: false)
-        let cell = try #require(view.ios.pager?.cell(showing: 3))
-        let current = try #require(view.livePageLayers[3])
-        let neighbours = try [2, 4].map { try #require(view.livePageLayers[$0]) }
-        let base = view.renderScale(forPage: 4)
-        for neighbour in neighbours {
-            #expect(abs((neighbour.tiles?.contentsScale ?? 0) - base) < 1e-6)
-        }
-        cell.setZoom(3 * cell.zoomScale)
-        view.didEndZooming()
-        #expect((current.tiles?.contentsScale ?? 0) > 2 * base, "the page shown follows the zoom")
-        for neighbour in neighbours {
-            #expect(abs((neighbour.tiles?.contentsScale ?? 0) - base) < 1e-6, "page \(neighbour.pageIndex) stays at its fit")
-        }
-
-        let shownTiles = current.tiles
-        let neighbourTiles = neighbours.map(\.tiles)
-        view.releaseMemory()
-        #expect(current.tiles === shownTiles)
-        for (neighbour, tiles) in zip(neighbours, neighbourTiles) {
-            #expect(neighbour.tiles !== tiles, "page \(neighbour.pageIndex) dropped its tiles")
-        }
+        view.layoutMode = .horizontal
+        host.layout()
+        let start = scrollView.contentOffset
+        try press(UIKeyCommand.inputRightArrow)
+        try press(UIKeyCommand.inputDownArrow)
+        let target = try #require(view.ios.keyScrollTarget)
+        #expect(abs(target.x - (start.x + 2 * DocumentView.keyboardLineStep)) < 0.5 && abs(target.y - start.y) < 0.5,
+                "right, then down along a row that fits the height: \(start) → \(target)")
     }
 
     /// Switching layouts keeps the page, both ways.
@@ -393,14 +287,21 @@ struct DocumentViewTests {
         let host = try Host()
         let view = host.view
         view.go(toPage: page, addsToHistory: false)
-        view.layoutMode = .paged
+        view.layoutMode = .horizontal
         host.layout()
         #expect(view.currentPageIndex == page)
+        #expect(view.readingDestination?.pageIndex == page)
+        let safe = view.safeAreaInsets, scrollView = view.ios.scrollView
+        let height = view.bounds.height - safe.top - safe.bottom
+        #expect(abs(view.zoom - min((view.bounds.width - safe.left - safe.right) / 612, height / 792)) < 1e-6)
+        let slack = max(height - view.layout.size.height * view.zoom, 0)
+        #expect(abs(scrollView.contentOffset.y + safe.top + slack / 2) < 0.5, "\(scrollView.contentOffset.y)")
+        scrollView.contentOffset.x += (view.layout.frames[page + 1].minX - view.layout.frames[page].minX) * view.zoom
+        #expect(view.currentPageIndex == page + 1)
         view.layoutMode = .continuous
         host.layout()
-        #expect(view.currentPageIndex == page)
-        #expect(view.ios.pager == nil)
-        #expect(view.readingDestination?.pageIndex == page)
+        #expect(view.currentPageIndex == page + 1)
+        #expect(view.readingDestination?.pageIndex == page + 1)
     }
 
     /// After a jump, until the reader scrolls, the page indicator and the

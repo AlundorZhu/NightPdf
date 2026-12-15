@@ -41,8 +41,9 @@ nonisolated struct MemoryBudget {
     let base: Double
     /// Open and at rest: the screen's tiles and the neighbours' screenful.
     let idle: Double
-    /// Moving through pages at the fit (page by page, a selection): pages
-    /// leaving the screen keep their tiles until the next check.
+    /// Moving through pages at the fit (swiping along the horizontal layout,
+    /// a selection): pages leaving the screen keep their tiles until the
+    /// next check.
     let moving: Double
     /// Flinging and scrolling, rotating: a screen of new tiles lands before
     /// the old ones go.
@@ -300,17 +301,17 @@ final class MemoryScenarioTests: MemoryTestCase {
         }
     }
 
-    func testPageByPage() {
+    func testHorizontalScrolling() {
         open("Large")
-        chooseLayout("Page by Page")
-        let start = reading("paged", settle: 3)
+        chooseLayout("Horizontal Scrolling")
+        let start = reading("horizontal", settle: 3)
         for i in 0..<100 {
             document.swipeLeft()
-            if i % 25 == 24 { reading("page \(i + 2)", settle: 0.5) }
+            if i % 25 == 24 { reading("swipe \(i + 1)", settle: 0.5) }
         }
-        let end = reading("after 100 pages")
-        expect(end, now: budget.idle, peak: budget.moving, "page by page")
-        XCTAssertLessThan(end.now - start.now, budget.growth, "turning pages doesn't grow memory")
+        let end = reading("after 100 swipes")
+        expect(end, now: budget.idle, peak: budget.moving, "horizontal scrolling")
+        XCTAssertLessThan(end.now - start.now, budget.growth, "swiping along the row doesn't grow memory")
     }
 
     func testSearchLarge() {

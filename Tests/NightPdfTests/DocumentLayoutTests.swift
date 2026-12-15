@@ -8,7 +8,8 @@ import Testing
 @testable import NightPdf
 
 /// Our page placement: 6 pt above the first page, 12 pt between pages, 6 pt
-/// below the last, and narrower pages centred.
+/// below the last, and narrower pages centred; the horizontal layout the
+/// same, turned on its side.
 nonisolated struct DocumentLayoutTests {
     private static let letter = CGSize(width: 612, height: 792)
     private static let landscape = CGSize(width: 792, height: 612)
@@ -20,7 +21,7 @@ nonisolated struct DocumentLayoutTests {
         #expect(layout.size == CGSize(width: 612, height: 7236))
         #expect(layout.rows.count == 9)
         #expect(layout.rows.map(\.pages) == (0..<9).map { $0..<($0 + 1) })
-        let fit = try #require(layout.fitScale(viewportWidth: 393))
+        let fit = try #require(layout.fitScale(viewport: CGSize(width: 393, height: 0)))
         #expect(abs(fit - 0.6422) < 0.0001)
     }
 
@@ -33,13 +34,21 @@ nonisolated struct DocumentLayoutTests {
         #expect(layout.size.height == 2232)
     }
 
-    @Test func singleIsOnePageWithMargins() throws {
-        let layout = DocumentLayout(pageSizes: [Self.landscape], mode: .single)
-        #expect(layout.frames == [CGRect(x: 0, y: 6, width: 792, height: 612)])
-        #expect(layout.size == CGSize(width: 792, height: 624))
-        let fit = try #require(layout.fitWholeScale(page: 0, viewport: CGSize(width: 393, height: 700)))
-        #expect(fit == 393.0 / 792)
-        #expect(layout.fitWholeScale(page: 0, viewport: CGSize(width: 2000, height: 306)) == 0.5)
+    @Test func horizontalIsARowThatFitsEveryPageWhole() throws {
+        let layout = DocumentLayout(pageSizes: [Self.letter, Self.landscape, Self.letter], mode: .horizontal)
+        #expect(layout.frames == [CGRect(x: 6, y: 0, width: 612, height: 792),
+                                  CGRect(x: 630, y: 90, width: 792, height: 612),
+                                  CGRect(x: 1434, y: 0, width: 612, height: 792)])
+        #expect(layout.size == CGSize(width: 2052, height: 792))
+        #expect(layout.rows.map(\.y) == [6, 630, 1434])
+        #expect(layout.fitScale(viewport: CGSize(width: 393, height: 700)) == 393.0 / 792)
+        #expect(layout.fitScale(viewport: CGSize(width: 2000, height: 396)) == 0.5)
+        #expect(layout.pageIndex(at: CGPoint(x: 622, y: 50), nearest: true) == 0, "nearer the first page's end")
+        #expect(layout.pageIndex(at: CGPoint(x: 700, y: 50), nearest: false) == nil, "above a shorter page")
+        #expect(layout.pageIndex(at: CGPoint(x: 700, y: 300), nearest: false) == 1)
+        #expect(layout.rows(intersecting: CGRect(x: 1000, y: -500, width: 500, height: 10)) == 1..<3)
+        #expect(layout.currentPage(visible: CGRect(x: 400, y: 0, width: 700, height: 792), scrolledToEnd: false) == 1)
+        #expect(layout.fitScale(viewport: CGSize(width: 393, height: 0)) == nil)
     }
 
     @Test func pageIndexInGapsAndBesidePages() {
@@ -93,21 +102,20 @@ nonisolated struct DocumentLayoutTests {
         let empty = DocumentLayout(pageSizes: [], mode: .continuous)
         #expect(empty.frames.isEmpty && empty.rows.isEmpty)
         #expect(empty.size == .zero)
-        #expect(empty.fitScale(viewportWidth: 393) == nil)
-        #expect(empty.fitWholeScale(page: 0, viewport: CGSize(width: 393, height: 700)) == nil)
+        #expect(empty.fitScale(viewport: CGSize(width: 393, height: 700)) == nil)
+        #expect(DocumentLayout(pageSizes: [], mode: .horizontal).fitScale(viewport: CGSize(width: 393, height: 700)) == nil)
         #expect(empty.pageIndex(at: .zero, nearest: true) == nil)
         #expect(empty.rows(intersecting: CGRect(x: 0, y: 0, width: 10, height: 10)).isEmpty)
         #expect(empty.currentPage(visible: CGRect(x: 0, y: 0, width: 10, height: 10), scrolledToEnd: true) == 0)
 
         let layout = DocumentLayout(pageSizes: [Self.letter], mode: .continuous)
-        #expect(layout.fitScale(viewportWidth: 0) == nil)
-        #expect(layout.fitScale(viewportWidth: .nan) == nil)
-        #expect(layout.fitWholeScale(page: 0, viewport: .zero) == nil)
-        #expect(layout.fitWholeScale(page: 1, viewport: CGSize(width: 100, height: 100)) == nil)
+        #expect(layout.fitScale(viewport: CGSize(width: 0, height: 700)) == nil)
+        #expect(layout.fitScale(viewport: CGSize(width: CGFloat.nan, height: 700)) == nil)
 
         let zero = DocumentLayout(pageSizes: [.zero, CGSize(width: CGFloat.nan, height: -5)], mode: .continuous)
-        #expect(zero.fitScale(viewportWidth: 393) == nil)
-        #expect(zero.fitWholeScale(page: 0, viewport: CGSize(width: 393, height: 700)) == nil)
+        #expect(zero.fitScale(viewport: CGSize(width: 393, height: 700)) == nil)
+        let zeroRow = DocumentLayout(pageSizes: [.zero, CGSize(width: CGFloat.nan, height: -5)], mode: .horizontal)
+        #expect(zeroRow.fitScale(viewport: CGSize(width: 393, height: 700)) == nil)
         #expect(zero.frames.allSatisfy { $0.minX.isFinite && $0.minY.isFinite && $0.size == .zero })
     }
 }

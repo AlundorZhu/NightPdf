@@ -208,7 +208,7 @@ final class NightPdfUITests: XCTestCase {
             XCTAssert(field.waitForExistence(timeout: 3), "\(layout): ⌘F with the bars hidden starts a search")
             XCTAssert(waitFor { isFocused() }, "\(layout): in the field")
         }
-        for layout in ["paged"] {
+        for layout in ["horizontal"] {
             launch(["-pageLayout", layout])
             findWithTheBarsHidden(layout)
         }
@@ -232,9 +232,8 @@ final class NightPdfUITests: XCTestCase {
     }
 
     /// A hardware keyboard, right after opening: the arrow keys and space
-    /// scroll the scrolling layouts and turn the page in the paged one.
-    /// (The simulator never delivers XCTest's Page Up/Down; the hosted
-    /// DocumentViewTests press those.)
+    /// scroll. (The simulator never delivers XCTest's Page Up/Down; the
+    /// hosted DocumentViewTests press those.)
     func testKeyboardScrolling() {
         for layout in ["continuous"] {
             launch(["-pageLayout", layout])
@@ -247,25 +246,20 @@ final class NightPdfUITests: XCTestCase {
             XCTAssert(waitFor { !self.page(1).exists || self.page(1).frame.minY < arrowed - 200 },
                       "\(layout): space scrolls a screen")
         }
-        launch(["-pageLayout", "paged"])
-        open()
-        XCTAssertEqual(pageNumber(), 1)
-        app.typeKey(.rightArrow, modifierFlags: [])
-        XCTAssert(waitFor { self.pageNumber() == 2 }, "paged: the right arrow turns the page")
-        app.typeKey(.leftArrow, modifierFlags: [])
-        XCTAssert(waitFor { self.pageNumber() == 1 }, "paged: the left arrow turns it back")
     }
 
     func testLayouts() {
         open()
-        chooseLayout("Page by Page")
+        chooseLayout("Horizontal Scrolling")
         document.swipeLeft()
-        XCTAssert(waitFor { self.app.buttons["reader.page"].label == "Page 2 of 9" }, app.buttons["reader.page"].label)
-        snap("paged")
+        XCTAssert(waitFor { self.pageNumber() > 1 }, app.buttons["reader.page"].label)
+        sleep(1)
+        let page = pageNumber()
+        snap("horizontal")
 
         chooseLayout("Vertical Scrolling")
         sleep(1)
-        XCTAssertEqual(app.buttons["reader.page"].label, "Page 2 of 9")
+        XCTAssertEqual(pageNumber(), page)
         XCTAssertFalse(app.buttons["reader.back"].exists)
     }
 
@@ -291,16 +285,6 @@ final class NightPdfUITests: XCTestCase {
         sleep(1)
         closeKnockSheet()
         XCTAssertGreaterThan(page(top).frame.minY, minY + 1, "a triple knock scrolls back")
-
-        chooseLayout("Page by Page")
-        sleep(1)
-        let paged = pageNumber()
-        openKnockSheet()
-        app.buttons["knock.double"].tap()
-        sleep(1)
-        snap("knock-paged")
-        closeKnockSheet()
-        XCTAssertEqual(pageNumber(), paged + 1, "a knock turns the page")
     }
 
     /// Rotated and cropped pages are fully covered by the dark paper.

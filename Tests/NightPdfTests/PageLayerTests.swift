@@ -364,7 +364,7 @@ struct PageLayerTests {
 
         // A new render base re-renders live pages at backing × fit × 1.01.
         view.commitRenderBase(area: CGSize(width: 400, height: 800))
-        let fit = try #require(layout.fitScale(viewportWidth: 400))
+        let fit = try #require(layout.fitScale(viewport: CGSize(width: 400, height: 0)))
         let expected = PageLayer.renderScale(backing: view.platformBackingScale, zoom: fit)
         for layer in view.livePageLayers.values {
             #expect(abs((layer.tiles?.contentsScale ?? 0) - expected) < 1e-9)

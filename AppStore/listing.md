@@ -43,7 +43,7 @@ Copy each field into App Store Connect. Character limits are in brackets.
 > • Picks up where you left off in each document
 >
 > READ YOUR WAY
-> • Vertical scrolling or page by page
+> • Vertical or horizontal scrolling
 > • Opens PDFs from Files, iCloud Drive, and other apps, and reads them in place
 > • On the Mac: a contents sidebar, menu commands, and keyboard shortcuts
 >
@@ -145,7 +145,7 @@ Same keywords, support URL, and copyright as above. Use these in place of the iO
 > • Picks up where you left off in each document
 >
 > READ YOUR WAY
-> • Vertical scrolling or page by page
+> • Vertical or horizontal scrolling
 > • Menu commands and keyboard shortcuts for search, Go to Page, layout, and page color
 > • Open PDFs from Finder, or set NightPdf as your PDF viewer
 >

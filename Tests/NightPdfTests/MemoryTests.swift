@@ -125,9 +125,9 @@ nonisolated struct MemoryBudget {
     /// hayro's caches at one scale.
     var settled: Int { tiles + screen + Self.hayroAtFit + Self.view }
 
-    /// Moving through pages at the fit (page by page, a selection, resizing):
-    /// pages leaving the screen keep their tiles until the next check, so one
-    /// screenful more.
+    /// Moving through pages at the fit (a screenful at a time, a selection,
+    /// resizing): pages leaving the screen keep their tiles until the next
+    /// check, so one screenful more.
     var moving: Int { tiles + 2 * screen + Self.hayroAtFit + Self.view }
 
     /// Scrolling and flinging 1.5 screens a frame: a whole screen of new
