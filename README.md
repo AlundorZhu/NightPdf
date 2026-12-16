@@ -34,7 +34,7 @@ cargo builds hayro and the bindings generator.
 | Folder | What's in it |
 |---|---|
 | `Sources/NightPdf/Core` | The document: Swift types over the Rust core (pages, text, links, layout) |
-| `Sources/NightPdf/Viewer` | The document view: tiled page layers, zoom and scrolling, selection, accessibility, printing |
+| `Sources/NightPdf/Viewer` | The document view: tiled page layers, zoom and scrolling, selection, accessibility |
 | `Sources/NightPdf/Reader` | The reader around it: bars and menus, search, contents, knock to scroll, settings |
 | `Sources/NightPdf/App`, `Sources/NightPdf/Support` | The app's entry point, file watching, logging, memory pressure |
 | `Sources/NightPdfCore/nightpdf-core` | Rendering, night colors, page geometry, page text, text selection, search, links, outline and annotations, and the worker pool, exposed to Swift through UniFFI |
@@ -48,8 +48,7 @@ cargo builds hayro and the bindings generator.
 published 0.10.0 sources with a patch each, and `Cargo.toml` there points the
 two crates at them.
 The patches add glyph emboldening, byte counting in the glyph cache, where
-images were drawn (night mode leaves them in their own colors), a print mode for
-annotations, and the bits per component of raster images.
+images were drawn (night mode leaves them in their own colors), and the bits per component of raster images.
 `vendor/hayro.patch` and `vendor/hayro-interpret.patch` hold exactly
 what differs from the published crates: to move to a newer hayro, apply them to
 its sources.

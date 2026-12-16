@@ -102,7 +102,6 @@ struct DocumentReader: View {
             findNext: canStep ? { [weak search] in search?.next() } : nil,
             findPrevious: canStep ? { [weak search] in search?.previous() } : nil,
             goToPage: goToPage,
-            print: { [weak model] in model?.printDocument() },
             zoomIn: { [weak model] in model?.zoomIn() },
             zoomOut: { [weak model] in model?.zoomOut() },
             actualSize: { [weak model] in model?.zoomToActualSize() },
@@ -146,7 +145,7 @@ struct DocumentReader: View {
     // MARK: - Toolbar
 
     /// Icons only, each for one thing, rather than a "More" menu: the Mac's
-    /// toolbar has the room, and Print and Go to Page are in the menu bar.
+    /// toolbar has the room, and Go to Page is in the menu bar.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if let destination = model.returnStack.last {

@@ -11,7 +11,6 @@ use hayro::vello_cpu::color::{AlphaColor, Srgb};
 use hayro::vello_cpu::peniko::{BlendMode, Compose, Fill, Mix};
 
 const HIDDEN: u32 = 1 << 1;
-const PRINT: u32 = 1 << 2;
 const NO_VIEW: u32 = 1 << 5;
 /// Coordinates read per annotation (ink lists, vertices, quads); the rest is ignored.
 const MAX_NUMBERS: usize = 200_000;
@@ -26,16 +25,15 @@ const MAX_DASHES: f64 = 100_000.0;
 const BLACK: [f32; 3] = [0.0, 0.0, 0.0];
 const YELLOW: [f32; 3] = [1.0, 1.0, 0.0];
 
-/// Draws every visible annotation of `page` (with `print`, every printed one) that hayro left
+/// Draws every visible annotation of `page` that hayro left
 /// out because it has no appearance stream. `transform` maps user space to the tile's pixels,
 /// as for the page itself.
-pub fn paint_fallbacks(page: &Page<'_>, ctx: &mut RenderContext, transform: Affine, print: bool) {
+pub fn paint_fallbacks(page: &Page<'_>, ctx: &mut RenderContext, transform: Affine) {
     let Some(annots) = page.raw().get::<Array<'_>>(b"Annots") else { return };
     let mut clipped = false;
     for annot in annots.filter_iter::<Dict<'_>>() {
         let flags = annot.get::<u32>(b"F").unwrap_or(0);
-        let skipped = if print { flags & HIDDEN != 0 || flags & PRINT == 0 } else { flags & (HIDDEN | NO_VIEW) != 0 };
-        if skipped || has_appearance(&annot) {
+        if flags & (HIDDEN | NO_VIEW) != 0 || has_appearance(&annot) {
             continue;
         }
         let Some(subtype) = annot.get::<Name<'_>>(b"Subtype") else { continue };

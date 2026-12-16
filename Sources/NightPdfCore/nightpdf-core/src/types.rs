@@ -34,8 +34,6 @@ pub const RENDER_NIGHT: u32 = 1;
 pub const RENDER_NO_ANNOTATIONS: u32 = 2;
 /// Glyphs grown to the weight of the Mac's font smoothing (`render::MAC_EMBOLDEN`).
 pub const RENDER_EMBOLDEN: u32 = 4;
-/// Annotations as printed (the Print flag), not as shown on screen.
-pub const RENDER_PRINT: u32 = 8;
 
 pub const ITEM_SYNTHETIC: u32 = 1;
 pub const ITEM_NEWLINE: u32 = 2;

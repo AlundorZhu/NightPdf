@@ -10,7 +10,7 @@ import Testing
 
 /// The Mac document view in a real (offscreen) window: fit and refit,
 /// restores and jumps, the horizontal layout, keys, mouse selection and Copy,
-/// links, zoom, accessibility and printing.
+/// links, zoom and accessibility.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct MacDocumentViewTests {
     /// A document view in a titled window that is never shown.
@@ -137,7 +137,7 @@ struct MacDocumentViewTests {
         #expect(layer.superlayer === view.mac.contentView.layer)
         #expect(layer.frame == view.layout.frames[0] && layer.frame.minY == 106)
         let zoom = view.zoom
-        #expect(Self.close(zoom, 2, 1e-6))
+        #expect(Self.close(zoom, try harness.viewport.size.width / 200, 1e-6))
 
         // Draw the whole window's layer tree and look at the markers.
         let root = try #require(harness.window.contentView?.layer)
@@ -152,9 +152,9 @@ struct MacDocumentViewTests {
             let offset = (Int(y) * width + Int(x)) * 4
             return (pixels[offset], pixels[offset + 1], pixels[offset + 2])
         }
-        // Screen points from the top-left: the page starts 6 × 2 down.
-        let top: CGFloat = 12
-        let black = pixel(20, top + 20), gray = pixel(380, top + 20), white = pixel(200, top + 150)
+        // Screen points from the top-left: the page starts 6 × zoom down.
+        let top = 6 * zoom
+        let black = pixel(20, top + 20), gray = pixel(190 * zoom, top + 20), white = pixel(200, top + 150)
         #expect(max(black.0, black.1, black.2) < 40, "top left \(black)")
         #expect((100...160).contains(gray.0), "top right \(gray)")
         #expect(min(white.0, white.1, white.2) > 215, "lower middle \(white)")
@@ -770,123 +770,6 @@ struct MacDocumentViewTests {
                 #expect(brightest > darkest + 300, "the text stands out: \(darkest)…\(brightest)")
             }
         }
-    }
-
-    // MARK: - Printing
-
-    /// Prints the sample to a PDF file: every page, in its own colors (never
-    /// night pages).
-    @Test func printingWritesEveryPageInItsOwnColors() throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: "print-\(UUID().uuidString).pdf")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let info = NSPrintInfo(dictionary: [.jobSavingURL: url])
-        info.jobDisposition = .save
-        info.paperSize = CGSize(width: 612, height: 792)
-        let operation = try #require(MacPrinting.operation(data: try Self.sample(), jobName: "Sample", printInfo: info))
-        operation.showsPrintPanel = false
-        operation.showsProgressPanel = false
-        #expect(operation.run())
-
-        let printed = try #require(CGPDFDocument(url as CFURL))
-        #expect(printed.numberOfPages == 9)
-        let page = try #require(printed.page(at: 2))
-        let box = page.getBoxRect(.mediaBox)
-        let width = Int(box.width), height = Int(box.height)
-        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        context.drawPDFPage(page)
-        let pixels = TestPDF.rgba(try #require(context.makeImage()))
-        // A margin pixel is paper white (a night page would be dark all
-        // over), and there is dark text.
-        let margin = (height / 2 * width + 40) * 4
-        #expect(pixels[margin] > 245 && pixels[margin + 1] > 245 && pixels[margin + 2] > 245)
-        let darkPixels = stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0] < 60 && pixels[$0 + 1] < 60 }.count
-        #expect(darkPixels > 1000)
-    }
-
-    /// A print sheet up in one window doesn't stop Print in another; a
-    /// second Print in the same window is ignored.
-    @Test func printSheetsArePerWindow() async throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: "print-\(UUID().uuidString).pdf")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let info = NSPrintInfo(dictionary: [.jobSavingURL: url])
-        info.jobDisposition = .save
-        // Far off every screen, never shown.
-        let windows = (0..<2).map { index in
-            let window = NSWindow(contentRect: CGRect(x: -30000 - 1000 * index, y: -30000, width: 600, height: 400),
-                                  styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            return window
-        }
-        let data = try Self.sample()
-        MacPrinting.print(data: data, jobName: "A", window: windows[0], printInfo: info)
-        let first = try #require(windows[0].attachedSheet)
-        MacPrinting.print(data: data, jobName: "B", window: windows[1], printInfo: info)
-        let second = try #require(windows[1].attachedSheet, "the other window prints")
-        MacPrinting.print(data: data, jobName: "A again", window: windows[0], printInfo: info)
-        #expect(windows[0].attachedSheet === first && windows[0].sheets.count == 1)
-
-        for (window, sheet) in zip(windows, [first, second]) {
-            window.endSheet(sheet, returnCode: .cancel)
-        }
-        for _ in 0..<100 where windows.contains(where: MacPrinting.isPrinting(in:)) {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(!windows.contains(where: MacPrinting.isPrinting(in:)))
-        #expect(!FileManager.default.fileExists(atPath: url.path()), "cancelled, nothing printed")
-    }
-
-    static let square = "1 0 0 rg 0 0 100 100 re f"
-
-    @Test func pagesWithAnnotationsPrintFromHayro() throws {
-        let annotated = TestPDF.make(objects: [
-            "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
-            "<< /Type /Annot /Subtype /Square /Rect [50 50 150 150] /F 4 /AP << /N 5 0 R >> >>",
-            "<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Length \(Self.square.utf8.count) >>\nstream\n\(Self.square)\nendstream",
-        ])
-        let pdf = try #require(CGDataProvider(data: annotated as CFData).flatMap(CGPDFDocument.init))
-        let annotatedPage = try #require(pdf.page(at: 1))
-        #expect(PrintPagesView.hasAnnotations(annotatedPage))
-        let sample = try #require(CGDataProvider(data: try Self.sample() as CFData).flatMap(CGPDFDocument.init))
-        let samplePage = try #require(sample.page(at: 1))
-        #expect(!PrintPagesView.hasAnnotations(samplePage), "links only")
-        // Only annotations with the Print flag print; Hidden ones never do.
-        for (flags, prints) in [(0, false), (2 | 4, false), (32, false), (32 | 4, true)] {
-            let data = TestPDF.make(objects: [
-                "<< /Type /Catalog /Pages 2 0 R >>",
-                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>",
-                "<< /Type /Annot /Subtype /Square /Rect [50 50 150 150] /F \(flags) >>",
-            ])
-            let page = try #require(CGDataProvider(data: data as CFData).flatMap(CGPDFDocument.init)?.page(at: 1))
-            #expect(PrintPagesView.hasAnnotations(page) == prints, "/F \(flags)")
-        }
-
-        let url = FileManager.default.temporaryDirectory.appending(path: "print-\(UUID().uuidString).pdf")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let info = NSPrintInfo(dictionary: [.jobSavingURL: url])
-        info.jobDisposition = .save
-        info.paperSize = CGSize(width: 612, height: 792)
-        let operation = try #require(MacPrinting.operation(data: annotated, jobName: "Annotated", printInfo: info))
-        operation.showsPrintPanel = false
-        operation.showsProgressPanel = false
-        #expect(operation.run())
-        let printedDocument = try #require(CGPDFDocument(url as CFURL))
-        let printed = try #require(printedDocument.page(at: 1))
-        let context = try #require(CGContext(data: nil, width: 612, height: 792, bitsPerComponent: 8, bytesPerRow: 0,
-                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(gray: 1, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 612, height: 792))
-        context.drawPDFPage(printed)
-        let pixels = TestPDF.rgba(try #require(context.makeImage()))
-        let centre = (396 * 612 + 306) * 4
-        #expect(pixels[centre] > 200 && pixels[centre + 1] < 60 && pixels[centre + 2] < 60, "the square, in red")
     }
 }
 #endif

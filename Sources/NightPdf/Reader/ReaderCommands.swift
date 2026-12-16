@@ -17,7 +17,6 @@ struct ReaderActions {
     var findNext: (() -> Void)?
     var findPrevious: (() -> Void)?
     var goToPage: () -> Void
-    var print: () -> Void
     var zoomIn: () -> Void
     var zoomOut: () -> Void
     var actualSize: () -> Void
@@ -30,8 +29,8 @@ extension FocusedValues {
     @Entry var readerActions: ReaderActions?
 }
 
-/// The reader's menu bar items: Find, Go to Page, Back, zoom, the display
-/// settings and Print. They show on iPad with a hardware keyboard too.
+/// The reader's menu bar items: Find, Go to Page, Back, zoom and the display
+/// settings. They show on iPad with a hardware keyboard too.
 struct ReaderCommands: Commands {
     @FocusedValue(\.readerActions) private var actions
     @AppStorage("pageAppearance") private var appearance = PageAppearance.automatic
@@ -51,12 +50,6 @@ struct ReaderCommands: Commands {
             .keyboardShortcut("w", modifiers: [.command, .option])
         }
         #endif
-
-        CommandGroup(replacing: .printItem) {
-            Button("Print…") { actions?.print() }
-                .keyboardShortcut("p")
-                .disabled(actions == nil)
-        }
 
         // In place of the text Find submenu, which searches a text view, not the document.
         CommandGroup(replacing: .textEditing) {

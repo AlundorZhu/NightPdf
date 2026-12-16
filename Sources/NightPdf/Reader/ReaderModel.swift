@@ -167,7 +167,7 @@ final class ReaderModel {
         ReadingPositions.save(position, for: positionKey)
     }
 
-    /// The file was renamed or moved: share and print it from there, and keep
+    /// The file was renamed or moved: share it from there, and keep
     /// the position under its new path.
     func fileDidMove(to url: URL?) {
         guard url != fileURL else { return }
@@ -260,23 +260,6 @@ final class ReaderModel {
         }
     }
     #endif
-
-    // MARK: - Printing
-
-    /// Prints the file as it is, in its own colors.
-    func printDocument() {
-        let jobName = fileURL?.deletingPathExtension().lastPathComponent ?? "Document"
-        #if os(macOS)
-        MacPrinting.print(data: data, jobName: jobName, window: view?.window)
-        #else
-        let controller = UIPrintInteractionController.shared
-        let info = UIPrintInfo.printInfo()
-        info.jobName = jobName
-        controller.printInfo = info
-        controller.printingItem = data
-        controller.present(animated: true)
-        #endif
-    }
 
     // MARK: - Helpers
 

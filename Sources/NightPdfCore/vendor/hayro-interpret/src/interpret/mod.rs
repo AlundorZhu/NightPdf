@@ -29,7 +29,6 @@ pub(crate) mod state;
 pub(crate) mod text;
 
 const ANNOTATION_HIDDEN: u32 = 1 << 1;
-const ANNOTATION_PRINT: u32 = 1 << 2;
 const ANNOTATION_NO_VIEW: u32 = 1 << 5;
 
 pub use state::ActiveTransferFunction;
@@ -49,9 +48,6 @@ pub struct InterpreterSettings {
     pub warning_sink: WarningSinkFn,
     /// Which parts of a page should be rendered.
     pub render_content: RenderContent,
-    /// Draw the annotations as printed: those with the Print flag, whether
-    /// or not they show on screen (NoView), instead of those shown on screen.
-    pub print: bool,
 }
 
 impl Default for InterpreterSettings {
@@ -70,7 +66,6 @@ impl Default for InterpreterSettings {
             cmap_resolver: Arc::new(|_| None),
             warning_sink: Arc::new(|_| {}),
             render_content: RenderContent::all(),
-            print: false,
         }
     }
 }
@@ -128,12 +123,7 @@ fn interpret_annotation<'a>(
 ) {
     let flags = annot.get::<u32>(F).unwrap_or(0);
 
-    let skipped = if context.settings.print {
-        flags & ANNOTATION_HIDDEN != 0 || flags & ANNOTATION_PRINT == 0
-    } else {
-        flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0
-    };
-    if skipped {
+    if flags & (ANNOTATION_HIDDEN | ANNOTATION_NO_VIEW) != 0 {
         return;
     }
 

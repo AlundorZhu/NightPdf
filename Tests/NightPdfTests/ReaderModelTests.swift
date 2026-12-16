@@ -121,7 +121,7 @@ struct ReaderModelTests {
     }
 
     /// A file renamed or moved while open: the position is kept under the
-    /// new path at once, and so are later saves; Share and Print use it.
+    /// new path at once, and so are later saves; Share uses it.
     @Test func aMovedFileKeepsItsPositionUnderTheNewPath() async throws {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model()

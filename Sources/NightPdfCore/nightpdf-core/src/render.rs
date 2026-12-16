@@ -9,7 +9,7 @@ use hayro::{Embolden, RenderSettings, render_into};
 
 use crate::types::{
     ERR_ARGUMENT, ERR_PAGE_RANGE, OK, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS,
-    RENDER_PRINT, TileRequest,
+    TileRequest,
 };
 use crate::{annots, night};
 use crate::worker::Worker;
@@ -58,8 +58,7 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
     if tile.flags & RENDER_NO_ANNOTATIONS == 0 {
         content |= RenderContent::ANNOTATIONS;
     }
-    let print = tile.flags & RENDER_PRINT != 0;
-    let settings = InterpreterSettings { render_content: content, print, ..Default::default() };
+    let settings = InterpreterSettings { render_content: content, ..Default::default() };
     let mut render_settings = RenderSettings::default();
     if tile.flags & RENDER_EMBOLDEN != 0 {
         render_settings.embolden = MAC_EMBOLDEN;
@@ -75,7 +74,7 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
             * page.initial_transform(true).to_kurbo();
         let cover = render_into(page, &caches.render, &settings, &render_settings, ctx, transform);
         if content.contains(RenderContent::ANNOTATIONS) {
-            annots::paint_fallbacks(page, ctx, transform, print);
+            annots::paint_fallbacks(page, ctx, transform);
         }
         ctx.flush();
         let target = PixmapMut::new(w, h, out)?;
