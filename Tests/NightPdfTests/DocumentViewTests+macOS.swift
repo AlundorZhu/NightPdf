@@ -137,7 +137,7 @@ struct MacDocumentViewTests {
         #expect(layer.superlayer === view.mac.contentView.layer)
         #expect(layer.frame == view.layout.frames[0] && layer.frame.minY == 106)
         let zoom = view.zoom
-        #expect(Self.close(zoom, 2, 1e-6))
+        #expect(Self.close(zoom, try harness.viewport.size.width / 200, 1e-6))
 
         // Draw the whole window's layer tree and look at the markers.
         let root = try #require(harness.window.contentView?.layer)
@@ -152,9 +152,9 @@ struct MacDocumentViewTests {
             let offset = (Int(y) * width + Int(x)) * 4
             return (pixels[offset], pixels[offset + 1], pixels[offset + 2])
         }
-        // Screen points from the top-left: the page starts 6 × 2 down.
-        let top: CGFloat = 12
-        let black = pixel(20, top + 20), gray = pixel(380, top + 20), white = pixel(200, top + 150)
+        // Screen points from the top-left: the page starts 6 × zoom down.
+        let top = 6 * zoom
+        let black = pixel(20, top + 20), gray = pixel(190 * zoom, top + 20), white = pixel(200, top + 150)
         #expect(max(black.0, black.1, black.2) < 40, "top left \(black)")
         #expect((100...160).contains(gray.0), "top right \(gray)")
         #expect(min(white.0, white.1, white.2) > 215, "lower middle \(white)")
