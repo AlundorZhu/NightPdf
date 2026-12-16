@@ -45,12 +45,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         case failed
     }
 
-    /// What a tile's pixels are for: the Mac draws screen text heavier, to
-    /// match its font smoothing; print output never is.
-    nonisolated enum Output: Sendable {
-        case screen, print
-    }
-
     /// A piece of a page to render, in device pixels of the page laid out at
     /// `scale` pixels per display point.
     nonisolated struct Tile: Sendable, Equatable {
@@ -62,7 +56,6 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
         var height: Int
         /// Dark pages: the night transform over the whole tile.
         var night: Bool
-        var output: Output = .screen
     }
 
     /// Tells documents apart in tests; never reused.
@@ -333,7 +326,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
     }
 
     /// Renders a tile, blocking until it's done. For the tiled page layers'
-    /// drawing threads and printing; never on one of the core's threads.
+    /// drawing threads; never on one of the core's threads.
     func renderTile(_ tile: Tile) -> CGImage? {
         let length = tile.width * tile.height * 4
         guard let buffer = pixels(tile),
@@ -419,8 +412,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
               tile.scale.isFinite, tile.origin.x.isFinite, tile.origin.y.isFinite else { return nil }
         return NightPdfCore.Tile(page: UInt32(tile.pageIndex), scale: Double(tile.scale),
                                  originX: Double(tile.origin.x), originY: Double(tile.origin.y),
-                                 width: UInt32(tile.width), height: UInt32(tile.height), night: tile.night,
-                                 output: tile.output == .print ? .print : .screen)
+                                 width: UInt32(tile.width), height: UInt32(tile.height), night: tile.night)
     }
 
     private static func open(_ data: Data) throws(OpenError) -> NightPdfCore.Document {
@@ -548,8 +540,8 @@ private nonisolated final class CoreLog: NightPdfCore.LogSink, Sendable {
 /// into the tile's bitmap (or, for an image, once the image is freed): a
 /// fresh one per tile would fault in new pages for every tile, and the
 /// allocator would keep the freed ones, which count in the footprint, to
-/// hand out again anyway. Smaller and larger ones (edges, thumbnails,
-/// printing) are allocated as usual.
+/// hand out again anyway. Smaller and larger ones (edges, thumbnails) are
+/// allocated as usual.
 nonisolated enum TileBuffers {
     static let size = Int(TiledPageLayer.tileSide * TiledPageLayer.tileSide) * 4
     /// One per thread of the core, and a couple for images being drawn.

@@ -18,7 +18,7 @@ pub use crate::bytes::ByteSource;
 use crate::types::{
     ACTION_GOTO, ACTION_NAMED, ACTION_URI, DEST_HAS_LEFT, DEST_HAS_TOP, ERR_NO_PAGES,
     ERR_PAGE_RANGE, ITEM_INVISIBLE, ITEM_NEWLINE, NAMED_FIRST, NAMED_LAST, NAMED_NEXT, NAMED_PREV,
-    OK, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_PRINT, RawAction, RawOutlineItem, QuadF, RectF,
+    OK, RENDER_EMBOLDEN, RENDER_NIGHT, RawAction, RawOutlineItem, QuadF, RectF,
     TileRequest,
 };
 use crate::log;
@@ -144,15 +144,6 @@ pub struct OutlineItem {
     pub children: Vec<OutlineItem>,
 }
 
-/// What a tile's pixels are for. On macOS, screen output is emboldened to the weight the
-/// Mac's font smoothing gives text everywhere else; print output never is. Print output draws
-/// the annotations meant for print (the Print flag) instead of those shown on screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum Output {
-    Screen,
-    Print,
-}
-
 /// A piece of a page, in device pixels of the page laid out at `scale` pixels per display
 /// point; the origin is its top left corner and may be fractional.
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
@@ -165,7 +156,6 @@ pub struct Tile {
     pub height: u32,
     /// Dark pages: the night transform over the whole tile.
     pub night: bool,
-    pub output: Output,
 }
 
 /// A UTF-16 range, `start..end`.
@@ -669,10 +659,8 @@ fn checked(tile: &Tile) -> Result<(TileRequest, usize), CoreError> {
     if tile.night {
         flags |= RENDER_NIGHT;
     }
-    match tile.output {
-        Output::Screen if cfg!(target_os = "macos") => flags |= RENDER_EMBOLDEN,
-        Output::Screen => {}
-        Output::Print => flags |= RENDER_PRINT,
+    if cfg!(target_os = "macos") {
+        flags |= RENDER_EMBOLDEN;
     }
     let request = TileRequest {
         page: tile.page,

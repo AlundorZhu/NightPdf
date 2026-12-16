@@ -243,7 +243,6 @@ struct DocumentReader: View {
             findNext: canStep ? { search.next() } : nil,
             findPrevious: canStep ? { search.previous() } : nil,
             goToPage: { showingGoToPage = true },
-            print: { model.printDocument() },
             zoomIn: { model.zoomIn() },
             zoomOut: { model.zoomOut() },
             actualSize: { model.zoomToActualSize() },
@@ -576,9 +575,6 @@ struct DocumentReader: View {
             Section {
                 if let url = model.fileURL {
                     ShareLink(item: url)
-                }
-                Button("Print", systemImage: "printer") {
-                    model.printDocument()
                 }
             }
         }

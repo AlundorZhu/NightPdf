@@ -10,7 +10,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use nightpdf_core::api::{ByteSource, CoreError, Document, Output, Tile};
+use nightpdf_core::api::{ByteSource, CoreError, Document, Tile};
 
 /// Bytes owned outside Rust, with a flag that says when Rust let go of them.
 pub struct Bytes {
@@ -99,7 +99,7 @@ pub fn fixture(name: &str) -> Vec<u8> {
 }
 
 pub fn tile(page: u32, scale: f64, x: f64, y: f64, width: u32, height: u32) -> Tile {
-    Tile { page, scale, origin_x: x, origin_y: y, width, height, night: false, output: Output::Screen }
+    Tile { page, scale, origin_x: x, origin_y: y, width, height, night: false }
 }
 
 /// Renders the tile into a fresh buffer.

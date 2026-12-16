@@ -367,22 +367,6 @@ fn thumbnails_and_tiles_render_the_same_pixels() {
 }
 
 #[test]
-fn only_mac_screen_output_is_emboldened() {
-    let doc = open(sample()).unwrap();
-    let screen = tile(1, 2.0, 0.0, 0.0, 600, 600);
-    let print = Tile { output: Output::Print, ..screen };
-    let ink = |pixels: &[u8]| pixels.chunks_exact(4).map(|p| u64::from(255 - p[1])).sum::<u64>();
-    let (on_screen, printed) = (ink(&render(&doc, screen).unwrap()), ink(&render(&doc, print).unwrap()));
-    if cfg!(target_os = "macos") {
-        assert!(on_screen as f64 > printed as f64 * 1.15, "screen {on_screen}, print {printed}");
-    } else {
-        assert_eq!(on_screen, printed);
-    }
-    let thumbnail = block_on(doc.thumbnail(print, None)).unwrap();
-    assert_eq!(ink(&thumbnail), printed);
-}
-
-#[test]
 fn throwing_exports_turn_panics_into_failed() {
     let result: Result<u32, CoreError> = testing::guarded(|| panic!("boom in an export"));
     assert_eq!(result, Err(CoreError::Failed { message: "boom in an export".into() }));
@@ -496,44 +480,6 @@ fn glyph_caches_stay_within_budget_through_the_api() {
 fn worker_count_is_the_pool_size() {
     let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
     assert_eq!(worker_count() as usize, cpus.saturating_sub(1).clamp(2, 6));
-}
-
-/// Print output draws the annotations meant for print (the Print flag, NoView ones included),
-/// screen output those shown on screen; appearance streams and our fallbacks alike.
-#[test]
-fn print_output_draws_the_annotations_meant_for_print() {
-    let mut b = support::pdf::PdfBuilder::new();
-    let catalog = b.reserve();
-    let tree = b.reserve();
-    let ap = b.stream("/Type /XObject /Subtype /Form /BBox [0 0 100 100]", b"0 0 1 rg 0 0 100 100 re f");
-    let content = b.stream("", b"");
-    let flags = [0, 4, 36];
-    let mut annots = String::new();
-    for (i, f) in flags.iter().enumerate() {
-        let x = 50 + 150 * i;
-        annots += &format!("<< /Subtype /Square /Rect [{x} 600 {} 700] /F {f} /AP << /N {ap} 0 R >> >> ", x + 100);
-        annots += &format!("<< /Subtype /Square /Rect [{x} 300 {} 400] /F {f} /C [1 0 0] /IC [1 0 0] >> ", x + 100);
-    }
-    let page = b.add(format!(
-        "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] /Contents {content} 0 R /Annots [{annots}] >>"
-    ));
-    b.set(tree, format!("<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>"));
-    b.set(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
-    let document = open(b.finish(catalog, "")).unwrap();
-    let px = |buf: &[u8], x: usize, y: usize| {
-        let i = ((792 - y) * 612 + x) * 4;
-        [buf[i], buf[i + 1], buf[i + 2]]
-    };
-    let screen = render(&document, tile(0, 1.0, 0.0, 0.0, 612, 792)).unwrap();
-    let print = render(&document, Tile { output: Output::Print, ..tile(0, 1.0, 0.0, 0.0, 612, 792) }).unwrap();
-    for (i, (shown, printed)) in [(true, false), (true, true), (false, true)].into_iter().enumerate() {
-        let x = 100 + 150 * i;
-        let f = flags[i];
-        assert_eq!(px(&screen, x, 650) == [0, 0, 255], shown, "/F {f} appearance on screen");
-        assert_eq!(px(&print, x, 650) == [0, 0, 255], printed, "/F {f} appearance in print");
-        assert_eq!(px(&screen, x, 350) == [255, 0, 0], shown, "/F {f} fallback on screen");
-        assert_eq!(px(&print, x, 350) == [255, 0, 0], printed, "/F {f} fallback in print");
-    }
 }
 
 /// Records what the core logs.
@@ -655,19 +601,14 @@ fn text_from_the_pool_is_the_text_of_a_worker() {
 }
 
 #[test]
-fn tiles_are_drawn_with_the_flags_their_output_asks_for() {
+fn tiles_are_drawn_with_the_flags_they_ask_for() {
     let embolden = if cfg!(target_os = "macos") { testing::RENDER_EMBOLDEN } else { 0 };
     for bytes in documents() {
         let doc = open(bytes).unwrap();
         let mut worker = testing::Worker::new(&doc);
         for page in (0..doc.page_count()).step_by(97) {
-            for (night, output, flags) in [
-                (false, Output::Screen, embolden),
-                (true, Output::Screen, embolden | testing::RENDER_NIGHT),
-                (false, Output::Print, testing::RENDER_PRINT),
-                (true, Output::Print, testing::RENDER_PRINT | testing::RENDER_NIGHT),
-            ] {
-                let t = Tile { night, output, ..tile(page, 1.5, 33.25, 47.5, 300, 200) };
+            for (night, flags) in [(false, embolden), (true, embolden | testing::RENDER_NIGHT)] {
+                let t = Tile { night, ..tile(page, 1.5, 33.25, 47.5, 300, 200) };
                 let request = support::tile(page, flags, 1.5, 33.25, 47.5, 300, 200);
                 let mut want = vec![0; 300 * 200 * 4];
                 assert_eq!(worker.render(&request, &mut want), Ok(testing::OK));
