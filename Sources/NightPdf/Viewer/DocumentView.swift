@@ -108,7 +108,7 @@ final class DocumentView: PlatformView {
     var onPageChange: ((Int) -> Void)?
     /// A jump that belongs in the history is about to happen, from the
     /// reading position to `to`.
-    var onJump: ((_ from: PageDestination, _ to: PageDestination) -> Void)?
+    var onJump: ((_ from: PageDestination, _ to: PageDestination, _ across: CGFloat) -> Void)?
     /// The window's scene became active (true) or stopped being active.
     var onSceneActivity: ((Bool) -> Void)?
 
@@ -160,6 +160,8 @@ final class DocumentView: PlatformView {
     private var anchor: PageDestination?
     private var hasLaidOut = false
     private var startsCentred = false
+    private var acrossShift: CGFloat = 0
+    private var acrossGeometry: (size: CGSize, insets: (top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat))?
     private var reusablePageLayers: [PageLayer] = []
     /// The content area (view size minus insets) the render base was made
     /// for, and the backing scale; nil until the first layout.
@@ -225,16 +227,16 @@ final class DocumentView: PlatformView {
 
     /// Moves to a destination's spot on the reading line. With
     /// `addsToHistory`, `onJump` hears about it first.
-    func go(to destination: PageDestination, addsToHistory: Bool, animated: Bool = false) {
+    func go(to destination: PageDestination, addsToHistory: Bool, animated: Bool = false, across: CGFloat? = nil) {
         guard let document, document.pageCount > 0 else { return }
         var destination = destination
         destination.pageIndex = min(max(destination.pageIndex, 0), document.pageCount - 1)
         if addsToHistory, let from = readingDestination {
-            onJump?(from, destination)
+            onJump?(from, destination, acrossShift)
         }
         revealTask?.cancel()
         anchor = animated ? nil : destination
-        if !move(to: destination, animated: animated) {
+        if !move(to: destination, animated: animated, across: across) {
             var pending = pendingJump ?? PendingJump()
             pending.destination = destination
             pendingJump = pending
@@ -397,6 +399,12 @@ final class DocumentView: PlatformView {
         if autoScales, let fit = viewport.fit, abs(viewport.zoom - fit) > fit * 0.0001 {
             if target == nil, !isFirst { target = readingDestination }
             platformSetZoom(fit, centeredAt: nil, animated: false)
+            if !startsCentred, let fitted = platformViewport(), fitted.isUsable {
+                let column = fitted.column
+                let area = column.size.width - column.insets.left - column.insets.right
+                let x = column.document.width / 2 - (column.insets.left + area / 2 + acrossShift * area) / fitted.zoom
+                platformScroll(to: fitted.clamped(layout.column(CGPoint(x: x, y: column.origin.y))), animated: false)
+            }
         }
 
         if pendingJump != nil {
@@ -406,6 +414,7 @@ final class DocumentView: PlatformView {
         } else if let target {
             if !move(to: target, animated: false) { return }
         }
+        acrossGeometry = (viewport.size, viewport.insets)
         refreshPages()
         if isFirst { scheduleTextPrefetch(after: 0) }
     }
@@ -634,9 +643,16 @@ final class DocumentView: PlatformView {
 
     /// Scrolls to a destination now; false when the view can't scroll yet.
     @discardableResult
-    private func move(to destination: PageDestination, animated: Bool) -> Bool {
+    private func move(to destination: PageDestination, animated: Bool, across: CGFloat? = nil) -> Bool {
         guard hasLaidOut, let viewport = platformViewport(), viewport.isUsable else { return false }
         guard var origin = viewport.origin(for: destination) else { return true }   // non-finite: dropped
+        if let across {
+            let column = viewport.column
+            let area = column.size.width - column.insets.left - column.insets.right
+            var point = layout.column(origin)
+            point.x = column.document.width / 2 - (column.insets.left + area / 2 + across * area) / viewport.zoom
+            origin = layout.column(point)
+        }
         origin = viewport.clamped(origin, centred: startsCentred)
         startsCentred = false
         platformScroll(to: origin, animated: animated)
@@ -685,6 +701,12 @@ final class DocumentView: PlatformView {
     /// Live pages and the current page, after any scroll, zoom or layout.
     private func refreshPages() {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
+        if let geometry = acrossGeometry, geometry.size == viewport.size, geometry.insets == viewport.insets {
+            let column = viewport.column
+            let area = column.size.width - column.insets.left - column.insets.right
+            acrossShift = ((column.document.width / 2 - column.origin.x) * viewport.zoom - column.insets.left - area / 2)
+                / max(area, 1)
+        }
         arrangePages(visible: viewport.visible)
         limitTiles(viewport, settling: true, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
         // Until the reader scrolls, the page jumped to, while on screen.

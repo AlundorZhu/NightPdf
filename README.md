@@ -75,8 +75,7 @@ there. The UI, memory and performance tests run locally only.
 
 ## Known bugs
 
-- Mac, vertical scrolling: zooming out drifts the view to the right.
-- Mac, horizontal scrolling: zooming out drifts the view down.
+- Mac: side by side with Preview, Preview looks sharper.
 
 ## License
 

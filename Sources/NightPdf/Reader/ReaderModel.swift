@@ -41,6 +41,7 @@ final class ReaderModel {
     private(set) var currentPageIndex = 0
     /// Where jumps left from, most recent last.
     private(set) var returnStack: [PageDestination] = []
+    private var returnAcross: [CGFloat] = []
     private(set) var outline: [OutlineNode] = []
     /// Each outline entry's page, by entry id, for entries that have one.
     private(set) var outlinePageIndices: [OutlineNode.ID: Int] = [:]
@@ -93,7 +94,7 @@ final class ReaderModel {
         view.layoutMode = layout
         view.invertsPages = invertsPages
         view.onPageChange = { [weak self] page in self?.pageDidChange(page) }
-        view.onJump = { [weak self] from, to in self?.didJump(from: from, to: to) }
+        view.onJump = { [weak self] from, to, across in self?.didJump(from: from, to: to, across: across) }
         view.onSceneActivity = { [weak self] isActive in self?.sceneActivityChanged(isActive) }
         #if os(macOS)
         view.onClose = { [weak self] in self?.close() }
@@ -202,10 +203,14 @@ final class ReaderModel {
 
     /// The view is about to make a jump that belongs in the history: keep
     /// where it leaves from, if it leaves the page.
-    func didJump(from: PageDestination, to: PageDestination) {
+    func didJump(from: PageDestination, to: PageDestination, across: CGFloat = 0) {
         guard from.pageIndex != to.pageIndex else { return }
         returnStack.append(from)
-        if returnStack.count > Self.returnStackLimit { returnStack.removeFirst() }
+        returnAcross.append(across)
+        if returnStack.count > Self.returnStackLimit {
+            returnStack.removeFirst()
+            returnAcross.removeFirst()
+        }
         #if os(iOS)
         isChromeHidden = false   // so the way back shows
         #endif
@@ -221,11 +226,12 @@ final class ReaderModel {
 
     func returnToPrevious() {
         guard let destination = returnStack.popLast() else { return }
-        view?.go(to: destination, addsToHistory: false)
+        view?.go(to: destination, addsToHistory: false, across: returnAcross.popLast())
     }
 
     func clearReturnStack() {
         returnStack.removeAll()
+        returnAcross.removeAll()
     }
 
     #if os(iOS)
