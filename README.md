@@ -73,6 +73,11 @@ iOS and macOS; changes to `main` archive both apps and publish to TestFlight.
 `ci_scripts/ci_post_clone.sh` installs the Rust toolchain and fetches the crates
 there. The UI, memory and performance tests run locally only.
 
+## Known bugs
+
+- Mac, vertical scrolling: zooming out drifts the view to the right.
+- Mac, horizontal scrolling: zooming out drifts the view down.
+
 ## License
 
 [MIT](LICENSE). The licences of the open-source software the app includes are in
