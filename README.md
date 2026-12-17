@@ -73,10 +73,6 @@ iOS and macOS; changes to `main` archive both apps and publish to TestFlight.
 `ci_scripts/ci_post_clone.sh` installs the Rust toolchain and fetches the crates
 there. The UI, memory and performance tests run locally only.
 
-## Known bugs
-
-- Mac: side by side with Preview, Preview looks sharper.
-
 ## License
 
 [MIT](LICENSE). The licences of the open-source software the app includes are in
