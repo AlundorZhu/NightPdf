@@ -222,7 +222,7 @@ struct DocumentViewTests {
         let view = host.view
         var jumps: [(PageDestination, PageDestination)] = []
         var backgroundTaps = 0
-        view.onJump = { jumps.append(($0, $1)) }
+        view.onJump = { from, to, _ in jumps.append((from, to)) }
         view.onBackgroundTap = { backgroundTaps += 1 }
 
         // "3 Figures" in the table of contents on page 1.
@@ -316,7 +316,7 @@ struct DocumentViewTests {
         host.resize(CGSize(width: 400, height: 900))
         let last = try #require(host.view.document?.pageCount) - 1
         var jumps: [(from: PageDestination, to: PageDestination)] = []
-        view.onJump = { jumps.append(($0, $1)) }
+        view.onJump = { from, to, _ in jumps.append((from, to)) }
         view.go(toPage: last, addsToHistory: true)
         host.layout()
         #expect(view.currentPageIndex == last)

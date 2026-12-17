@@ -37,6 +37,7 @@ nonisolated struct Viewport: Sendable {
     /// How much of the unobscured length along the pages one step scrolls,
     /// leaving a few lines of overlap to read on from.
     static let stepFraction: CGFloat = 0.8
+    static let dragStrip: CGFloat = 48
 
     init(layout: DocumentLayout, pages: [PageGeometry], zoom: CGFloat, origin: CGPoint, size: CGSize,
          insets: (top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat) = (0, 0, 0, 0)) {
@@ -69,8 +70,8 @@ nonisolated struct Viewport: Sendable {
                height: max(size.height - insets.top - insets.bottom, 0) / zoom)
     }
 
-    private var column: (origin: CGPoint, size: CGSize, document: CGSize,
-                         insets: (top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat)) {
+    var column: (origin: CGPoint, size: CGSize, document: CGSize,
+                 insets: (top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat)) {
         guard layout.mode == .horizontal else { return (origin, size, layout.size, insets) }
         return (layout.column(origin), CGSize(width: size.height, height: size.width),
                 CGSize(width: layout.size.height, height: layout.size.width),
@@ -109,15 +110,19 @@ nonisolated struct Viewport: Sendable {
         clamped(layout.column(CGPoint(x: column.origin.x, y: ends.upperBound)))
     }
 
-    /// `origin` moved into the scroll range. Across the pages, a document
-    /// narrower than the unobscured area may sit anywhere from flush with
-    /// one side to flush with the other, or with `centred` (where a layout
-    /// starts) in the middle.
+    /// `origin` moved into the scroll range. Across the pages, the document
+    /// may go until only a strip of it (`dragStrip`) is left in the
+    /// unobscured area, or with `centred` (where a layout starts), if no
+    /// wider than that area, in the middle.
     func clamped(_ origin: CGPoint, centred: Bool = false) -> CGPoint {
         let column = self.column, point = layout.column(origin)
-        let low = -column.insets.left / zoom
-        let high = column.document.width - column.size.width / zoom + column.insets.right / zoom
-        let x = centred && high < low ? (low + high) / 2 : min(max(point.x, min(low, high)), max(low, high))
+        let area = column.size.width - column.insets.left - column.insets.right
+        let strip = min(Self.dragStrip, column.document.width * zoom, area)
+        let low = -(column.size.width - column.insets.right - strip) / zoom
+        let high = column.document.width - (column.insets.left + strip) / zoom
+        let x = centred && column.document.width * zoom <= area + 0.5
+            ? (column.document.width - (column.size.width - column.insets.right + column.insets.left) / zoom) / 2
+            : min(max(point.x, low), high)
         return layout.column(CGPoint(x: x, y: min(max(point.y, yRange.lowerBound), yRange.upperBound)))
     }
 

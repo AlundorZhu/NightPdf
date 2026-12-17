@@ -566,8 +566,8 @@ extension DocumentView {
 
 /// A scroll view zooming one content view whose bounds are a layout's size
 /// in document points, so the zoom is screen points per document point.
-/// Content narrower than the unobscured area may sit anywhere across it
-/// (shorter, in the horizontal layout).
+/// Content may be moved across until only a strip of it is left in the
+/// unobscured area (up and down, in the horizontal layout).
 class ZoomingScrollView: UIScrollView {
     let contentView = UIView()
     /// What the safe area and the bars cover along each edge.
@@ -613,12 +613,16 @@ class ZoomingScrollView: UIScrollView {
         updateInsets()
     }
 
-    /// The obscured edges plus room to move narrow content from side to
-    /// side (short content up and down, in the horizontal layout).
+    /// The obscured edges plus room to move the content from side to side
+    /// until only a strip of it is left (up and down, in the horizontal
+    /// layout).
     func updateInsets() {
         let content = contentView.frame.size
-        let dx = isHorizontal ? 0 : max(0, bounds.width - obscured.left - obscured.right - content.width)
-        let dy = isHorizontal ? max(0, bounds.height - obscured.top - obscured.bottom - content.height) : 0
+        let area = isHorizontal ? bounds.height - obscured.top - obscured.bottom
+                                : bounds.width - obscured.left - obscured.right
+        let room = area - min(Viewport.dragStrip, isHorizontal ? content.height : content.width, area)
+        let dx = isHorizontal ? 0 : room
+        let dy = isHorizontal ? room : 0
         let inset = UIEdgeInsets(top: obscured.top + dy, left: obscured.left + dx,
                                  bottom: obscured.bottom + dy, right: obscured.right + dx)
         if contentInset != inset { contentInset = inset }

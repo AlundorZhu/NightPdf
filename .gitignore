@@ -7,10 +7,5 @@ Tests/Assets/*.out
 Tests/Assets/*.toc
 .DS_Store
 Tests/Assets/large.pdf
-AppStore/showcase.pdf
-AppStore/*.aux
-AppStore/*.log
-AppStore/*.out
-AppStore/*.toc
-AppStore/screenshots/
+AppStore/
 Sources/NightPdfCore/target/

@@ -67,9 +67,10 @@ struct AccessibilityKey {
 /// The scroll view around the pages: runs the document view's layout (its
 /// size, insets and the layout's changes all land here; `DocumentView` can't
 /// override `layout()`, its `layout` property has that name), and moves
-/// what AppKit doesn't: a document narrower than the window sideways, and a
-/// horizontal one whose row fits the window's height along the row for up
-/// and down scrolls (a mouse wheel's only kind; down goes forward).
+/// what AppKit doesn't: the pages sideways (up and down, in the horizontal
+/// layout), and a horizontal one whose row fits the window's height along
+/// the row for a mouse wheel's up and down scrolls (its only kind; down goes
+/// forward).
 final class DocumentScrollView: NSScrollView {
     weak var owner: DocumentView?
 
@@ -84,29 +85,43 @@ final class DocumentScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        var event = event
         if let owner {
             owner.userDidInteract()
             let horizontal = owner.layoutMode == .horizontal
             let wheel = horizontal ? event.scrollingDeltaY : event.scrollingDeltaX
-            if wheel != 0, let viewport = owner.platformViewport(), viewport.isUsable,
-               horizontal ? viewport.layout.size.height * viewport.zoom
-                                <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5
-                          : viewport.layout.size.width * viewport.zoom
-                                < viewport.size.width - viewport.insets.left - viewport.insets.right - 0.5 {
+            if wheel != 0, let viewport = owner.platformViewport(), viewport.isUsable {
                 let delta = event.hasPreciseScrollingDeltas ? wheel : wheel * DocumentView.keyLine
                 var origin = viewport.origin
-                origin.x -= delta / viewport.zoom
+                if horizontal && !event.hasPreciseScrollingDeltas
+                    && viewport.layout.size.height * viewport.zoom
+                        <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
+                    origin.x -= delta / viewport.zoom
+                } else if horizontal {
+                    origin.y -= delta / viewport.zoom
+                } else {
+                    origin.x -= delta / viewport.zoom
+                }
                 owner.platformScroll(to: viewport.clamped(origin), animated: false)
+                if let copy = event.cgEvent?.copy() {
+                    let fields: [CGEventField] = horizontal
+                        ? [.scrollWheelEventDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventPointDeltaAxis1]
+                        : [.scrollWheelEventDeltaAxis2, .scrollWheelEventFixedPtDeltaAxis2, .scrollWheelEventPointDeltaAxis2]
+                    for field in fields {
+                        copy.setIntegerValueField(field, value: 0)
+                    }
+                    event = NSEvent(cgEvent: copy) ?? event
+                }
             }
         }
         super.scrollWheel(with: event)
     }
 }
 
-/// Lets pages narrower than the window sit anywhere from its left side to
-/// its right (in the horizontal layout, a row shorter than the window from
-/// its top to its bottom: the range `Viewport.clamped` allows), where AppKit
-/// would pin them to the top-left.
+/// Lets the pages go sideways until only a strip of them is left in the
+/// window (in the horizontal layout, up and down: the range
+/// `Viewport.clamped` allows), where AppKit would keep them between their
+/// own edges.
 final class CenteringClipView: NSClipView {
     var isHorizontal = false
 
@@ -118,18 +133,14 @@ final class CenteringClipView: NSClipView {
         // the current zoom, not the proposed one).
         let zoom = frame.width / rect.width
         let insets = enclosingScrollView?.contentInsets ?? NSEdgeInsetsZero
-        let (length, before, after, content, proposed) = isHorizontal
-            ? (rect.height, insets.top, insets.bottom, document.frame.height, proposedBounds.origin.y)
-            : (rect.width, insets.left, insets.right, document.frame.width, proposedBounds.origin.x)
-        let slack = length - (before + after) / zoom - content
-        // At the fit the document is as wide as the view, give or take
-        // rounding, which mustn't leave it a sliver to scroll sideways.
-        if slack >= -0.5 / zoom {
-            let centre = -before / zoom - slack / 2
-            let reach = slack > 0.5 / zoom ? slack / 2 : 0
-            let across = min(max(proposed, centre - reach), centre + reach)
-            if isHorizontal { rect.origin.y = across } else { rect.origin.x = across }
-        }
+        let (length, before, after, content, proposed, current) = isHorizontal
+            ? (rect.height, insets.top, insets.bottom, document.frame.height, proposedBounds.origin.y, bounds.minY)
+            : (rect.width, insets.left, insets.right, document.frame.width, proposedBounds.origin.x, bounds.minX)
+        let strip = min(Viewport.dragStrip, content * zoom, length * zoom - before - after)
+        let across = proposed.isFinite
+            ? min(max(proposed, -(length - (after + strip) / zoom)), content - (before + strip) / zoom)
+            : current
+        if isHorizontal { rect.origin.y = across } else { rect.origin.x = across }
         return rect
     }
 }
@@ -302,7 +313,7 @@ extension DocumentView {
         if let viewPoint {
             point = documentPoint(forViewPoint: viewPoint)
         } else {
-            let visible = clip.documentVisibleRect
+            let visible = platformViewport()?.unobscured ?? clip.documentVisibleRect
             point = CGPoint(x: visible.midX, y: visible.midY)
         }
         if animated, window?.isVisible == true {
@@ -449,9 +460,9 @@ extension DocumentView {
         return [size.width, size.height, insets.top, insets.left, insets.bottom, insets.right]
     }
 
-    /// Scrollers only where there is somewhere to scroll: along the pages,
-    /// and across them once zoomed in past the fit (at the fit, rounding
-    /// would make AppKit show one whose knob fills its track).
+    /// Scrollers along the pages, and across them once zoomed in past the
+    /// fit (up to the fit the pages move across without one; at the fit,
+    /// rounding would make AppKit show one whose knob fills its track).
     private func updateScrollers() {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         let horizontal = layoutMode == .horizontal
@@ -519,8 +530,7 @@ extension DocumentView {
         platformScroll(to: viewport.clamped(layout.column(origin)), animated: false)
     }
 
-    /// Left and right arrows: scroll sideways (in the vertical layout, when
-    /// zoomed in).
+    /// Left and right arrows: scroll sideways.
     func keySideways(forward: Bool) {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         userDidInteract()

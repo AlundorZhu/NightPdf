@@ -127,25 +127,25 @@ nonisolated struct ViewportTests {
         #expect(row.start.x == 612 && abs(row.end.x - (row.layout.span.upperBound - 393)) < 1e-9)
     }
 
-    @Test func clampingKeepsANarrowDocumentBetweenTheSidesAndCentresAPage() {
+    @Test func clampingLeavesAStripOfTheDocumentInViewAndCentresAPage() {
         // Zoomed out: the document is narrower than the view.
         let viewport = Self.viewport(.continuous, zoom: 0.25, size: CGSize(width: 800, height: 600))
         let width = viewport.layout.size.width   // the widest page as shown: 792
-        #expect(viewport.clamped(CGPoint(x: 500, y: 0)).x == 0)
-        #expect(abs(viewport.clamped(CGPoint(x: -1e9, y: 0)).x - (width - 800 / 0.25)) < 1e-9)
+        #expect(viewport.clamped(CGPoint(x: 1e9, y: 0)).x == width - 48 / 0.25)
+        #expect(abs(viewport.clamped(CGPoint(x: -1e9, y: 0)).x - -(800 - 48) / 0.25) < 1e-9)
         #expect(viewport.clamped(CGPoint(x: -1000, y: 0)).x == -1000)
         let x = viewport.clamped(CGPoint(x: 500, y: 0), centred: true).x
         #expect(abs((-x * 0.25) - (800 - width * 0.25) / 2) < 1e-9)
         let row = Self.viewport(.horizontal, zoom: 0.25, size: CGSize(width: 800, height: 600))
         let height = row.layout.size.height
-        #expect(row.clamped(CGPoint(x: 0, y: 500)).y == 0)
-        #expect(abs(row.clamped(CGPoint(x: 0, y: -1e9)).y - (height - 600 / 0.25)) < 1e-9)
+        #expect(row.clamped(CGPoint(x: 0, y: 1e9)).y == height - 48 / 0.25)
+        #expect(abs(row.clamped(CGPoint(x: 0, y: -1e9)).y - -(600 - 48) / 0.25) < 1e-9)
         #expect(row.clamped(CGPoint(x: 0, y: -1000)).y == -1000)
         let y = row.clamped(CGPoint(x: 0, y: 500), centred: true).y
         #expect(abs((-y * 0.25) - (600 - height * 0.25) / 2) < 1e-9)
-        // At the fit, the document fills the width exactly.
+        // At the fit, the document fills the width exactly, and still moves.
         let fit = Self.viewport(.continuous, zoom: 393 / width)
-        #expect(abs(fit.clamped(CGPoint(x: 30, y: 0)).x) < 1e-9)
+        #expect(abs(fit.clamped(CGPoint(x: 30, y: 0)).x - 30) < 1e-9)
     }
 
     @Test func jumpsKeepXWhenThePageIsInView() throws {

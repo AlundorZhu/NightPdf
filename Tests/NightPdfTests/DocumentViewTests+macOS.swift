@@ -366,7 +366,7 @@ struct MacDocumentViewTests {
         for (wheel, count) in [(-100, 1), (-400, 100), (400, 100)] as [(Int32, Int)] {
             let before = clip.bounds.minX
             for _ in 0..<count {
-                let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                                                  wheel1: wheel, wheel2: 0, wheel3: 0))
                 view.mac.scrollView.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
             }
@@ -419,7 +419,7 @@ struct MacDocumentViewTests {
         let point = try harness.windowPoint(page: 0, CGPoint(x: link.rect.midX, y: link.rect.midY))
         #expect(view.link(at: view.viewPoint(forWindowPoint: point)) == link)
         var jumps: [(PageDestination, PageDestination)] = []
-        view.onJump = { jumps.append(($0, $1)) }
+        view.onJump = { from, to, _ in jumps.append((from, to)) }
         try harness.click(point)
         #expect(jumps.count == 1 && jumps.first?.1.pageIndex == target.pageIndex)
         #expect(view.currentPageIndex == target.pageIndex)
@@ -434,7 +434,7 @@ struct MacDocumentViewTests {
         let view = harness.view
         let page = 2
         var jumps: [(from: PageDestination, to: PageDestination)] = []
-        view.onJump = { jumps.append(($0, $1)) }
+        view.onJump = { from, to, _ in jumps.append((from, to)) }
         view.go(toPage: page, addsToHistory: true)
         harness.layOut()
         #expect(view.currentPageIndex == page, "the indicator names the page jumped to")
@@ -557,7 +557,7 @@ struct MacDocumentViewTests {
 
     // MARK: - Scrollers and colors
 
-    /// At the fit nothing scrolls sideways and no horizontal scroller shows,
+    /// At the fit the pages move sideways but no horizontal scroller shows,
     /// whatever the width (rounding used to leave one in some); zoomed in,
     /// it comes back. The horizontal layout's row that fits the height has no
     /// vertical one.
@@ -569,7 +569,8 @@ struct MacDocumentViewTests {
             #expect(!scrollView.hasHorizontalScroller && scrollView.hasVerticalScroller, "at \(width)")
             let x = view.mac.clipView.bounds.minX
             try harness.key(124, NSRightArrowFunctionKey)
-            #expect(Self.close(view.mac.clipView.bounds.minX, x, 1e-6), "nothing to scroll sideways at \(width)")
+            #expect(Self.close(view.mac.clipView.bounds.minX, x + 40 / view.zoom, 0.01), "a line sideways at \(width)")
+            try harness.key(123, NSLeftArrowFunctionKey)
         }
         view.zoomIn()
         #expect(scrollView.hasHorizontalScroller)
