@@ -181,10 +181,11 @@ final class DocumentView: PlatformView {
 
     /// Margin pages kept beyond the visible ones.
     static let marginPageLimit = 8
-    /// Tiles drawn at more than this many times the screen's pixel density
-    /// (so over 1.44 × its pixels) are rendered again at the screen's
-    /// (`limitTiles`); magnified ones (under 1 ×) at once.
-    static let tileDensityLimit: CGFloat = 1.2
+    /// At rest, tiles further than this from the screen's pixel density
+    /// (either way, as a fraction of it) are rendered again at the screen's
+    /// (`limitTiles`): one tile pixel to one screen pixel, anything else is
+    /// resampled, and blurs.
+    static let tileDensityTolerance: CGFloat = 1e-6
     /// While a pinch is in progress, tiles are rendered again only beyond
     /// this factor either way, not for every frame of it.
     static let pinchDensitySlack: CGFloat = 1.25
@@ -461,7 +462,8 @@ final class DocumentView: PlatformView {
     /// Gives every page in a row the visible document rectangle (of `layout`)
     /// touches a live layer in `platformContainerLayer`, however many that
     /// is, plus up to `marginPageLimit` more within a screen before and
-    /// after. Layers that fall out are recycled.
+    /// after. Layers that fall out are recycled. Each page's tiles go on the
+    /// device pixel nearest its corner (`PageLayer.alignTiles`).
     func arrangePages(visible: CGRect) {
         let span = layout.column(visible)
         guard let container = platformContainerLayer, document != nil, span.height > 0,
@@ -489,9 +491,18 @@ final class DocumentView: PlatformView {
         for (page, layer) in livePageLayers where !pages.contains(page) {
             recycle(layer)
         }
+        let viewport = platformViewport().flatMap { $0.isUsable ? $0 : nil }
+        let deviceScale = platformBackingScale * (viewport?.zoom ?? 1)
         for page in pages {
             let layer = livePageLayers[page] ?? pageLayer(forPage: page)
-            layer.frame = layout.frames[page]
+            let frame = layout.frames[page]
+            layer.frame = frame
+            if let viewport {
+                let corner = CGPoint(x: (frame.minX - viewport.origin.x) * deviceScale,
+                                     y: (frame.minY - viewport.origin.y) * deviceScale)
+                layer.alignTiles(CGPoint(x: (corner.x.rounded() - corner.x) / deviceScale,
+                                         y: (corner.y.rounded() - corner.y) / deviceScale))
+            }
             if layer.superlayer !== container { container.addSublayer(layer) }
         }
         CATransaction.commit()
@@ -550,7 +561,7 @@ final class DocumentView: PlatformView {
     // MARK: - Render base
 
     /// The tiles' `contentsScale`: backing scale × the zoom the tiles are
-    /// for × 1.01. That zoom is the fit the render area gives until the
+    /// for. That zoom is the fit the render area gives until the
     /// reader zooms, then `renderZoom`.
     var renderScale: CGFloat {
         if let renderZoom {
@@ -597,9 +608,10 @@ final class DocumentView: PlatformView {
     }
 
     /// Applies a new content area and the current backing scale to the
-    /// render base: live pages whose scale moves by more than 1 % get new
-    /// tiles, drawn over the old ones on screen. The Mac calls it at the end
-    /// of a live resize; both call it when the backing scale changes. Then
+    /// render base: live pages whose scale moves (beyond
+    /// `tileDensityTolerance`) get new tiles, drawn over the old ones on
+    /// screen. The Mac calls it at the end of a live resize; both call it
+    /// when the backing scale changes. Then
     /// the tiles' density is checked as after a scroll: a size change may
     /// have ended after the last one. During a layout pass the pages are
     /// framed afterwards (`refreshPages`), so they just get new tiles.
@@ -617,7 +629,7 @@ final class DocumentView: PlatformView {
         let visible = viewport?.isUsable == true ? viewport?.visible ?? .null : .null
         for layer in livePageLayers.values {
             let scale = renderScale
-            guard abs(scale - layer.renderScale) > layer.renderScale * 0.01 else { continue }
+            guard abs(scale - layer.renderScale) > layer.renderScale * Self.tileDensityTolerance else { continue }
             let shown = isOnScreen(layer, visible: visible) ? layer.frame.intersection(visible) : .null
             if shown.isNull || shown.isEmpty {
                 layer.setRenderScale(scale)
@@ -626,6 +638,8 @@ final class DocumentView: PlatformView {
             }
         }
         if let viewport, viewport.isUsable {
+            // The backing scale may have changed: the tiles' corners too.
+            arrangePages(visible: viewport.visible)
             limitTiles(viewport, settling: true, rebaseZoom: platformIsAnimatingZoom ? nil : viewport.zoom)
         }
     }
@@ -723,10 +737,11 @@ final class DocumentView: PlatformView {
     /// - Density: Core Animation draws the level of detail at or above the
     ///   zoom, up to twice the screen's density (four times its pixels), or
     ///   magnifies the base past it. Pages on screen whose tiles for
-    ///   `rebaseZoom` (the zoom, unless one is animating) are denser than
-    ///   `tileDensityLimit` or magnified start over with tiles at the
-    ///   screen's density for it (during a pinch: beyond
-    ///   `pinchDensitySlack`), and the other pages follow (`renderZoom`).
+    ///   `rebaseZoom` (the zoom, unless one is animating) are not at its
+    ///   density (within `tileDensityTolerance`) start over with tiles at
+    ///   the screen's density for it (during a pinch: only beyond
+    ///   `pinchDensitySlack` either way), and the other pages follow
+    ///   (`renderZoom`).
     ///   At the fit, the base is the committed fit's (`commitRenderBase`).
     /// - Excess: a page's tiled layer keeps every tile it drew (every level
     ///   zoomed through, every part scrolled past) until it is replaced, so
@@ -749,7 +764,7 @@ final class DocumentView: PlatformView {
         let rebaseScale = rebaseZoom.map { backing * $0 }
         let zoomScale = min(PageLayer.renderScale(backing: backing, zoom: rebaseZoom ?? viewport.zoom), TiledPageLayer.maxScale)
         let densities = platformIsPinching ? (1 / Self.pinchDensitySlack)...Self.pinchDensitySlack
-                                           : 0.99...Self.tileDensityLimit
+                                           : (1 - Self.tileDensityTolerance)...(1 + Self.tileDensityTolerance)
         // `commitRenderBase` waits for size changes to settle.
         if autoScales, rebaseZoom != nil { renderZoom = nil }
         var rebased = false
@@ -769,7 +784,7 @@ final class DocumentView: PlatformView {
                 // Zooming out, tiles much denser than the end's start over too.
                 let stale = rebaseScale.map { !densities.contains(tiles.levelScale(for: $0) / $0) } ?? false
                     || (start != nil && layer.renderScale > 2 * target)
-                if stale, abs(target - layer.renderScale) > layer.renderScale * 0.01 {
+                if stale, abs(target - layer.renderScale) > layer.renderScale * Self.tileDensityTolerance {
                     // Zooming out, what was on screen as it began.
                     let kept = start.map { isOnScreen(layer, visible: $0) ? layer.frame.intersection($0) : .null }
                     if let kept, kept.isNull || kept.isEmpty {
@@ -789,7 +804,9 @@ final class DocumentView: PlatformView {
             renderZoom = autoScales ? nil : rebaseZoom
             for (_, layer) in offscreen {
                 let scale = renderScale
-                if abs(scale - layer.renderScale) > layer.renderScale * 0.01 { layer.setRenderScale(scale) }
+                if abs(scale - layer.renderScale) > layer.renderScale * Self.tileDensityTolerance {
+                    layer.setRenderScale(scale)
+                }
             }
         }
         var excess = extra.reduce(0) { $0 + $1.bytes }

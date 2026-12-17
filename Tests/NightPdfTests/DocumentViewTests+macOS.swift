@@ -124,7 +124,7 @@ struct MacDocumentViewTests {
         #expect(Self.close(view.mac.scrollView.maxMagnification, 12 * fit, 1e-6))
         // The render base follows the fit (E4).
         let layer = try #require(view.livePageLayers[0])
-        #expect(Self.close(layer.tiles?.contentsScale ?? 0, view.platformBackingScale * fit * 1.01, 1e-9))
+        #expect(Self.close(layer.tiles?.contentsScale ?? 0, view.platformBackingScale * fit, 1e-9))
     }
 
     /// Page 0's layer sits below the padding at the top of the flipped
@@ -279,7 +279,7 @@ struct MacDocumentViewTests {
         view.mac.backingScale = backing
         view.viewDidChangeBackingProperties()
         #expect(layer.tiles !== tiles)
-        #expect(Self.close(layer.tiles?.contentsScale ?? 0, backing * fit * 1.01, 1e-9))
+        #expect(Self.close(layer.tiles?.contentsScale ?? 0, backing * fit, 1e-9))
     }
 
     // MARK: - Zoom
