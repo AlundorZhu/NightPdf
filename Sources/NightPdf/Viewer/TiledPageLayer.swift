@@ -11,13 +11,14 @@ import QuartzCore
 ///
 /// Immutable: a change of page colors or render base replaces the layer, so a
 /// tile in flight never mixes two settings. Its bounds are the page's display
-/// size in points; `contentsScale` is the render base (backing scale × the
-/// zoom the tiles are for × 1.01, see `PageLayer.renderScale`), so level 0 is
-/// drawn at that zoom and each level down halves it. There is no level above
-/// it: zoomed further in, the tiles are magnified until the page gets new
-/// ones at the new base (`DocumentView.limitTiles`). So tiles kept on screen
-/// while new ones are drawn never draw more as the zoom grows, and no level
-/// asks hayro for more than the base (at most `maxScale`).
+/// size in points, rounded to whole pixels of level 0; `contentsScale` is the
+/// render base (backing scale × the zoom the tiles are for, see
+/// `PageLayer.renderScale`), so level 0 is drawn at that zoom and each level
+/// down halves it. There is no level above it: zoomed further in, the tiles
+/// are magnified until the page gets new ones at the new base
+/// (`DocumentView.limitTiles`). So tiles kept on screen while new ones are
+/// drawn never draw more as the zoom grows, and no level asks hayro for more
+/// than the base (at most `maxScale`).
 nonisolated final class TiledPageLayer: CATiledLayer {
     let document: HayroDocument?
     let pageIndex: Int

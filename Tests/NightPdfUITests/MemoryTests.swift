@@ -26,7 +26,7 @@ import XCTest
 /// the hosted tests' (Tests/NightPdfTests/MemoryTests.swift has the reasoning) on
 /// top of the app's own `base`:
 /// - `tiles`: the whole 1024 px tiles covering the screen, (columns + 1) ×
-///   (rows + 1), each kept once, at most 1.2 × the screen's density at rest.
+///   (rows + 1), each kept once, at the screen's density at rest.
 /// - `screen`: the screen's pixels × 4.
 /// - hayro: per worker thread 12 MB (glyph cache, render buffers, a tile
 ///   in flight), decoded content 8 MB, search strings 8 MB, idle tile

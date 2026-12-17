@@ -21,9 +21,12 @@ nonisolated final class PageLayer: CALayer {
     private(set) var document: HayroDocument?
     private(set) var pageIndex = 0
     private(set) var isNight = false
-    /// The tiles' `contentsScale`: backing scale × render zoom × 1.01.
+    /// The tiles' `contentsScale`: backing scale × render zoom.
     private(set) var renderScale: CGFloat = 1
     private(set) var tiles: TiledPageLayer?
+    /// Where the tiles' top-left corner sits in this layer: on the device
+    /// pixel nearest the page's corner (`alignTiles`).
+    private var tileOrigin: CGPoint = .zero
     /// Tiles being replaced (`refreshTiles`), under the new ones until those
     /// are drawn, in a layer clipping them to what was on screen.
     private var retiring: (clip: CALayer, tiles: TiledPageLayer)?
@@ -46,12 +49,10 @@ nonisolated final class PageLayer: CALayer {
     static let highlightRadius: CGFloat = 1.5
 
     /// The tiles' render base for a zoom (the fit, or the one the reader
-    /// chose). Core Animation picks the smallest level of detail at or above
-    /// the scale it needs, and at exact equality it sometimes takes the next
-    /// one (2× oversampled); the 1 % headroom makes level 0 the one drawn at
-    /// that zoom.
+    /// chose): level 0 is drawn at that zoom's device pixels, one tile pixel
+    /// to one screen pixel (there is no level above it to take instead).
     static func renderScale(backing: CGFloat, zoom: CGFloat) -> CGFloat {
-        backing * zoom * 1.01
+        backing * zoom
     }
 
     init(document: HayroDocument, pageIndex: Int, night: Bool, renderScale: CGFloat) {
@@ -166,7 +167,7 @@ nonisolated final class PageLayer: CALayer {
             clip.masksToBounds = true
             insertSublayer(clip, above: old)
             clip.addSublayer(old)
-            old.position = CGPoint(x: -shown.minX, y: -shown.minY)
+            old.position = CGPoint(x: old.position.x - shown.minX, y: old.position.y - shown.minY)
             addTiles(above: clip)
             retiring = (clip, old)
         }
@@ -213,6 +214,16 @@ nonisolated final class PageLayer: CALayer {
         guard scale.isFinite, scale > 0, scale != renderScale else { return }
         renderScale = scale
         withoutAnimation { replaceTiles() }
+    }
+
+    /// Moves the tiles by `origin` (in this layer's points, under half a
+    /// device pixel each way), so they start on a whole device pixel: with
+    /// their size whole pixels too, Core Animation shows level 0 at the zoom
+    /// pixel for pixel, neither resampled nor shifted.
+    func alignTiles(_ origin: CGPoint) {
+        guard origin != tileOrigin else { return }
+        tileOrigin = origin
+        withoutAnimation { tiles?.position = origin }
     }
 
     /// Search matches as quads in the page's user space (one per line).
@@ -282,8 +293,11 @@ nonisolated final class PageLayer: CALayer {
     private func addTiles(above old: CALayer?) {
         guard let document else { return }
         let tiles = TiledPageLayer(document: document, pageIndex: pageIndex, night: isNight)
-        tiles.contentsScale = min(renderScale, TiledPageLayer.maxScale)
-        tiles.frame = bounds
+        let scale = min(renderScale, TiledPageLayer.maxScale)
+        tiles.contentsScale = scale
+        // Whole pixels of level 0 both ways, at the scale it is drawn at.
+        tiles.frame = CGRect(origin: tileOrigin, size: CGSize(width: (bounds.width * scale).rounded() / scale,
+                                                              height: (bounds.height * scale).rounded() / scale))
         if let old {
             insertSublayer(tiles, above: old)
         } else {

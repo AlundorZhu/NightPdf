@@ -328,9 +328,16 @@ struct PageLayerTests {
         #endif
     }
 
-    @Test func renderScaleIsBackingTimesZoomWithHeadroom() {
-        #expect(abs(PageLayer.renderScale(backing: 3, zoom: 0.64) - 1.9392) < 1e-12)
-        #expect(abs(PageLayer.renderScale(backing: 2, zoom: 1) - 2.02) < 1e-12)
+    /// The tiles are whole pixels of level 0, where `alignTiles` put them,
+    /// and new tiles keep that place.
+    @Test func tilesAreWholePixelsWhereAligned() throws {
+        let layer = PageLayer(document: try HayroDocument(data: Self.blank), pageIndex: 0, night: false, renderScale: 2.3)
+        let tiles = try #require(layer.tiles)
+        #expect(abs(tiles.bounds.width * 2.3 - 1408) < 1e-9 && abs(tiles.bounds.height * 2.3 - 1822) < 1e-9)
+        layer.alignTiles(CGPoint(x: 0.1, y: -0.2))
+        #expect(tiles.frame.origin == CGPoint(x: 0.1, y: -0.2))
+        layer.setRenderScale(3)
+        #expect(layer.tiles?.frame == CGRect(x: 0.1, y: -0.2, width: 612, height: 792))
     }
 
     /// 60 small pages, 30 visible, as when zoomed far out: every visible page
@@ -362,7 +369,7 @@ struct PageLayerTests {
         #expect(view.livePageLayers[0] == nil && view.livePageLayers[59] != nil)
         #expect(container.sublayers?.compactMap { $0 as? PageLayer }.count == view.livePageLayers.count)
 
-        // A new render base re-renders live pages at backing × fit × 1.01.
+        // A new render base re-renders live pages at backing × fit.
         view.commitRenderBase(area: CGSize(width: 400, height: 800))
         let fit = try #require(layout.fitScale(viewport: CGSize(width: 400, height: 0)))
         let expected = PageLayer.renderScale(backing: view.platformBackingScale, zoom: fit)

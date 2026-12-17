@@ -82,8 +82,8 @@ nonisolated final class FootprintPeak: @unchecked Sendable {
 /// - `tiles`: the whole 1024 px tiles that cover the screen, (columns + 1) ×
 ///   (rows + 1), as the screen seldom starts on a tile edge. Core Animation
 ///   keeps each tile it draws once (its bitmap, which hayro renders into),
-///   and draws at most 1.2 × the screen's pixel density at rest
-///   (`DocumentView.tileDensityLimit`).
+///   and draws them at the screen's pixel density at rest
+///   (`DocumentView.tileDensityTolerance`).
 /// - `screen`: the screen's pixels × 4. The pages on screen may hold one
 ///   screenful more than they show before their tiles are replaced, and the
 ///   pages just off screen one screenful (`DocumentView.limitTiles`).
