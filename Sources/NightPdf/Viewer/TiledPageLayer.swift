@@ -19,7 +19,7 @@ import QuartzCore
 /// (`DocumentView.limitTiles`). So tiles kept on screen while new ones are
 /// drawn never draw more as the zoom grows, and no level asks hayro for more
 /// than the base (at most `maxScale`).
-nonisolated final class TiledPageLayer: CATiledLayer {
+final class TiledPageLayer: CATiledLayer {
     let document: HayroDocument?
     let pageIndex: Int
     let night: Bool

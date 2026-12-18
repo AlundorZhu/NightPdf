@@ -11,9 +11,9 @@ import Testing
 /// The file watcher on real files in a temporary folder: a file renamed
 /// over the old one (how most tools save), then a write in place.
 @Suite(.timeLimit(.minutes(1)))
-nonisolated struct FileWatcherTests {
+struct FileWatcherTests {
     /// Counts the changes reported for a file until stopped.
-    nonisolated final class Recorder: Sendable {
+    final class Recorder: Sendable {
         private let count = OSAllocatedUnfairLock(initialState: 0)
         private let task: Task<Void, Never>
 

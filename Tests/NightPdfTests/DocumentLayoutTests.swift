@@ -11,7 +11,7 @@ import Testing
 /// below the last, a page's length of padding before and after, and
 /// narrower pages centred; the horizontal layout the same, turned on its
 /// side.
-nonisolated struct DocumentLayoutTests {
+struct DocumentLayoutTests {
     private static let letter = CGSize(width: 612, height: 792)
     private static let landscape = CGSize(width: 792, height: 612)
 

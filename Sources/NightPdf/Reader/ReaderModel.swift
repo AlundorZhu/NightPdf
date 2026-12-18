@@ -6,7 +6,7 @@
 import os
 import SwiftUI
 
-@Observable
+@MainActor @Observable
 final class ReaderModel {
     /// Nil once closed.
     @ObservationIgnored private(set) var document: HayroDocument?
@@ -319,7 +319,7 @@ final class ReaderModel {
 
 /// Where each file was left, all under one key with the least recently read
 /// dropped, so opening many files doesn't grow the defaults without end.
-nonisolated enum ReadingPositions {
+enum ReadingPositions {
     struct Position: Equatable {
         let pageIndex: Int
         /// In page space; nil when only the page is known.

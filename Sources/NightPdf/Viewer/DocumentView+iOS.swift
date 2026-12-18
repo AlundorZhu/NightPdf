@@ -9,6 +9,7 @@ import UIKit.UIGestureRecognizerSubclass
 
 /// The iOS document view's stored state (extensions can't add stored
 /// properties to `DocumentView`).
+@MainActor
 final class IOSState {
     let scrollView = ZoomingScrollView()
     let touchObserver = TouchObserver()
@@ -553,8 +554,10 @@ extension DocumentView {
         // take it back once whatever takes over has.
         for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
             ios.windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
-                [weak self] note in MainActor.assumeIsolated {
-                    guard let self, let field = note.object as? UIView, field.window === self.window else { return }
+                [weak self] note in
+                let field = note.object as? UIView
+                MainActor.assumeIsolated {
+                    guard let self, let field, field.window === self.window else { return }
                     DispatchQueue.main.async { self.takeKeyboardIfFree() }
                 }
             })

@@ -7,7 +7,7 @@ import os
 import SwiftUI
 
 /// A match: its page, and its character range in the page's text.
-nonisolated struct SearchResult: Identifiable, Equatable, Sendable {
+struct SearchResult: Identifiable, Equatable, Sendable {
     /// Its place in the search's walk through the document, which starts at
     /// the reader's page: 0 is the first match there or after it.
     let id: Int
@@ -16,7 +16,7 @@ nonisolated struct SearchResult: Identifiable, Equatable, Sendable {
 }
 
 /// One page's matches, in the order they are on the page.
-nonisolated struct PageMatches: Equatable, Sendable {
+struct PageMatches: Equatable, Sendable {
     let pageIndex: Int
     let ranges: [NSRange]
 }
@@ -29,7 +29,7 @@ nonisolated struct PageMatches: Equatable, Sendable {
 ///
 /// A match is kept as its range alone, in the highlights; the results list
 /// makes the snippets of the rows it shows.
-@Observable
+@MainActor @Observable
 final class DocumentSearch {
     var isActive = false
     var query = ""

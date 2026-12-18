@@ -9,7 +9,7 @@ internal import NightPdfCore
 
 /// Four corners in PDF user space: bottom left, bottom right, top right, top
 /// left along the text or link direction (so rotated text gives a rotated quad).
-nonisolated struct Quad: Equatable, Sendable {
+struct Quad: Equatable, Sendable {
     var p0, p1, p2, p3: CGPoint
 
     var bounds: CGRect {
@@ -44,11 +44,11 @@ nonisolated struct Quad: Equatable, Sendable {
     }
 }
 
-nonisolated enum NamedAction: Sendable, Equatable {
+enum NamedAction: Sendable, Equatable {
     case next, previous, first, last
 }
 
-nonisolated enum LinkAction: Sendable, Equatable {
+enum LinkAction: Sendable, Equatable {
     case goTo(PageDestination)
     case url(URL)
     case named(NamedAction)
@@ -59,7 +59,7 @@ nonisolated enum LinkAction: Sendable, Equatable {
 }
 
 /// A link annotation on a page.
-nonisolated struct PageLink: Sendable, Equatable {
+struct PageLink: Sendable, Equatable {
     /// The annotation's rectangle in user space.
     let rect: CGRect
     /// The areas that react when the annotation has `/QuadPoints`; empty
@@ -83,7 +83,7 @@ nonisolated struct PageLink: Sendable, Equatable {
     }
 }
 
-nonisolated extension LinkAction {
+extension LinkAction {
     init(_ action: NightPdfCore.Action) {
         switch action {
         case .goTo(let destination):
@@ -100,7 +100,7 @@ nonisolated extension LinkAction {
     }
 }
 
-nonisolated extension PageDestination {
+extension PageDestination {
     init(_ destination: NightPdfCore.Destination) {
         self.init(pageIndex: Int(destination.page), left: destination.left.map { CGFloat($0) },
                   top: destination.top.map { CGFloat($0) })

@@ -12,6 +12,7 @@ import UIKit
 /// "test.footprint" whose value is the app's physical footprint and its peak
 /// since launch, in bytes ("<now> <peak>"), read when the test asks. On a
 /// device the test runner can't read another process's footprint itself.
+@MainActor
 enum FootprintReport {
     private static var windows: [UIWindow] = []
 
@@ -19,8 +20,9 @@ enum FootprintReport {
         guard UserDefaults.standard.bool(forKey: "testFootprint") else { return }
         NotificationCenter.default.addObserver(forName: UIScene.willConnectNotification, object: nil,
                                                queue: .main) { note in
+            let scene = note.object as? UIWindowScene
             MainActor.assumeIsolated {
-                guard let scene = note.object as? UIWindowScene else { return }
+                guard let scene else { return }
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
                 window.windowLevel = .normal + 1

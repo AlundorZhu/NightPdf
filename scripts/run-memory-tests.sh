@@ -1,13 +1,10 @@
 #!/bin/zsh
 # Runs the memory budgets against a Release build: the hosted suites (Tests/NightPdfTests/MemoryTests*.swift,
-# the document view in the test host) and the scenarios on the real app (Tests/NightPdfUITests/MemoryTests.swift).
-# Usage: scripts/run-memory-tests.sh [simulator name | all]   hosted iOS suite + app scenarios
-#        scripts/run-memory-tests.sh device <device id>        the same on a connected iPhone or iPad
-#        scripts/run-memory-tests.sh mac                       hosted Mac suite, one test host per test
+# the document view in the test host).
+# Usage: scripts/run-memory-tests.sh mac                       hosted Mac suite, one test host per test
 # Env: ONLY=<test identifiers> runs just those; MEMLOG=<file> appends every reading to a file
 #      (not on a device, whose tests can't write to this Mac: read the MEM lines in the output);
-#      DERIVED, EDGE_PDF, UI_ARGS and NIGHTPDF_CARGO_TARGET_DIR pass through to run-ui-tests.sh
-#      (DERIVED and NIGHTPDF_CARGO_TARGET_DIR also to the Mac run).
+#      DERIVED and NIGHTPDF_CARGO_TARGET_DIR pass through to xcodebuild.
 # The hosted suites read the whole process's footprint, so they are off unless
 # NIGHTPDF_MEMORY_TESTS is set (here), and never run beside the other unit tests.
 set -euo pipefail
@@ -42,4 +39,5 @@ if [[ "${1:-}" == mac ]]; then
     print "Mac memory tests passed"
     exit 0
 fi
-CONFIG=Release ONLY="${ONLY:-NightPdfTests/IOSMemoryTests NightPdfUITests/MemoryScenarioTests}" exec scripts/run-ui-tests.sh "$@"
+print "usage: scripts/run-memory-tests.sh mac"
+exit 1

@@ -9,7 +9,7 @@ import Testing
 
 /// The search engine over the bundled sample.
 @Suite(.timeLimit(.minutes(1)))
-nonisolated struct SearchCapTests {
+struct SearchCapTests {
     /// The results list makes a match's snippet in the core.
     @MainActor
     @Test func snippetsAreMadeForResults() async throws {

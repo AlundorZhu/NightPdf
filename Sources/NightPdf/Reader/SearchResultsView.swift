@@ -153,7 +153,7 @@ private struct ResultsTitle: View {
 /// match only at that wrap, so until the scan is over the window stays on
 /// the current match's side of it: the pages above the reader's place stay
 /// as they are, and new ones join at the bottom, until the window is full.
-@Observable
+@MainActor @Observable
 final class SearchResultsList {
     /// A listed page and its matches.
     struct Page: Identifiable, Equatable {

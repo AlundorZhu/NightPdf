@@ -8,6 +8,7 @@ import SwiftUI
 /// The document view in the reader: hands it the model's document once, and
 /// the display settings, search highlights and (on iOS) the bars on every
 /// update.
+@MainActor
 struct ReaderCanvas {
     let model: ReaderModel
     let layout: PageLayout

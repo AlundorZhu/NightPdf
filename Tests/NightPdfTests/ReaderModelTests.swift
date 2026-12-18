@@ -256,7 +256,7 @@ struct ReaderModelTests {
     @Test func currentSectionFollowsThePage() async throws {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model(TestPDF.outlined())
-            func path(_ page: Int) -> [String] {
+            @MainActor func path(_ page: Int) -> [String] {
                 model.pageDidChange(page)
                 return model.currentOutlinePath().map(\.title)
             }

@@ -10,7 +10,7 @@ import Testing
 
 /// Reloading a watched file only once the tool writing it has finished.
 @Suite(.timeLimit(.minutes(1)))
-nonisolated struct FileReloadTests {
+struct FileReloadTests {
     private static func folder() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "FileReloadTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -44,7 +44,7 @@ nonisolated struct FileReloadTests {
     /// Stands in for the reader's own document (DocumentGroup's), which a
     /// coordinated read asks to save first, and which saves on the main
     /// thread.
-    private nonisolated final class Presenter: NSObject, NSFilePresenter, @unchecked Sendable {
+    private final class Presenter: NSObject, NSFilePresenter, @unchecked Sendable {
         let presentedItemURL: URL?
         let presentedItemOperationQueue = OperationQueue()
         private let state = OSAllocatedUnfairLock<(asked: Int, mainWasBusy: Bool)>(uncheckedState: (0, false))

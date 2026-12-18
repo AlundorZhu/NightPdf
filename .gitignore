@@ -6,6 +6,6 @@ Tests/Assets/*.log
 Tests/Assets/*.out
 Tests/Assets/*.toc
 .DS_Store
-Tests/Assets/large.pdf
+*.pdf
 AppStore/
 Sources/NightPdfCore/target/

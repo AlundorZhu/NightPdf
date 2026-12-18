@@ -8,7 +8,7 @@ import CoreGraphics
 /// A spot in the document: a page and, optionally, a point on it in PDF user
 /// space (unrotated, y up). nil means "unspecified": a jump then keeps that
 /// axis where the page starts (left edge, top of the page).
-nonisolated struct PageDestination: Equatable, Hashable, Sendable {
+struct PageDestination: Equatable, Hashable, Sendable {
     var pageIndex: Int
     var left: CGFloat?
     var top: CGFloat?

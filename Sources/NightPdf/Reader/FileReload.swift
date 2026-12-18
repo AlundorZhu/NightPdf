@@ -19,7 +19,7 @@ import Foundation
 /// Runs off the main actor, all of it: the read is coordinated, and the
 /// coordinator first asks the file's presenters to save, among them the
 /// reader's own document, which saves on the main thread.
-nonisolated enum FileReload {
+enum FileReload {
     static let patience: Duration = .seconds(2)
 
     /// A file's contents and the document they open as.

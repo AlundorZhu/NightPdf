@@ -9,7 +9,7 @@ import Testing
 
 /// The search's own state on generated pages.
 @Suite(.timeLimit(.minutes(1)))
-nonisolated struct DocumentSearchTests {
+struct DocumentSearchTests {
     /// One 612 x 792 page per entry, each line of it shown 30 pt below the
     /// last in 24 pt Helvetica (WinAnsi: `\351` is é).
     private static func pages(_ pages: [[String]]) -> Data {

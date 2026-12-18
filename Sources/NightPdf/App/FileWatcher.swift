@@ -15,7 +15,7 @@ import Foundation
 ///
 /// Not main-actor isolated: the watcher runs on its own queue, and the
 /// stream's termination handler can run on any thread.
-nonisolated enum FileWatcher {
+enum FileWatcher {
     static let settleDelay: Duration = .milliseconds(300)
 
     /// Reports a change each time the file's modification date or size differs

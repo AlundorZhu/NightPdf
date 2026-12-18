@@ -10,7 +10,7 @@ import Testing
 /// The scroll geometry both platforms share: jumps and the saved reading spot
 /// must be exact inverses on any layout, zoom, inset and page rotation.
 @Suite(.timeLimit(.minutes(1)))
-nonisolated struct ViewportTests {
+struct ViewportTests {
     static let rotations = [0, 90, 180, 270]
     static let iPhone = CGSize(width: 393, height: 852)
 

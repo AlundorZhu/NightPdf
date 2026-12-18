@@ -8,7 +8,7 @@ import os
 
 /// Gives memory back when the system runs low: every registered object is
 /// trimmed on a memory pressure warning, for as long as it lives.
-nonisolated final class MemoryPressure: @unchecked Sendable {
+final class MemoryPressure: @unchecked Sendable {
     static let shared = MemoryPressure()
 
     /// Something that can give memory back when the system runs low.

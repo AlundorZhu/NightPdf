@@ -17,7 +17,7 @@ import UIKit
 /// Its bounds are the page's display size in document points; the document
 /// view frames it with the layout and zooms it with the rest of the
 /// document. Recycled from page to page by the document view.
-nonisolated final class PageLayer: CALayer {
+final class PageLayer: CALayer {
     private(set) var document: HayroDocument?
     private(set) var pageIndex = 0
     private(set) var isNight = false

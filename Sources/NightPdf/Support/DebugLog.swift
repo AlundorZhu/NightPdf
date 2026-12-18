@@ -12,7 +12,7 @@ import os
 /// In Release the functions are empty, and because messages are autoclosures
 /// they're never built, so neither the logging nor its text ends up in the app.
 /// The one exception is errors from the Rust core (`hayro(level:_:)`).
-nonisolated enum DebugLog {
+enum DebugLog {
     #if DEBUG
     private static let knockLogger = Logger(subsystem: "com.alundor.NightPdf", category: "Knock")
     private static let scrollLogger = Logger(subsystem: "com.alundor.NightPdf", category: "Scroll")

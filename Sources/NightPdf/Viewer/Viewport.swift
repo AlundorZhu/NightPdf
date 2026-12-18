@@ -16,7 +16,7 @@ import CoreGraphics
 /// are document points times `zoom`. The scroll rules are written in the
 /// layout's column coordinates (`DocumentLayout.column`), where the pages
 /// run along y in both layouts.
-nonisolated struct Viewport: Sendable {
+struct Viewport: Sendable {
     var layout: DocumentLayout
     /// Geometry of the layout's pages, in layout order.
     var pages: [PageGeometry]
