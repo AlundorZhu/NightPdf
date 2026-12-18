@@ -1,40 +1,34 @@
-3 Figures
-Figure 1: Colored circles to check dark-mode rendering.
-Donec vel nibh ut felis consectetuer laoreet. Donec pede. Sed id quam id wisi laoreet suscipit.
-Nulla lectus dolor, aliquam ac, fringilla eget, mollis ut, orci. In pellentesque justo in ligula. Mae-
-cenas turpis. Donec eleifend leo at felis tincidunt consequat. Aenean turpis metus, malesuada sed,
-condimentum sit amet, auctor a, wisi. Pellentesque sapien elit, bibendum ac, posuere et, congue
-eu, felis. Vestibulum mattis libero quis metus scelerisque ultrices. Sed purus.
-Donec molestie, magna ut luctus ultrices, tellus arcu nonummy velit, sit amet pulvinar elit justo
-et mauris. In pede. Maecenas euismod elit eu erat. Aliquam augue wisi, facilisis congue, suscipit
-in, adipiscing et, ante. In justo. Cras lobortis neque ac ipsum. Nunc fermentum massa at ante.
-Donec orci tortor, egestas sit amet, ultrices eget, venenatis eget, mi. Maecenas vehicula leo semper
-est. Mauris vel metus. Aliquam erat volutpat. In rhoncus sapien ac tellus. Pellentesque ligula.
-Cras dapibus, augue quis scelerisque ultricies, felis dolor placerat sem, id porta velit odio eu elit.
-Aenean interdum nibh sed wisi. Praesent sollicitudin vulputate dui. Praesent iaculis viverra augue.
-Quisque in libero. Aenean gravida lorem vitae sem ullamcorper cursus. Nunc adipiscing rutrum
-ante. Nunc ipsum massa, faucibus sit amet, viverra vel, elementum semper, orci. Cras eros sem,
-vulputate et, tincidunt id, ultrices eget, magna. Nulla varius ornare odio. Donec accumsan mauris
-sit amet augue. Sed ligula lacus, laoreet non, aliquam sit amet, iaculis tempor, lorem. Suspendisse
-eros. Nam porta, leo sed congue tempor, felis est ultrices eros, id mattis velit felis non metus.
-Curabitur vitae elit non mauris varius pretium. Aenean lacus sem, tincidunt ut, consequat quis,
-porta vitae, turpis. Nullam laoreet fermentum urna. Proin iaculis lectus.
-Sed mattis, erat sit amet gravida malesuada, elit augue egestas diam, tempus scelerisque nunc
-nisl vitae libero. Sed consequat feugiat massa. Nunc porta, eros in eleifend varius, erat leo rutrum
-dui, non convallis lectus orci ut nibh. Sed lorem massa, nonummy quis, egestas id, condimentum at,
-nisl. Maecenas at nibh. Aliquam et augue at nunc pellentesque ullamcorper. Duis nisl nibh, laoreet
-suscipit, convallis ut, rutrum id, enim. Phasellus odio. Nulla nulla elit, molestie non, scelerisque
-at, vestibulum eu, nulla. Ut odio nisl, facilisis id, mollis et, scelerisque nec, enim. Aenean sem leo,
-pellentesque sit amet, scelerisque sit amet, vehicula pellentesque, sapien.
-Sed consequat tellus et tortor. Ut tempor laoreet quam. Nullam id wisi a libero tristique
-semper. Nullam nisl massa, rutrum ut, egestas semper, mollis id, leo. Nulla ac massa eu risus
-blandit mattis. Mauris ut nunc. In hac habitasse platea dictumst. Aliquam eget tortor. Quisque
-dapibus pede in erat. Nunc enim. In dui nulla, commodo at, consectetuer nec, malesuada nec,
-elit. Aliquam ornare tellus eu urna. Sed nec metus. Cum sociis natoque penatibus et magnis dis
-parturient montes, nascetur ridiculus mus. Pellentesque habitant morbi tristique senectus et netus
-et malesuada fames ac turpis egestas.
-Phasellus id magna. Duis malesuada interdum arcu. Integer metus. Morbi pulvinar pellentesque
-mi. Suspendisse sed est eu magna molestie egestas. Quisque mi lorem, pulvinar eget, egestas quis,
-luctus at, ante. Proin auctor vehicula purus. Fusce ac nisl aliquam ante hendrerit pellentesque.
-Class aptent taciti sociosqu ad litora torquent per conubia nostra, per inceptos hymenaeos. Morbi
-6
+5.2 Unavoidable Adverse Impacts
+In general, there are no unavoidable adverse impacts expected as a result of the preferred
+alternative suite and corresponding management measures of Time/Area Closures, Reporting,
+Seasons, Regions, Recreational Measures, and Protected Resources and EFH. NMFS would
+continue to monitor the impact of the management measures in the preferred alternative suite and
+would propose additional management measures, as necessary, to avoid any unanticipated
+adverse impacts.
+However, there are unavoidable adverse socioeconomic impacts as a result of the
+preferred alternative suite and corresponding management measures of Quotas/Species
+Complexes and Retention Limits. NMFS must administer and operate under the National
+Standards of the Magnuson-Stevens Act which includes a mandate to prevent overfishing and
+rebuild overfished stocks. In trying to maintain shark stocks and meet the Magnuson-Stevens
+Act mandate of ending overfishing, NMFS would significantly reduce fishing effort under the
+preferred alternative suite. This might result in directed and incidental shark permit holders and
+dealers redirecting to other fisheries and/or leaving the fishing industry due to lowered quotas
+and thus decreased effort and landings. Participants in recreational shark fisheries would
+experience negative economic impacts as a result of reducing the number of sharks that could be
+legally landed. Charter/Headboat operators would be most affected as a result of these measures
+as they may see a reduction in the number of charters that customers are willing to hire. In
+addition, reporting burden would be increased significantly for Atlantic shark dealers as a result
+of this alternative suite resulting in negative economic impacts. While the increased reporting
+burden would not impact shark dealer expenditures per se, it would result in more time spent
+submitting dealer reports, which represents an opportunity cost for fishermen since that would be
+time they could not spend conducting other activities related to their business. In the analyses
+for selecting the preferred alternative suite, NMFS had determined that the management
+measures in alternative suite 4 are necessary in order to comply with the Magnuson-Stevens Act
+mandate to end overfishing. In addition, the preferred alternative suite has been determined to be
+the most feasible alternative to rebuild shark stocks according to the most recent assessments.
+As described above, in aggregate, the preferred alternative suite and its corresponding
+management measures are expected to have positive or neutral conservation benefits for shark
+species, bycatch species, and protected resources. This is because the preferred alternative suite
+was specifically selected to mitigate any potential adverse impacts. Any resulting economic or
+social impacts, beyond those described above, are unavoidable.
+5-5

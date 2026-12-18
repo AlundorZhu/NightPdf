@@ -216,9 +216,9 @@ fn page_texts_stay_within_budget() {
 #[test]
 fn snippets_are_made_for_results() {
     let doc = open(sample()).unwrap();
-    let (page, range) = all(&doc, "conclusion")[0];
+    let (page, range) = all(&doc, "mitigation")[0];
     let snippet = block_on(doc.snippet(page, range, None)).unwrap();
-    assert_eq!(snippet.matched.to_lowercase(), "conclusion");
+    assert_eq!(snippet.matched.to_lowercase(), "mitigation");
     doc.drop_search_texts();
     assert_eq!(block_on(doc.snippet(page, range, None)).unwrap(), snippet);
 }

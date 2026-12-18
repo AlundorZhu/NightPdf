@@ -12,7 +12,7 @@ fn golden(page: u32) -> String {
 fn sample_pages_equal_their_golden_text() {
     let doc = open(sample()).unwrap();
     let w = doc.worker();
-    for page in 1..=8 {
+    for page in 1..=7 {
         let text = w.text(page).string();
         let expected = golden(page);
         if text != expected {
@@ -27,8 +27,8 @@ fn sample_pages_equal_their_golden_text() {
 fn sample_toc_keeps_reading_order() {
     let doc = open(sample()).unwrap();
     let text = doc.worker().text(0).string();
-    let background = text.find("1.1 Background").expect("1.1 Background");
-    let motivation = text.find("1.2 Motivation").expect("1.2 Motivation");
+    let background = text.find("5.1 Mitigation Measures").expect("5.1 Mitigation Measures");
+    let motivation = text.find("5.2 Unavoidable Adverse Impacts").expect("5.2 Unavoidable Adverse Impacts");
     assert!(background < motivation);
 }
 
@@ -74,12 +74,12 @@ fn find(t: &Text, needle: &str) -> (u32, u32) {
 fn lorem_ipsum_rect() {
     let doc = open(sample()).unwrap();
     let t = doc.worker().text(1);
-    let (s, e) = find(&t, "Lorem ipsum");
+    let (s, e) = find(&t, "The management");
     let rects = t.rects(s, e);
     assert_eq!(rects.len(), 1);
     let (x0, y0, x1, y1) = quad_bounds(&rects[0]);
-    // (72.0, 682.6, 135.5, 692.3). Glyph boxes use fixed ascent/descent, so y is ±0.6.
-    for (got, want, tol) in [(x0, 72.0, 0.1), (x1, 135.5, 0.1), (y0, 682.6, 0.6), (y1, 692.3, 0.65)] {
+    // (108.0, 630.7, 190.9, 642.4). Glyph boxes use fixed ascent/descent, so y is ±0.6.
+    for (got, want, tol) in [(x0, 108.0, 0.1), (x1, 190.9, 0.1), (y0, 630.7, 0.6), (y1, 642.4, 0.65)] {
         assert!((got - want).abs() <= tol, "{rects:?}");
     }
 }
@@ -88,16 +88,16 @@ fn lorem_ipsum_rect() {
 fn drag_selection_gives_the_lines_between_the_points() {
     let doc = open(sample()).unwrap();
     let t = doc.worker().text(1);
-    let a = t.hit(150.0, 700.0, true).unwrap();
-    let b = t.hit(300.0, 660.0, true).unwrap();
+    let a = t.hit(150.0, 623.0, true).unwrap();
+    let b = t.hit(300.0, 595.0, true).unwrap();
     assert_eq!(
         t.substring(a, b),
-        "lor sit amet, consectetuer adipiscing elit. Ut purus elit, vestibulum ut, placerat\nac, adipiscing vitae, felis. Curabitur dictum gravida mauris. Nam arcu libero, nonummy eget,\nconsectetuer id, vulputate a, magna. Donec veh"
+        "LCS Fishery, are not likely to have significant adverse ecological impacts to\ntarget and non-target species. All issues considered are either predicted to result in neutral or\npositive ecological impacts. The preferred alter"
     );
-    // Line rects: (151.4,682.6,540,692.3), (72,669,540,678.7), (72,655.5,299.5,665.2).
+    // Line rects: (147.4,617,513.3,628.6), (72,603.2,519.9,614.8), (72,589.4,301.8,601).
     let rects = t.rects(a, b);
     assert_eq!(rects.len(), 3);
-    let expected = [(151.4, 540.0), (72.0, 540.0), (72.0, 299.5)];
+    let expected = [(147.4, 513.3), (72.0, 519.9), (72.0, 301.8)];
     for (q, (x0, x1)) in rects.iter().zip(expected) {
         let b = quad_bounds(q);
         assert!((b.0 - x0).abs() < 0.15 && (b.2 - x1).abs() < 0.15, "{b:?} vs {x0} {x1}");
@@ -108,8 +108,8 @@ fn drag_selection_gives_the_lines_between_the_points() {
 fn hit_word_and_line() {
     let doc = open(sample()).unwrap();
     let t = doc.worker().text(1);
-    let (s, e) = find(&t, "Lorem");
-    // Inside the L of "Lorem": the caret goes before or after it by its mid-point.
+    let (s, e) = find(&t, "management");
+    // Inside the m of "management": the caret goes before or after it by its mid-point.
     let items = t.items();
     let l = items[s as usize].quad;
     let (lx0, ly0, lx1, ly1) = quad_bounds(&l);
@@ -123,10 +123,10 @@ fn hit_word_and_line() {
     assert_eq!(t.word(s + 2), (s, e));
     assert_eq!(t.substring(t.word(e).0, t.word(e).1), " ");
     let (ls, le) = t.line_range(0);
-    assert_eq!(t.substring(ls, le), "1 Introduction");
+    assert_eq!(t.substring(ls, le), "5.0 MITIGATION AND UNAVOIDABLE IMPACTS");
     let (ls, le) = t.line_range(s + 2);
-    assert!(t.substring(ls, le).starts_with("Lorem ipsum dolor sit amet"));
-    assert!(t.substring(ls, le).ends_with("placerat"));
+    assert!(t.substring(ls, le).starts_with("The management measures"));
+    assert!(t.substring(ls, le).ends_with("Allowing"));
     // Empty or reversed ranges have no rects.
     assert!(t.rects(5, 5).is_empty());
     assert!(t.rects(9, 3).is_empty());

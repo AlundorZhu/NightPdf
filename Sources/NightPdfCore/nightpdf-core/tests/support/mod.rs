@@ -27,10 +27,6 @@ pub fn sample() -> Vec<u8> {
     std::fs::read(assets().join("sample.pdf")).expect("Tests/Assets/sample.pdf")
 }
 
-pub fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures")).join(name)).expect(name)
-}
-
 /// Bytes owned outside Rust, as Swift's mapped `Data` is.
 struct Bytes(Vec<u8>);
 

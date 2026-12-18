@@ -94,10 +94,6 @@ pub fn sample() -> Vec<u8> {
     std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Tests/Assets/sample.pdf")).expect("Tests/Assets/sample.pdf")
 }
 
-pub fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).expect(name)
-}
-
 pub fn tile(page: u32, scale: f64, x: f64, y: f64, width: u32, height: u32) -> Tile {
     Tile { page, scale, origin_x: x, origin_y: y, width, height, night: false }
 }
