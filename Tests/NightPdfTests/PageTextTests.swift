@@ -17,12 +17,12 @@ struct PageTextTests {
 
     @Test func wordsLinesAndHits() async throws {
         let text = try await samplePage(1)
-        let lorem = text.string.range(of: "Lorem")
+        let lorem = text.string.range(of: "management")
         #expect(text.wordRange(at: lorem.location + 2) == lorem)
         #expect(text.string.substring(with: text.wordRange(at: NSMaxRange(lorem))) == " ")
-        #expect(text.string.substring(with: text.lineRange(at: 0)) == "1 Introduction")
+        #expect(text.string.substring(with: text.lineRange(at: 0)) == "5.0 MITIGATION AND UNAVOIDABLE IMPACTS")
         let line = text.string.substring(with: text.lineRange(at: lorem.location + 2))
-        #expect(line.hasPrefix("Lorem ipsum dolor sit amet") && line.hasSuffix("placerat"))
+        #expect(line.hasPrefix("The management measures") && line.hasSuffix("Allowing"))
 
         // The caret goes before or after the character by its halves.
         let l = try #require(text.quads(for: NSRange(location: lorem.location, length: 1)).first).bounds

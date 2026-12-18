@@ -225,9 +225,9 @@ struct DocumentViewTests {
         view.onJump = { from, to, _ in jumps.append((from, to)) }
         view.onBackgroundTap = { backgroundTaps += 1 }
 
-        // "3 Figures" in the table of contents on page 1.
+        // "5.2 Unavoidable Adverse Impacts" in the table of contents on page 1.
         let text = try await host.document.text(onPage: 0)
-        let range = text.string.range(of: "Figures")
+        let range = text.string.range(of: "Adverse")
         #expect(range.location != NSNotFound)
         let quad = try #require(text.quads(for: range).first)
         let point = try host.viewPoint(CGPoint(x: quad.bounds.midX, y: quad.bounds.midY), page: 0)
@@ -338,7 +338,7 @@ struct DocumentViewTests {
         #expect(elements.contains { $0.accessibilityIdentifier == "page.2" })
         let links = elements.filter { $0.accessibilityIdentifier?.hasPrefix("link.1.") == true }
         #expect(links.count == host.document.links(onPage: 0).count)
-        #expect(links.contains { $0.accessibilityLabel?.contains("Figures") == true && $0.accessibilityTraits.contains(.link) })
+        #expect(links.contains { $0.accessibilityLabel?.contains("Adverse") == true && $0.accessibilityTraits.contains(.link) })
 
         // Frames follow the page as it scrolls, without a rebuild.
         let before = page.accessibilityFrame

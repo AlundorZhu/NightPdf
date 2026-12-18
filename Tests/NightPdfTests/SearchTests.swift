@@ -15,14 +15,14 @@ struct SearchCapTests {
     @Test func snippetsAreMadeForResults() async throws {
         let search = DocumentSearch(document: try HayroDocument(data: TestPDF.sample()))
         search.begin()
-        search.query = "conclusion"
+        search.query = "mitigation"
         search.submit()
         let deadline = ContinuousClock.now + .seconds(30)
         while search.isFinding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         let first = try #require(search.result(at: 0))
         let snippet = try #require(await search.snippet(for: first))
         let bold = snippet.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
-        #expect(bold.map { String(snippet[$0.range].characters).lowercased() } == ["conclusion"])
+        #expect(bold.map { String(snippet[$0.range].characters).lowercased() } == ["mitigation"])
         search.end()
     }
 }
