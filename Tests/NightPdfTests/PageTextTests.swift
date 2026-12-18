@@ -10,7 +10,7 @@ import Testing
 
 /// Page text geometry: what search highlights, selection and copy are built on.
 @Suite(.timeLimit(.minutes(1)))
-nonisolated struct PageTextTests {
+struct PageTextTests {
     private func samplePage(_ index: Int) async throws -> PageText {
         try await HayroDocument(data: TestPDF.sample()).text(onPage: index)
     }

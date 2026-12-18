@@ -24,7 +24,7 @@ import Testing
 /// above the host's before the document opened.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(10)), .memoryTests)
 struct MacMemoryTests {
-    nonisolated struct Window: Sendable {
+    struct Window: Sendable {
         let name: String
         let size: CGSize
 

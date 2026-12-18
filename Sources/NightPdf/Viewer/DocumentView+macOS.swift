@@ -8,6 +8,7 @@ import AppKit
 
 /// The Mac document view's stored state (extensions can't add stored
 /// properties to `DocumentView`).
+@MainActor
 final class MacState {
     /// A content area waiting for the size to settle before it becomes the
     /// render base (`DocumentView.commitRenderBase()`).

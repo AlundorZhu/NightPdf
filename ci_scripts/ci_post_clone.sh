@@ -17,3 +17,5 @@ cd "$repo/Sources/NightPdfCore"
 rustup toolchain install
 rustup show active-toolchain
 cargo fetch --locked
+
+"$repo/scripts/fetch-test-pdfs.sh"

@@ -13,7 +13,7 @@ enum ContentsTab: String, CaseIterable, Identifiable {
     var id: Self { self }
 
     /// The outline when there is one.
-    static func initial(for model: ReaderModel) -> Self {
+    @MainActor static func initial(for model: ReaderModel) -> Self {
         model.outline.isEmpty ? .pages : .outline
     }
 }

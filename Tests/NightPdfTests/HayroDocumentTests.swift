@@ -12,7 +12,7 @@ import Testing
 /// Opening, refusing, outline, links and the per-document worker state of
 /// the Rust-backed document.
 @Suite(.timeLimit(.minutes(1)))
-nonisolated struct HayroDocumentTests {
+struct HayroDocumentTests {
     /// The sample: nine upright US Letter pages, cropped to the media box.
     @Test func opensSample() throws {
         let document = try HayroDocument(data: TestPDF.sample())
@@ -128,7 +128,7 @@ nonisolated struct HayroDocumentTests {
 }
 
 /// PDFs for the tests: the bundled sample, and small files written by hand.
-nonisolated enum TestPDF {
+enum TestPDF {
     static func sample() throws -> Data {
         try Data(contentsOf: Bundle(for: BundleToken.self).url(forResource: "sample", withExtension: "pdf")!)
     }

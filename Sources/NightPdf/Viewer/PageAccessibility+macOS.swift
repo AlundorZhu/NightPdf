@@ -27,26 +27,40 @@ final class PageAccessibilityElement: NSAccessibilityElement {
     }
 
     override func accessibilityFrame() -> NSRect {
-        view?.screenFrame(page: page, link: link) ?? .zero
+        let view = view, page = page, link = link
+        return MainActor.assumeIsolated {
+            view?.screenFrame(page: page, link: link) ?? .zero
+        }
     }
 
     override func accessibilityValue() -> Any? {
         guard link == nil else { return nil }
-        return view?.document?.textIfLoaded(onPage: page).map { $0.string as String }
+        let view = view, page = page
+        return MainActor.assumeIsolated { () -> String? in
+            view?.document?.textIfLoaded(onPage: page).map { $0.string as String }
+        }
     }
 
     override func accessibilityLabel() -> String? {
         guard let link else { return "Page \(page + 1)" }
-        return DocumentView.label(of: link, text: view?.document?.textIfLoaded(onPage: page))
+        let view = view, page = page
+        return MainActor.assumeIsolated {
+            DocumentView.label(of: link, text: view?.document?.textIfLoaded(onPage: page))
+        }
     }
 
     override func accessibilityParent() -> Any? {
-        view?.mac.contentView
+        let view = view
+        return MainActor.assumeIsolated { () -> NSView? in
+            view?.mac.contentView
+        }
     }
 
     override func accessibilityPerformPress() -> Bool {
         guard let link, let view else { return false }
-        view.follow(link)
+        MainActor.assumeIsolated {
+            view.follow(link)
+        }
         return true
     }
 }

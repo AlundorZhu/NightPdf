@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Read-only document wrapper used by the document browser.
-nonisolated struct PDFFile: FileDocument {
+struct PDFFile: FileDocument {
     static let readableContentTypes: [UTType] = [.pdf]
 
     let data: Data

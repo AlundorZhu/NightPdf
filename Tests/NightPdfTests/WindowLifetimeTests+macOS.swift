@@ -187,13 +187,10 @@ struct WindowLifetimeMemoryTests {
         var keptWindows: Int
     }
 
-    static let largePDF = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Assets/large.pdf")
-
     /// sample.pdf and large.pdf in turn, `count` windows, each read, zoomed
     /// and closed; above the reading before the first.
     func rounds(_ count: Int, log: MemoryLog) async throws -> Rounds {
-        let sample = try TestPDF.sample(), large = try Data(contentsOf: Self.largePDF)
+        let sample = try TestPDF.sample(), large = TestPDF.long(pages: 1500)
         let base = await Reading.now()
         var remains: [DocumentWindows.Remains] = []
         var after = base - base
@@ -244,7 +241,7 @@ struct WindowLifetimeMemoryTests {
         // The first windows load what every window shares (the document
         // machinery, the menus, the core's threads).
         for name in ["sample.pdf", "large.pdf", "sample.pdf"] {
-            let url = try DocumentWindows.file(name == "large.pdf" ? try Data(contentsOf: Self.largePDF) : try TestPDF.sample(),
+            let url = try DocumentWindows.file(name == "large.pdf" ? TestPDF.long(pages: 1500) : try TestPDF.sample(),
                                                named: name)
             defer { DocumentWindows.remove(url) }
             _ = try await DocumentWindows.openReadClose(url)

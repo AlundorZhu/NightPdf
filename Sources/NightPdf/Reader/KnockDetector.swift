@@ -27,7 +27,7 @@ struct KnockEvent {
 /// One for the app, since a device has one accelerometer (and Core Motion wants
 /// one manager): every window's reader registers while it's active, and only
 /// the reader in the key window scrolls, so side-by-side windows don't both move.
-@Observable
+@MainActor @Observable
 final class KnockDetector {
     static let shared = KnockDetector()
 

@@ -10,7 +10,7 @@ import Foundation
 import os
 import simd
 
-nonisolated enum Knock {
+enum Knock {
     case double, triple
 
     var title: String {
@@ -24,7 +24,7 @@ nonisolated enum Knock {
 /// Turns accelerometer samples into groups of jolts, on the motion queue.
 /// Touches and setting changes arrive from the main thread, so the state is
 /// behind a lock.
-nonisolated final class KnockSampler: Sendable {
+final class KnockSampler: Sendable {
     struct Output: Sendable {
         /// The meter's new level, about 25 times a second while it's showing.
         var level: Double?

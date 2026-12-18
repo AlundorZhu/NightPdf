@@ -11,7 +11,7 @@ import Foundation
 ///
 /// Equality compares `version` only: the search bumps it on every change, so
 /// SwiftUI updates don't compare thousands of ranges.
-nonisolated struct SearchHighlights: Equatable, Sendable {
+struct SearchHighlights: Equatable, Sendable {
     var version = 0
     /// Every match, by page index.
     var ranges: [Int: [NSRange]] = [:]

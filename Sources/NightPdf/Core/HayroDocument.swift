@@ -17,7 +17,7 @@ import UIKit
 
 /// An entry of a document's contents. Ids count up from 1 in reading order;
 /// `children` is nil for a leaf.
-nonisolated struct OutlineNode: Identifiable, Sendable, Equatable {
+struct OutlineNode: Identifiable, Sendable, Equatable {
     let id: Int
     let title: String
     let destination: PageDestination?
@@ -28,8 +28,8 @@ nonisolated struct OutlineNode: Identifiable, Sendable, Equatable {
 /// Rust without a copy. Everything that interprets page content (tiles,
 /// thumbnails, text) runs on the core's own threads, where each thread keeps
 /// its own worker for this document; the rest is cheap and safe on any thread.
-nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
-    nonisolated enum OpenError: Error, Equatable {
+final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
+    enum OpenError: Error, Equatable {
         /// Not a PDF, damaged beyond repair, password protected, or an encryption hayro can't read.
         case invalid
         /// A PDF without pages.
@@ -38,7 +38,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
 
     /// A call into the core that failed. A cancelled call throws
     /// `CancellationError` instead.
-    nonisolated enum Failure: Error, Equatable {
+    enum Failure: Error, Equatable {
         /// A page index past the last page.
         case pageRange
         /// The page couldn't be read or drawn.
@@ -47,7 +47,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
 
     /// A piece of a page to render, in device pixels of the page laid out at
     /// `scale` pixels per display point.
-    nonisolated struct Tile: Sendable, Equatable {
+    struct Tile: Sendable, Equatable {
         var pageIndex: Int
         var scale: CGFloat
         /// The tile's top-left corner; may be fractional.
@@ -227,7 +227,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
 
     /// A search under way in the core, for `query` from `page` on (see
     /// `NightPdfCore.Search`).
-    nonisolated final class Search: Sendable {
+    final class Search: Sendable {
         private let core: NightPdfCore.Search
 
         fileprivate init(_ core: NightPdfCore.Search) {
@@ -510,7 +510,7 @@ nonisolated final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimm
 
 /// The document's bytes, lent to Rust: it reads the address and length once,
 /// and keeps this object (so the bytes) for as long as it uses them.
-private nonisolated final class MappedBytes: NightPdfCore.ByteSource, @unchecked Sendable {
+private final class MappedBytes: NightPdfCore.ByteSource, @unchecked Sendable {
     /// Immutable and only read.
     let data: NSData
 
@@ -529,7 +529,7 @@ private nonisolated final class MappedBytes: NightPdfCore.ByteSource, @unchecked
 
 /// Where the core's messages go. Called on the core's threads: it must not
 /// block or call back into the core.
-private nonisolated final class CoreLog: NightPdfCore.LogSink, Sendable {
+private final class CoreLog: NightPdfCore.LogSink, Sendable {
     func log(level: UInt8, message: String) {
         DebugLog.hayro(level: Int(level), message)
     }
@@ -542,7 +542,7 @@ private nonisolated final class CoreLog: NightPdfCore.LogSink, Sendable {
 /// allocator would keep the freed ones, which count in the footprint, to
 /// hand out again anyway. Smaller and larger ones (edges, thumbnails) are
 /// allocated as usual.
-nonisolated enum TileBuffers {
+enum TileBuffers {
     static let size = Int(TiledPageLayer.tileSide * TiledPageLayer.tileSide) * 4
     /// One per thread of the core, and a couple for images being drawn.
     static let limit = HayroDocument.workerCount + 2
@@ -596,7 +596,7 @@ nonisolated enum TileBuffers {
     }
 }
 
-nonisolated extension CGRect {
+extension CGRect {
     init(_ rect: NightPdfCore.Rect) {
         self.init(x: rect.x0, y: rect.y0, width: rect.x1 - rect.x0, height: rect.y1 - rect.y0)
     }

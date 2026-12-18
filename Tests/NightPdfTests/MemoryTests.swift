@@ -14,7 +14,7 @@ import Testing
 /// On the Mac less the GPU memory the process owns: there the tests draw
 /// with a `CARenderer`, whose target and copies of every layer's contents a
 /// window's would be the window server's.
-nonisolated enum Footprint {
+enum Footprint {
     static var current: Int {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -46,7 +46,7 @@ nonisolated enum Footprint {
 /// The highest footprint between two `take()`s, sampled every 2 ms on its
 /// own thread: tiles are drawn and dropped faster than the steps that cause
 /// them.
-nonisolated final class FootprintPeak: @unchecked Sendable {
+final class FootprintPeak: @unchecked Sendable {
     private let state = NSLock()
     private var peak = 0
     private var running = true
@@ -98,7 +98,7 @@ nonisolated final class FootprintPeak: @unchecked Sendable {
 /// - `view`: the page layers, the text of the pages near the screen and the
 ///   UI frameworks' own, 12 MB.
 /// Nothing depends on the document's length.
-nonisolated struct MemoryBudget {
+struct MemoryBudget {
     let screen: Int
     let tiles: Int
 
@@ -157,7 +157,7 @@ nonisolated struct MemoryBudget {
 
 /// The readings of one test, for the log and the failure messages.
 /// TEST_RUNNER_NIGHTPDF_MEMLOG=<file> appends them to a file.
-nonisolated struct MemoryLog {
+struct MemoryLog {
     let name: String
 
     func note(_ label: String, now: Int, peak: Int) {

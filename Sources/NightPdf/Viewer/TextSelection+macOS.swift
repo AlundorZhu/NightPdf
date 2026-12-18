@@ -10,7 +10,7 @@ internal import NightPdfCore
 /// What the mouse selected: from the place it went down (`anchor`: a caret,
 /// or the word or line under a double or triple click) to where it is now
 /// (`head`, in the same units).
-nonisolated struct MacTextSelection: Equatable, Sendable {
+struct MacTextSelection: Equatable, Sendable {
     var anchor: TextSpan
     var head: TextSpan
     var granularity: TextUnit

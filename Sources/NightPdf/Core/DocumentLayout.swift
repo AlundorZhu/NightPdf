@@ -18,7 +18,7 @@ import CoreGraphics
 /// Both are worked out, and read, in column coordinates: `column(_:)` swaps
 /// x and y in the horizontal layout (and back), so the pages run along y
 /// there; `rows` are in them.
-nonisolated struct DocumentLayout: Sendable {
+struct DocumentLayout: Sendable {
     enum Mode: Sendable { case continuous, horizontal }
 
     static let topMargin: CGFloat = 6, gap: CGFloat = 12, bottomMargin: CGFloat = 6

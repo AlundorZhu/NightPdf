@@ -12,7 +12,7 @@ internal import NightPdfCore
 /// order, and queries for where its characters sit. Immutable, so every
 /// method may run on any thread. Offsets and ranges are UTF-16, as in
 /// `NSString`; points and quads are in PDF user space.
-nonisolated final class PageText: @unchecked Sendable {
+final class PageText: @unchecked Sendable {
     let pageIndex: Int
     private let core: NightPdfCore.PageText
     private let copied = OSAllocatedUnfairLock<NSString?>(uncheckedState: nil)

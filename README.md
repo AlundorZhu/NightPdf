@@ -39,8 +39,8 @@ cargo builds hayro and the bindings generator.
 | `Sources/NightPdf/App`, `Sources/NightPdf/Support` | The app's entry point, file watching, logging, memory pressure |
 | `Sources/NightPdfCore/nightpdf-core` | Rendering, night colors, page geometry, page text, text selection, search, links, outline and annotations, and the worker pool, exposed to Swift through UniFFI |
 | `Sources/NightPdfCore/vendor` | hayro and hayro-interpret 0.10.0 with this app's changes |
-| `Tests` | Unit tests, UI tests, the test plans, and the PDFs they open (`Tests/Assets`) |
-| `scripts` | The Rust build phase, the test runners, screenshots, acknowledgements |
+| `Tests` | Unit tests, the test plan, and test PDFs (`Tests/Assets`) |
+| `scripts` | The Rust build phase, the Mac memory test runner, acknowledgements |
 | `ci_scripts` | Xcode Cloud's post-clone script; Xcode Cloud only looks for it beside the project |
 | `AppStore`, `docs` | The store listing, and the site with the privacy policy |
 
@@ -55,23 +55,17 @@ its sources.
 
 ## Tests
 
+- Test PDFs are not in git: `scripts/fetch-test-pdfs.sh` downloads them once,
+  checked against a pinned SHA-256.
 - Unit tests: the `UnitTests` test plan, on iOS and macOS.
 - Rust tests: `cd Sources/NightPdfCore && cargo test --profile xcode-debug`.
-- UI tests: `scripts/run-ui-tests.sh [simulator name]`, which seeds the PDFs in
-  `Tests/Assets/` into the simulator first, or
-  `scripts/run-ui-tests.sh device <device id>` for a connected iPhone or iPad.
-  `Tests/Assets/large.pdf` (1,500 pages) isn't checked in; the script generates it
-  when it's missing.
-- Memory budgets: `scripts/run-memory-tests.sh [simulator name]`,
-  `device <device id>` or `mac`, against a Release build. They read the whole
-  process's footprint, so run them alone on a quiet machine.
-- Performance: `scripts/run-perf-tests.sh [simulator name]`.
-- App Store screenshots: `scripts/take-screenshots.sh`.
+- Memory budgets: `scripts/run-memory-tests.sh mac`, against a Release build.
+  They read the whole process's footprint, so run them alone on a quiet machine.
 
 Xcode Cloud has two workflows. Pull requests into `main` run the unit tests on
 iOS and macOS; changes to `main` archive both apps and publish to TestFlight.
 `ci_scripts/ci_post_clone.sh` installs the Rust toolchain and fetches the crates
-there. The UI, memory and performance tests run locally only.
+and the test PDFs there. The memory tests run locally only.
 
 ## License
 
