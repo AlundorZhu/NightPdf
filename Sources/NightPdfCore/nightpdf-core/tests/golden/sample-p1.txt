@@ -1,46 +1,41 @@
-1 Introduction
-Lorem ipsum dolor sit amet, consectetuer adipiscing elit. Ut purus elit, vestibulum ut, placerat
-ac, adipiscing vitae, felis. Curabitur dictum gravida mauris. Nam arcu libero, nonummy eget,
-consectetuer id, vulputate a, magna. Donec vehicula augue eu neque. Pellentesque habitant morbi
-tristique senectus et netus et malesuada fames ac turpis egestas. Mauris ut leo. Cras viverra metus
-rhoncus sem. Nulla et lectus vestibulum urna fringilla ultrices. Phasellus eu tellus sit amet tortor
-gravida placerat. Integer sapien est, iaculis in, pretium quis, viverra ac, nunc. Praesent eget sem
-vel leo ultrices bibendum. Aenean faucibus. Morbi dolor nulla, malesuada eu, pulvinar at, mollis
-ac, nulla. Curabitur auctor semper nulla. Donec varius orci eget risus. Duis nibh mi, congue eu,
-accumsan eleifend, sagittis quis, diam. Duis eget orci sit amet orci dignissim rutrum.
-Nam dui ligula, fringilla a, euismod sodales, sollicitudin vel, wisi. Morbi auctor lorem non
-justo. Nam lacus libero, pretium at, lobortis vitae, ultricies et, tellus. Donec aliquet, tortor sed
-accumsan bibendum, erat ligula aliquet magna, vitae ornare odio metus a mi. Morbi ac orci et nisl
-hendrerit mollis. Suspendisse ut massa. Cras nec ante. Pellentesque a nulla. Cum sociis natoque
-penatibus et magnis dis parturient montes, nascetur ridiculus mus. Aliquam tincidunt urna. Nulla
-ullamcorper vestibulum turpis. Pellentesque cursus luctus mauris.
-Nulla malesuada porttitor diam. Donec felis erat, congue non, volutpat at, tincidunt tristique,
-libero. Vivamus viverra fermentum felis. Donec nonummy pellentesque ante. Phasellus adipiscing
-semper elit. Proin fermentum massa ac quam. Sed diam turpis, molestie vitae, placerat a, molestie
-nec, leo. Maecenas lacinia. Nam ipsum ligula, eleifend at, accumsan nec, suscipit a, ipsum. Morbi
-blandit ligula feugiat magna. Nunc eleifend consequat lorem. Sed lacinia nulla vitae enim. Pel-
-lentesque tincidunt purus vel magna. Integer non enim. Praesent euismod nunc eu purus. Donec
-bibendum quam in tellus. Nullam cursus pulvinar lectus. Donec et mi. Nam vulputate metus eu
-enim. Vestibulum pellentesque felis eu massa.
-Quisque ullamcorper placerat ipsum. Cras nibh. Morbi vel justo vitae lacus tincidunt ultrices.
-Lorem ipsum dolor sit amet, consectetuer adipiscing elit. In hac habitasse platea dictumst. Integer
-tempus convallis augue. Etiam facilisis. Nunc elementum fermentum wisi. Aenean placerat. Ut
-imperdiet, enim sed gravida sollicitudin, felis odio placerat quam, ac pulvinar elit purus eget enim.
-Nunc vitae tortor. Proin tempus nibh sit amet nisl. Vivamus quis tortor vitae risus porta vehicula.1
-1.1 Background
-Fusce mauris. Vestibulum luctus nibh at lectus. Sed bibendum, nulla a faucibus semper, leo velit
-ultricies tellus, ac venenatis arcu wisi vel nisl. Vestibulum diam. Aliquam pellentesque, augue quis
-sagittis posuere, turpis lacus congue quam, in hendrerit risus eros eget felis. Maecenas eget erat
-in sapien mattis porttitor. Vestibulum porttitor. Nulla facilisi. Sed a turpis eu lacus commodo
-facilisis. Morbi fringilla, wisi in dignissim interdum, justo lectus sagittis dui, et vehicula libero dui
-cursus dui. Mauris tempor ligula sed lacus. Duis cursus enim ut augue. Cras ac magna. Cras
-nulla. Nulla egestas. Curabitur a leo. Quisque egestas wisi eget nunc. Nam feugiat lacus vel est.
-Curabitur consectetuer.
-Suspendisse vel felis. Ut lorem lorem, interdum eu, tincidunt sit amet, laoreet vitae, arcu.
-Aenean faucibus pede eu ante. Praesent enim elit, rutrum at, molestie non, nonummy vel, nisl. Ut
-lectus eros, malesuada sit amet, fermentum eu, sodales cursus, magna. Donec eu purus. Quisque
-vehicula, urna sed ultricies auctor, pede lorem egestas dui, et convallis elit erat sed nulla. Donec
-luctus. Curabitur et nunc. Aliquam dolor odio, commodo pretium, ultricies non, pharetra in, velit.
-Integer arcu est, nonummy in, fermentum faucibus, egestas vel, odio.
-1A footnote that links back to Section 4.
-2
+5.0 MITIGATION AND UNAVOIDABLE IMPACTS
+Ecological Impacts Summary of the Preferred Alternatives
+The management measures in preferred alternative suite 4: Research Set Aside Allowing
+Small Directed LCS Fishery, are not likely to have significant adverse ecological impacts to
+target and non-target species. All issues considered are either predicted to result in neutral or
+positive ecological impacts. The preferred alternative suite was designed to reduce mortality of
+shark species based on the results of previous shark assessments (for a thorough description of
+the most recent assessments, please refer to Chapter 3). The preferred alternative suite was also
+designed to reduce mortality of sea turtles and other protected species.
+In alternative suite 4, the Quotas/Species Complexes measure would have positive
+ecological impacts on all shark species. Establishing the quotas and species complexes as
+described in alternative suite 4 would maintain a level of fishing effort that would allow sandbar
+shark stocks to rebuild and end overfishing of this stock as well as maintain the current status of
+blacktip sharks which are not overfished. Allocating the sandbar quota solely among vessels
+operating within a research fishery while allowing non-sandbar LCS to be caught by vessels
+operating within and outside a research fishery, was constructed to maintain proper quota levels
+in order to rebuild these species based on recommendations from the most recent LCS stock
+assessment. Structuring the fishery in this way would continue to provide valuable data on these
+shark stocks necessary for the effective management of these species while still allowing a
+limited number of vessels to remain active in the fishery.
+In alternative suite 4, the Retention Limits measure would have positive ecological
+impacts on sandbar and dusky sharks. Only vessels participating in the research fishery would
+be allowed to land sandbar sharks. This reduction in fishing effort is anticipated to yield an 84
+percent decrease in sandbar landings. Even though discards of sandbar sharks could occur after
+the sandbar quota is reached and non-sandbar LCS are still being targeted, this would be offset
+by the proposed sandbar shark quota reduction of 82 percent compared to the status quo, which
+would keep all landings plus discards of sandbar sharks below the recommended sandbar TAC of
+116 mt dw. Since the vessels participating in the research fishery would be directing on sharks,
+it is assumed that discards of dusky sharks would occur. However, the number of PLL vessels
+that can land sandbar sharks would be limited by the research fishery, so it is anticipated that the
+PLL vessels would not set BLL gear for sharks, leading to an anticipated 72 percent decrease of
+dusky shark discards compared to the status quo.
+The Retention Limits measure would have neutral ecological impacts for non-sandbar
+LCS and porbeagle sharks. Since all vessels with incidental or directed shark permits could
+target non-sandbar LCS, but under a reduced quota compared to the status quo, this is anticipated
+to result in a 7 percent decrease in non-sandbar LCS landings. Retention limits of non-sandbar
+LCS for incidental permit holders are larger than past retention limits. Therefore, discards of
+non-sandbar LCS are not anticipated to occur for incidental permit holders, leading to an
+anticipated 72 percent decrease in non-sandbar LCS discards. Possession and landing of
+porbeagle sharks would be prohibited in commercial and recreational sectors. This prohibition,
+5-1

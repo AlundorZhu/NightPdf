@@ -46,8 +46,8 @@ struct ReaderModelTests {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model()
             for index in 0..<60 {
-                model.didJump(from: PageDestination(pageIndex: index % 9, top: CGFloat(index)),
-                              to: PageDestination(pageIndex: (index + 1) % 9))
+                model.didJump(from: PageDestination(pageIndex: index % 8, top: CGFloat(index)),
+                              to: PageDestination(pageIndex: (index + 1) % 8))
             }
             #expect(model.returnStack.count == ReaderModel.returnStackLimit)
             #expect(model.returnStack.first?.top == 10, "the oldest are dropped")
@@ -101,7 +101,7 @@ struct ReaderModelTests {
             let key = Self.fileURL.path(percentEncoded: false)
             ReadingPositions.save(.init(pageIndex: 40, point: CGPoint(x: 1, y: 2)), for: key)
             let model = try Self.model()
-            #expect(model.currentPageIndex == 8)
+            #expect(model.currentPageIndex == 7)
             model.attach(DocumentView(frame: .zero), layout: .continuous)
             #expect(model.isRestoring)
         }

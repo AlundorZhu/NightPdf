@@ -19,8 +19,8 @@ pub const MAX_PIXELS: u64 = 64 << 20;
 pub const MAX_SCALE: f64 = 256.0;
 
 /// `RENDER_EMBOLDEN`: grows filled glyphs to the weight macOS font smoothing gives
-/// CoreGraphics text, whose dilation is proportional to the em size up to about 50 px/em (+28 %
-/// ink on sample.pdf at 1–3×, +17 % at 8×). Tuned on sample.pdf, tests/weight.rs.
+/// CoreGraphics text, whose dilation is proportional to the em size up to about 50 px/em (+21–23 %
+/// ink on sample.pdf at 1–3×, +12 % at 8×). Tuned on an earlier sample.pdf, tests/weight.rs.
 pub const MAC_EMBOLDEN: Embolden = Embolden { per_ppem: 0.0065, min: 0.0, max: 0.35 };
 
 /// The byte count of the tile's buffer, if the tile is within the limits.

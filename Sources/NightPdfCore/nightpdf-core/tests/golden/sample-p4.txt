@@ -1,47 +1,42 @@
-ac enim. In luctus. Phasellus eu quam vitae turpis viverra pellentesque. Duis feugiat felis ut enim.
-Phasellus pharetra, sem id porttitor sodales, magna nunc aliquet nibh, nec blandit nisl mauris
-at pede. Suspendisse risus risus, lobortis eget, semper at, imperdiet sit amet, quam. Quisque
-scelerisque dapibus nibh. Nam enim. Lorem ipsum dolor sit amet, consectetuer adipiscing elit.
-Nunc ut metus. Ut metus justo, auctor at, ultrices eu, sagittis ut, purus. Aliquam aliquam.
-2.1 Details
-Etiam pede massa, dapibus vitae, rhoncus in, placerat posuere, odio. Vestibulum luctus commodo
-lacus. Morbi lacus dui, tempor sed, euismod eget, condimentum at, tortor. Phasellus aliquet
-odio ac lacus tempor faucibus. Praesent sed sem. Praesent iaculis. Cras rhoncus tellus sed justo
-ullamcorper sagittis. Donec quis orci. Sed ut tortor quis tellus euismod tincidunt. Suspendisse
-congue nisl eu elit. Aliquam tortor diam, tempus id, tristique eget, sodales vel, nulla. Praesent
-tellus mi, condimentum sed, viverra at, consectetuer quis, lectus. In auctor vehicula orci. Sed pede
-sapien, euismod in, suscipit in, pharetra placerat, metus. Vivamus commodo dui non odio. Donec
-et felis.
-Etiam suscipit aliquam arcu. Aliquam sit amet est ac purus bibendum congue. Sed in eros.
-Morbi non orci. Pellentesque mattis lacinia elit. Fusce molestie velit in ligula. Nullam et orci vitae
-nibh vulputate auctor. Aliquam eget purus. Nulla auctor wisi sed ipsum. Morbi porttitor tellus ac
-enim. Fusce ornare. Proin ipsum enim, tincidunt in, ornare venenatis, molestie a, augue. Donec
-vel pede in lacus sagittis porta. Sed hendrerit ipsum quis nisl. Suspendisse quis massa ac nibh
-pretium cursus. Sed sodales. Nam eu neque quis pede dignissim ornare. Maecenas eu purus ac
-urna tincidunt congue.
-Donec et nisl id sapien blandit mattis. Aenean dictum odio sit amet risus. Morbi purus. Nulla
-a est sit amet purus venenatis iaculis. Vivamus viverra purus vel magna. Donec in justo sed odio
-malesuada dapibus. Nunc ultrices aliquam nunc. Vivamus facilisis pellentesque velit. Nulla nunc
-velit, vulputate dapibus, vulputate id, mattis ac, justo. Nam mattis elit dapibus purus. Quisque
-enim risus, congue non, elementum ut, mattis quis, sem. Quisque elit.
-Maecenas non massa. Vestibulum pharetra nulla at lorem. Duis quis quam id lacus dapibus
-interdum. Nulla lorem. Donec ut ante quis dolor bibendum condimentum. Etiam egestas tortor
-vitae lacus. Praesent cursus. Mauris bibendum pede at elit. Morbi et felis a lectus interdum
-facilisis. Sed suscipit gravida turpis. Nulla at lectus. Vestibulum ante ipsum primis in faucibus
-orci luctus et ultrices posuere cubilia Curae; Praesent nonummy luctus nibh. Proin turpis nunc,
-congue eu, egestas ut, fringilla at, tellus. In hac habitasse platea dictumst.
-Vivamus eu tellus sed tellus consequat suscipit. Nam orci orci, malesuada id, gravida nec, ultri-
-cies vitae, erat. Donec risus turpis, luctus sit amet, interdum quis, porta sed, ipsum. Suspendisse
-condimentum, tortor at egestas posuere, neque metus tempor orci, et tincidunt urna nunc a purus.
-Sed facilisis blandit tellus. Nunc risus sem, suscipit nec, eleifend quis, cursus quis, libero. Curabitur
-et dolor. Sed vitae sem. Cum sociis natoque penatibus et magnis dis parturient montes, nascetur
-ridiculus mus. Maecenas ante. Duis ullamcorper enim. Donec tristique enim eu leo. Nullam mo-
-lestie elit eu dolor. Nullam bibendum, turpis vitae tristique gravida, quam sapien tempor lectus,
-quis pretium tellus purus ac quam. Nulla facilisi.
-Duis aliquet dui in est. Donec eget est. Nunc lectus odio, varius at, fermentum in, accumsan
-non, enim. Aliquam erat volutpat. Proin sit amet nulla ut eros consectetuer cursus. Phasellus
-dapibus aliquam justo. Nunc laoreet. Donec consequat placerat magna. Duis pretium tincidunt
-justo. Sed sollicitudin vestibulum quam. Nam quis ligula. Vivamus at metus. Etiam imperdiet
-imperdiet pede. Aenean turpis. Fusce augue velit, scelerisque sollicitudin, dictum vitae, tempor et,
-pede. Donec wisi sapien, feugiat in, fermentum ut, sollicitudin adipiscing, metus.
-5
+5.1 Mitigation Measures
+No mitigation measures were specifically considered for the preferred alternative suite,
+Alternative suite 4 and its corresponding management measures regarding Quotas/Species
+Complexes, Retention Limits, Time/Area Closures, Reporting, Seasons, Regions, Recreational
+Measures, and Protected Resources and EFH. This is because the preferred alternative suite was
+specifically selected to mitigate any potential adverse impacts. As a result, mitigation was
+explicitly addressed in the analyses conducted for selecting the preferred alternative suite in
+other Sections of this DEIS including Chapters 4, 6, 7, 8, and 9. NMFS would monitor the
+impacts of the management measures in the preferred alternative suite and would consider other
+mitigation measures in the future as necessary.
+As stated above, mitigation measures were explicitly addressed in the analyses conducted
+for selecting the management measures in the preferred alternative suite. For example, in
+analyzing possible quotas and retention limits, the preferred research fishery approach was
+selected because it may balance the need to end overfishing based on recent assessments, while
+allowing a limited number of vessels to direct on sharks and provide scientific data on the status
+of shark stocks for future management actions. To mitigate some of these impacts, directed and
+incidental permit holders outside of the research fishery would still be allowed to land non-
+sandbar LCS, SCS, and pelagic sharks. The quotas and retention limits proposed in the preferred
+alternative suite complies with the mandate to end overfishing, while still providing a reasonable
+opportunity to target sharks and harvest the allocated quota. It also provides additional
+information on shark species, bycatch, protected resources, and EFH which are all necessary for
+management of the fishery.
+Similarly, for time/area closures, other than implementing the 8 MPAs at the request of
+the SAFMC, NMFS is maintaining the current time/area closures and has opted not to implement
+additional large closures that were considered an option to reduce overall fishing mortality.
+For dealer reporting, requiring all dealer reports to be received by the Agency within ten
+days of the end of the reporting period would provide clarity and eliminate ambiguities regarding
+late reporting, without imposing additional, more stringent reporting requirements that were also
+considered an option in other alternative suites.
+For seasons, the preferred measure to open on January 1 and close within 5 days notice of
+any quota being 80 percent filled may balance the need to predict landings for non-research
+vessels with the security of knowing what the research vessels are landing. In addition,
+implementing one region was chosen over maintaining three regions because it is not likely that
+maintaining regions would provide any ecological benefits for shark species, bycatch, or
+protected resources. Finally, requiring recreational anglers to land species that are easily
+identifiable is proposed to balance the need to end overfishing with the needs of the recreational
+constituency.
+In summary, while many of the actions taken in this amendment impose additional
+restrictions on the shark fishery, NMFS specifically selected alternatives that minimize economic
+impacts while accomplishing the mandate to end overfishing and implement a rebuilding plan for
+overfished shark stocks.
+5-4

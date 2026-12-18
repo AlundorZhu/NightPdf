@@ -12,8 +12,8 @@ use support::pdf::{PageSpec, simple};
 use support::*;
 
 const SCALES: [f64; 4] = [1.0, 2.0, 3.0, 8.0];
-const CG_SMOOTHED: [f64; 4] = [17.115, 17.195, 17.154, 15.712];
-const CG_UNSMOOTHED: [f64; 4] = [13.334, 13.411, 13.374, 13.472];
+const CG_SMOOTHED: [f64; 4] = [22.082, 21.466, 21.495, 19.704];
+const CG_UNSMOOTHED: [f64; 4] = [18.233, 17.441, 17.463, 17.530];
 
 fn ink(buf: &[u8]) -> f64 {
     buf.chunks_exact(4).map(|p| f64::from(255 - p[1])).sum::<f64>() / (buf.len() / 4) as f64

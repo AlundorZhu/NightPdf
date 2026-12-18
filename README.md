@@ -57,6 +57,7 @@ its sources.
 
 - Test PDFs are not in git: `scripts/fetch-test-pdfs.sh` downloads them once,
   checked against a pinned SHA-256.
+- `sample.pdf` is `PDFBOX-5762-722238.pdf` from Apache PDFBox's test files (Apache License 2.0).
 - Unit tests: the `UnitTests` test plan, on iOS and macOS.
 - Rust tests: `cd Sources/NightPdfCore && cargo test --profile xcode-debug`.
 - Memory budgets: `scripts/run-memory-tests.sh mac`, against a Release build.
@@ -66,6 +67,11 @@ Xcode Cloud has two workflows. Pull requests into `main` run the unit tests on
 iOS and macOS; changes to `main` archive both apps and publish to TestFlight.
 `ci_scripts/ci_post_clone.sh` installs the Rust toolchain and fetches the crates
 and the test PDFs there. The memory tests run locally only.
+
+## Known bugs
+
+- A file cut off part-way can still open with the pages the core finds in it, so a reload
+  can show a half-written file (`truncatedFileIsNotOpenable`, half of sample.pdf).
 
 ## License
 

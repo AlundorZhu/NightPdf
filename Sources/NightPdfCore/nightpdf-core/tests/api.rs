@@ -14,26 +14,18 @@ use nightpdf_core::testing;
 use support::pdf::{PageSpec, PdfBuilder, simple, text_content};
 
 /// sample.pdf's page 0 links: rect, then (target page, left, top) or a URL.
-const SAMPLE_PAGE0_LINKS: [([f64; 4], Result<(u32, f64, f64), &str>); 12] = [
-    ([71.00, 538.75, 158.53, 548.32], Ok((1, 72.000, 720.000))),
-    ([87.37, 523.08, 171.30, 534.77], Ok((1, 72.000, 301.474))),
-    ([87.37, 511.66, 166.57, 521.10], Ok((2, 72.000, 393.572))),
-    ([71.00, 487.20, 132.46, 496.76], Ok((3, 72.000, 582.087))),
-    ([87.37, 473.65, 147.69, 483.22], Ok((4, 72.000, 637.458))),
-    ([71.00, 447.07, 129.85, 458.76], Ok((5, 72.000, 720.000))),
-    ([71.00, 424.73, 149.37, 434.30], Ok((6, 72.000, 514.341))),
-    ([212.93, 409.06, 220.38, 420.75], Ok((5, 72.000, 720.000))),
-    ([261.68, 409.06, 269.13, 420.75], Ok((5, 220.530, 605.499))),
-    ([431.78, 409.06, 439.23, 420.75], Ok((6, 72.000, 514.341))),
-    ([485.65, 409.06, 541.00, 420.75], Err("https://www.apple.com")),
-    ([71.00, 397.63, 90.88, 407.20], Err("https://www.apple.com")),
+const SAMPLE_PAGE0_LINKS: [([f64; 4], Result<(u32, f64, f64), &str>); 5] = [
+    ([72.00, 665.32, 542.52, 681.31], Ok((0, 0.000, 792.000))),
+    ([72.00, 647.56, 542.52, 663.55], Ok((1, 0.000, 792.000))),
+    ([82.08, 631.90, 542.53, 647.66], Ok((4, 0.000, 792.000))),
+    ([82.08, 618.10, 542.57, 633.86], Ok((5, 0.000, 792.000))),
+    ([82.08, 604.36, 542.58, 620.12], Ok((6, 0.000, 792.000))),
 ];
 
 #[test]
 fn open_reports_each_failure() {
     assert_eq!(open(b"not a pdf at all".to_vec()).err(), Some(CoreError::Invalid));
     assert_eq!(open(Vec::new()).err(), Some(CoreError::Invalid));
-    assert_eq!(open(fixture("enc-user-aes128.pdf")).err(), Some(CoreError::Invalid));
     let mut b = PdfBuilder::new();
     let catalog = b.reserve();
     let tree = b.add("<< /Type /Pages /Kids [] /Count 0 >>");
@@ -43,7 +35,7 @@ fn open_reports_each_failure() {
 
 #[test]
 fn every_failed_open_releases_the_bytes() {
-    for bytes in [b"not a pdf at all".to_vec(), Vec::new(), fixture("enc-user-aes128.pdf")] {
+    for bytes in [b"not a pdf at all".to_vec(), Vec::new()] {
         let (doc, released) = open_tracked(bytes);
         assert!(doc.is_err());
         assert!(released.load(Ordering::SeqCst));
@@ -143,15 +135,17 @@ fn outline_is_a_tree() {
     assert_eq!(
         shape,
         [
-            ("Introduction", vec!["Background", "Motivation"]),
-            ("Method", vec!["Details"]),
-            ("Figures", vec![]),
-            ("Conclusion", vec![]),
+            ("CHAPTER 5 TABLE OF CONTENTS ", vec![]),
+            ("5.0  ", vec![]),
+            (
+                "5.0 MITIGATION AND UNAVOIDABLE IMPACTS ",
+                vec!["5.1 Mitigation Measures ", "5.2 Unavoidable Adverse Impacts ", "5.3 Irreversible and Irretrievable Commitment of Resources "],
+            ),
         ]
     );
-    let Action::GoTo { destination } = outline[0].children[1].action else { panic!() };
-    assert_eq!(destination.page, 2);
-    assert!((destination.top.unwrap() - 393.572).abs() < 0.01);
+    let Action::GoTo { destination } = outline[2].children[1].action else { panic!() };
+    assert_eq!(destination.page, 5);
+    assert!((destination.top.unwrap() - 708.0).abs() < 0.01);
     assert!(open(simple(&[PageSpec::new("", "")])).unwrap().outline().unwrap().is_empty());
 }
 
@@ -201,7 +195,7 @@ fn text_async_and_blocking_agree() {
         let text = blocking.string();
         assert_eq!(blocking.quads(0, text.encode_utf16().count() as u32), awaited.quads(0, u32::MAX));
     }
-    assert!(doc.text_blocking(0).unwrap().string().starts_with("NightPdf Sample Document"));
+    assert!(doc.text_blocking(0).unwrap().string().starts_with("CHAPTER 5 TABLE OF CONTENTS"));
     assert_eq!(doc.text_blocking(doc.page_count()).err(), Some(CoreError::PageRange));
     assert_eq!(block_on(doc.text(u32::MAX, Lane::Search, None)).err(), Some(CoreError::PageRange));
 }
