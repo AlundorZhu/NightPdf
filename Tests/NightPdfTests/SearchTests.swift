@@ -7,22 +7,22 @@ import Foundation
 import Testing
 @testable import NightPdf
 
-/// The search engine over the bundled sample.
+/// The search engine over tracemonkey.pdf.
 @Suite(.timeLimit(.minutes(1)))
 struct SearchCapTests {
     /// The results list makes a match's snippet in the core.
     @MainActor
     @Test func snippetsAreMadeForResults() async throws {
-        let search = DocumentSearch(document: try HayroDocument(data: TestPDF.sample()))
+        let search = DocumentSearch(document: try HayroDocument(data: TestPDF.fetched("tracemonkey")))
         search.begin()
-        search.query = "mitigation"
+        search.query = "tracemonkey"
         search.submit()
         let deadline = ContinuousClock.now + .seconds(30)
         while search.isFinding && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         let first = try #require(search.result(at: 0))
         let snippet = try #require(await search.snippet(for: first))
         let bold = snippet.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
-        #expect(bold.map { String(snippet[$0.range].characters).lowercased() } == ["mitigation"])
+        #expect(bold.map { String(snippet[$0.range].characters).lowercased() } == ["tracemonkey"])
         search.end()
     }
 }

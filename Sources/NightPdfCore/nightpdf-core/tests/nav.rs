@@ -5,26 +5,26 @@ use nightpdf_core::*;
 use support::pdf::PdfBuilder;
 use support::*;
 
-/// sample.pdf's links: page, rect, then either (target page, x, y) or a URL.
-const SAMPLE_LINKS: [(u32, [f32; 4], Result<(i32, f32, f32), &str>); 5] = [
-    (0, [72.00, 665.32, 542.52, 681.31], Ok((0, 0.000, 792.000))),
-    (0, [72.00, 647.56, 542.52, 663.55], Ok((1, 0.000, 792.000))),
-    (0, [82.08, 631.90, 542.53, 647.66], Ok((4, 0.000, 792.000))),
-    (0, [82.08, 618.10, 542.57, 633.86], Ok((5, 0.000, 792.000))),
-    (0, [82.08, 604.36, 542.58, 620.12], Ok((6, 0.000, 792.000))),
+/// basicapi.pdf's links: page, rect, then either (target page, x, y) or a URL.
+const BASICAPI_LINKS: [(u32, [f32; 4], Result<(i32, f32, f32), &str>); 5] = [
+    (0, [45.35, 710.87, 115.89, 724.84], Ok((1, 0.000, 841.890))),
+    (0, [117.92, 711.52, 549.92, 724.18], Ok((1, 0.000, 841.890))),
+    (0, [60.62, 697.08, 141.95, 709.88], Ok((2, 0.000, 841.890))),
+    (0, [146.72, 696.52, 549.92, 709.18], Ok((2, 0.000, 841.890))),
+    (2, [2.83, 1.00, 19.00, 2.16], Err("http://www.tcpdf.org")),
 ];
 
 #[test]
-fn sample_links_and_their_destinations() {
-    let doc = open(sample()).unwrap();
+fn basicapi_links_and_their_destinations() {
+    let doc = open(fetched("basicapi")).unwrap();
     let mut all = Vec::new();
     for page in 0..doc.page_count() {
         for l in doc.links(page) {
             all.push((page, l));
         }
     }
-    assert_eq!(all.len(), SAMPLE_LINKS.len());
-    for ((page, l), (want_page, rect, target)) in all.iter().zip(SAMPLE_LINKS) {
+    assert_eq!(all.len(), BASICAPI_LINKS.len());
+    for ((page, l), (want_page, rect, target)) in all.iter().zip(BASICAPI_LINKS) {
         assert_eq!(*page, want_page);
         let r = l.link.rect;
         for (got, want) in [r.x0, r.y0, r.x1, r.y1].iter().zip(rect) {
@@ -49,15 +49,12 @@ fn sample_links_and_their_destinations() {
 }
 
 #[test]
-fn sample_outline_titles_nesting_and_destinations() {
-    let doc = open(sample()).unwrap();
+fn basicapi_outline_titles_nesting_and_destinations() {
+    let doc = open(fetched("basicapi")).unwrap();
     let expected = [
-        (0, "CHAPTER 5 TABLE OF CONTENTS ", false, 0, 0.000, 708.000),
-        (0, "5.0  ", false, 0, 0.000, 594.000),
-        (0, "5.0 MITIGATION AND UNAVOIDABLE IMPACTS ", true, 1, 0.000, 708.000),
-        (1, "5.1 Mitigation Measures ", false, 4, 0.000, 720.000),
-        (1, "5.2 Unavoidable Adverse Impacts ", false, 5, 0.000, 708.000),
-        (1, "5.3 Irreversible and Irretrievable Commitment of Resources ", false, 6, 0.000, 708.000),
+        (0, "INDEX", false, 0, 0.000, 841.890),
+        (0, "Chapter 1", false, 1, 0.000, 841.890),
+        (1, "Paragraph 1.1", false, 2, 0.000, 841.890),
     ];
     let outline = doc.outline();
     assert_eq!(outline.len(), expected.len());
@@ -72,9 +69,9 @@ fn sample_outline_titles_nesting_and_destinations() {
 
 #[test]
 fn pages_without_links_and_bad_arguments() {
-    let doc = open(sample()).unwrap();
-    assert!(doc.links(3).is_empty());
-    assert_eq!(doc.0.links(3), Ok(Vec::new()));
+    let doc = open(fetched("basicapi")).unwrap();
+    assert!(doc.links(1).is_empty());
+    assert_eq!(doc.0.links(1), Ok(Vec::new()));
     assert!(doc.links(9).is_empty());
     assert_eq!(doc.0.links(9), Err(CoreError::PageRange));
     assert_eq!(doc.0.links(u32::MAX), Err(CoreError::PageRange));

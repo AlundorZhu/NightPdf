@@ -90,8 +90,9 @@ pub fn ready_now<F: Future + Unpin>(future: &mut F) -> Option<F::Output> {
     }
 }
 
-pub fn sample() -> Vec<u8> {
-    std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Tests/Assets/sample.pdf")).expect("Tests/Assets/sample.pdf")
+pub fn fetched(name: &str) -> Vec<u8> {
+    let path = format!("{}/../../../Tests/Assets/{name}.pdf", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|_| panic!("{path}: run scripts/fetch-test-pdfs.sh"))
 }
 
 pub fn tile(page: u32, scale: f64, x: f64, y: f64, width: u32, height: u32) -> Tile {

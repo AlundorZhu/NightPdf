@@ -1,9 +1,9 @@
 //! Text weight with and without `RENDER_EMBOLDEN`, against CoreGraphics.
 //!
-//! The references are the mean ink (255 − G, averaged over the page) of sample.pdf page index 1
-//! drawn by CoreGraphics into an sRGB bitmap on macOS, recorded once with a scratch Swift script:
-//! with font smoothing (the macOS default: what Mac text looks like) and without it (what iOS
-//! draws, which has no font smoothing). The flag is the Mac's; iOS never sets it.
+//! The references are the mean ink (255 − G, averaged over the page) of tracemonkey.pdf page
+//! index 0 drawn by CoreGraphics into an sRGB bitmap on macOS, recorded once with a scratch Swift
+//! script: with font smoothing (the macOS default: what Mac text looks like) and without it (what
+//! iOS draws, which has no font smoothing). The flag is the Mac's; iOS never sets it.
 
 mod support;
 
@@ -12,18 +12,18 @@ use support::pdf::{PageSpec, simple};
 use support::*;
 
 const SCALES: [f64; 4] = [1.0, 2.0, 3.0, 8.0];
-const CG_SMOOTHED: [f64; 4] = [22.082, 21.466, 21.495, 19.704];
-const CG_UNSMOOTHED: [f64; 4] = [18.233, 17.441, 17.463, 17.530];
+const CG_SMOOTHED: [f64; 4] = [17.772, 18.085, 18.070, 17.165];
+const CG_UNSMOOTHED: [f64; 4] = [14.492, 14.801, 14.797, 14.860];
 
 fn ink(buf: &[u8]) -> f64 {
     buf.chunks_exact(4).map(|p| f64::from(255 - p[1])).sum::<f64>() / (buf.len() / 4) as f64
 }
 
 fn check(flags: u32, reference: [f64; 4], tolerance: f64) {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let w = doc.worker();
     for (scale, expected) in SCALES.into_iter().zip(reference) {
-        let (_, _, buf) = w.render_page(&doc, 1, scale, flags);
+        let (_, _, buf) = w.render_page(&doc, 0, scale, flags);
         let got = ink(&buf);
         let off = got / expected - 1.0;
         assert!(off.abs() <= tolerance, "flags {flags} at {scale}×: ink {got:.3} vs {expected:.3} ({:+.1} %)", off * 100.0);
@@ -65,23 +65,23 @@ fn the_flag_leaves_everything_but_filled_text_alone() {
 
 #[test]
 fn flag_states_never_share_cached_glyphs() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let w = doc.worker();
-    let (_, _, plain) = w.render_page(&doc, 1, 2.0, 0);
-    let (_, _, bold) = w.render_page(&doc, 1, 2.0, RENDER_EMBOLDEN);
-    let (_, _, plain_again) = w.render_page(&doc, 1, 2.0, 0);
+    let (_, _, plain) = w.render_page(&doc, 0, 2.0, 0);
+    let (_, _, bold) = w.render_page(&doc, 0, 2.0, RENDER_EMBOLDEN);
+    let (_, _, plain_again) = w.render_page(&doc, 0, 2.0, 0);
     assert!(plain == plain_again);
     assert!(plain != bold);
-    let (_, _, fresh_bold) = doc.worker().render_page(&doc, 1, 2.0, RENDER_EMBOLDEN);
+    let (_, _, fresh_bold) = doc.worker().render_page(&doc, 0, 2.0, RENDER_EMBOLDEN);
     assert!(bold == fresh_bold);
 }
 
 #[test]
 fn the_flag_combines_with_night() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let w = doc.worker();
-    let (_, _, mut expected) = w.render_page(&doc, 1, 2.0, RENDER_EMBOLDEN);
-    let (_, _, night) = w.render_page(&doc, 1, 2.0, RENDER_EMBOLDEN | RENDER_NIGHT);
+    let (_, _, mut expected) = w.render_page(&doc, 0, 2.0, RENDER_EMBOLDEN);
+    let (_, _, night) = w.render_page(&doc, 0, 2.0, RENDER_EMBOLDEN | RENDER_NIGHT);
     night::apply_hybrid(&mut expected);
     assert!(night == expected);
 }

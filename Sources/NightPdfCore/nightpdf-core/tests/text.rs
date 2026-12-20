@@ -3,62 +3,66 @@ mod support;
 use support::pdf::PdfBuilder;
 use support::*;
 
-fn golden(page: u32) -> String {
-    let path = format!("{}/tests/golden/sample-p{page}.txt", env!("CARGO_MANIFEST_DIR"));
+fn golden(name: &str, page: u32) -> String {
+    let path = format!("{}/tests/golden/{name}-p{page}.txt", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&path).expect(&path)
 }
 
 #[test]
-fn sample_pages_equal_their_golden_text() {
-    let doc = open(sample()).unwrap();
-    let w = doc.worker();
-    for page in 1..=7 {
-        let text = w.text(page).string();
-        let expected = golden(page);
-        if text != expected {
-            let at = text.chars().zip(expected.chars()).position(|(a, b)| a != b).unwrap_or(text.len().min(expected.len()));
-            let ctx = |s: &str| s.chars().skip(at.saturating_sub(40)).take(80).collect::<String>();
-            panic!("page {page} differs at char {at}:\ngot     : {:?}\nexpected: {:?}", ctx(&text), ctx(&expected));
+fn pages_equal_their_golden_text() {
+    for (name, bytes) in documents() {
+        let doc = open(bytes).unwrap();
+        let w = doc.worker();
+        for page in 0..doc.page_count() {
+            let text = w.text(page).string();
+            let expected = golden(&name, page);
+            if text != expected {
+                let at = text.chars().zip(expected.chars()).position(|(a, b)| a != b).unwrap_or(text.len().min(expected.len()));
+                let ctx = |s: &str| s.chars().skip(at.saturating_sub(40)).take(80).collect::<String>();
+                panic!("{name} page {page} differs at char {at}:\ngot     : {:?}\nexpected: {:?}", ctx(&text), ctx(&expected));
+            }
         }
     }
 }
 
 #[test]
-fn sample_toc_keeps_reading_order() {
-    let doc = open(sample()).unwrap();
+fn basicapi_toc_keeps_reading_order() {
+    let doc = open(fetched("basicapi")).unwrap();
     let text = doc.worker().text(0).string();
-    let background = text.find("5.1 Mitigation Measures").expect("5.1 Mitigation Measures");
-    let motivation = text.find("5.2 Unavoidable Adverse Impacts").expect("5.2 Unavoidable Adverse Impacts");
-    assert!(background < motivation);
+    let chapter = text.find("Chapter 1").expect("Chapter 1");
+    let paragraph = text.find("Paragraph 1.1").expect("Paragraph 1.1");
+    assert!(chapter < paragraph);
 }
 
 #[test]
 fn offsets_lines_and_characters_are_consistent() {
-    let doc = open(sample()).unwrap();
-    let w = doc.worker();
-    for page in 0..doc.page_count() {
-        let t = w.text(page);
-        let (units, items, lines) = (t.utf16(), t.items(), t.lines());
-        assert!(!units.contains(&0xFFFD), "page {page} has U+FFFD");
-        let mut next = 0;
-        for it in &items {
-            assert_eq!(it.utf16_start, next, "page {page}: offsets not consecutive");
-            assert!(it.utf16_len == 1 || it.utf16_len == 2);
-            next += it.utf16_len as u32;
-        }
-        assert_eq!(next as usize, units.len());
-        let mut first = 0;
-        for (i, l) in lines.iter().enumerate() {
-            assert_eq!(l.item_first, first);
-            for it in &items[l.item_first as usize..(l.item_first + l.item_count) as usize] {
-                assert_eq!(it.line as usize, i);
+    for (name, bytes) in documents() {
+        let doc = open(bytes).unwrap();
+        let w = doc.worker();
+        for page in 0..doc.page_count() {
+            let t = w.text(page);
+            let (units, items, lines) = (t.utf16(), t.items(), t.lines());
+            assert!(!units.contains(&0xFFFD), "{name} page {page} has U+FFFD");
+            let mut next = 0;
+            for it in &items {
+                assert_eq!(it.utf16_start, next, "{name} page {page}: offsets not consecutive");
+                assert!(it.utf16_len == 1 || it.utf16_len == 2);
+                next += it.utf16_len as u32;
             }
-            first += l.item_count;
-        }
-        assert_eq!(first as usize, items.len());
-        for it in &items {
-            let ch = units[it.utf16_start as usize];
-            assert_eq!(ch == u16::from(b'\n'), it.flags as u32 & ITEM_NEWLINE != 0);
+            assert_eq!(next as usize, units.len());
+            let mut first = 0;
+            for (i, l) in lines.iter().enumerate() {
+                assert_eq!(l.item_first, first);
+                for it in &items[l.item_first as usize..(l.item_first + l.item_count) as usize] {
+                    assert_eq!(it.line as usize, i);
+                }
+                first += l.item_count;
+            }
+            assert_eq!(first as usize, items.len());
+            for it in &items {
+                let ch = units[it.utf16_start as usize];
+                assert_eq!(ch == u16::from(b'\n'), it.flags as u32 & ITEM_NEWLINE != 0);
+            }
         }
     }
 }
@@ -71,33 +75,33 @@ fn find(t: &Text, needle: &str) -> (u32, u32) {
 }
 
 #[test]
-fn lorem_ipsum_rect() {
-    let doc = open(sample()).unwrap();
+fn phrase_rect() {
+    let doc = open(fetched("tracemonkey")).unwrap();
     let t = doc.worker().text(1);
-    let (s, e) = find(&t, "The management");
+    let (s, e) = find(&t, "Nested loops");
     let rects = t.rects(s, e);
     assert_eq!(rects.len(), 1);
     let (x0, y0, x1, y1) = quad_bounds(&rects[0]);
-    // (108.0, 630.7, 190.9, 642.4). Glyph boxes use fixed ascent/descent, so y is ±0.6.
-    for (got, want, tol) in [(x0, 108.0, 0.1), (x1, 190.9, 0.1), (y0, 630.7, 0.6), (y1, 642.4, 0.65)] {
+    // (65.96, 620.39, 113.52, 629.09). Glyph boxes use fixed ascent/descent, so y is ±0.6.
+    for (got, want, tol) in [(x0, 65.96, 0.1), (x1, 113.52, 0.1), (y0, 620.39, 0.6), (y1, 629.09, 0.65)] {
         assert!((got - want).abs() <= tol, "{rects:?}");
     }
 }
 
 #[test]
 fn drag_selection_gives_the_lines_between_the_points() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let t = doc.worker().text(1);
-    let a = t.hit(150.0, 623.0, true).unwrap();
-    let b = t.hit(300.0, 595.0, true).unwrap();
+    let a = t.hit(120.0, 624.0, true).unwrap();
+    let b = t.hit(200.0, 604.0, true).unwrap();
     assert_eq!(
         t.substring(a, b),
-        "LCS Fishery, are not likely to have significant adverse ecological impacts to\ntarget and non-target species. All issues considered are either predicted to result in neutral or\npositive ecological impacts. The preferred alter"
+        "an be difficult to optimize for tracing VMs. In\na na\u{a8}\u{131}ve implementation, inner loops would become hot first, and\nthe VM would start tracing there. Whe"
     );
-    // Line rects: (147.4,617,513.3,628.6), (72,603.2,519.9,614.8), (72,589.4,301.8,601).
+    // Line rects: (120.7,620.4,293.1,629.1), (54,610.4,293.1,619.2), (54,600.5,197.8,609.2).
     let rects = t.rects(a, b);
     assert_eq!(rects.len(), 3);
-    let expected = [(147.4, 513.3), (72.0, 519.9), (72.0, 301.8)];
+    let expected = [(120.74, 293.1), (54.0, 293.11), (54.0, 197.78)];
     for (q, (x0, x1)) in rects.iter().zip(expected) {
         let b = quad_bounds(q);
         assert!((b.0 - x0).abs() < 0.15 && (b.2 - x1).abs() < 0.15, "{b:?} vs {x0} {x1}");
@@ -106,10 +110,10 @@ fn drag_selection_gives_the_lines_between_the_points() {
 
 #[test]
 fn hit_word_and_line() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let t = doc.worker().text(1);
-    let (s, e) = find(&t, "management");
-    // Inside the m of "management": the caret goes before or after it by its mid-point.
+    let (s, e) = find(&t, "Nested");
+    // Inside the N of "Nested": the caret goes before or after it by its mid-point.
     let items = t.items();
     let l = items[s as usize].quad;
     let (lx0, ly0, lx1, ly1) = quad_bounds(&l);
@@ -123,10 +127,10 @@ fn hit_word_and_line() {
     assert_eq!(t.word(s + 2), (s, e));
     assert_eq!(t.substring(t.word(e).0, t.word(e).1), " ");
     let (ls, le) = t.line_range(0);
-    assert_eq!(t.substring(ls, le), "5.0 MITIGATION AND UNAVOIDABLE IMPACTS");
+    assert_eq!(t.substring(ls, le), "Hence, recording and compiling a trace speculates that the path and");
     let (ls, le) = t.line_range(s + 2);
-    assert!(t.substring(ls, le).starts_with("The management measures"));
-    assert!(t.substring(ls, le).ends_with("Allowing"));
+    assert!(t.substring(ls, le).starts_with("Nested loops"));
+    assert!(t.substring(ls, le).ends_with("VMs. In"));
     // Empty or reversed ranges have no rects.
     assert!(t.rects(5, 5).is_empty());
     assert!(t.rects(9, 3).is_empty());
@@ -262,22 +266,4 @@ fn rotated_text_gives_rotated_quads() {
     // bl → br runs along the 45° baseline.
     assert!(((q.y1 - q.y0) - (q.x1 - q.x0)).abs() < 0.01, "{q:?}");
     assert!(q.x1 - q.x0 > 20.0);
-}
-
-/// The text of large.pdf pages 0…199, recorded into `$NIGHTPDF_LARGE_GOLDEN/NNNN.txt`. large.pdf
-/// is generated and gitignored, so this is opt-in.
-#[test]
-#[ignore]
-fn large_pdf_equals_its_golden_text() {
-    let dir = std::env::var("NIGHTPDF_LARGE_GOLDEN").expect("set NIGHTPDF_LARGE_GOLDEN to the golden directory");
-    let doc = open(std::fs::read(assets().join("large.pdf")).expect("Tests/Assets/large.pdf")).unwrap();
-    let w = doc.worker();
-    let mut checked = 0;
-    for page in 0..200u32.min(doc.page_count()) {
-        let path = format!("{dir}/{page:04}.txt");
-        let expected = std::fs::read_to_string(&path).expect(&path);
-        assert_eq!(w.text(page).string(), expected, "large.pdf page {page}");
-        checked += 1;
-    }
-    assert_eq!(checked, 200);
 }

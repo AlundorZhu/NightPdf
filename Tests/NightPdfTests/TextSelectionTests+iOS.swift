@@ -17,10 +17,10 @@ import UIKit
 struct TextSelectionTests {
     typealias Host = DocumentViewTests.Host
 
-    /// The quad of a word on a page of the sample, from a separate copy of
+    /// The quad of a word on a page of tracemonkey.pdf, from a separate copy of
     /// the document (so the view's own document needn't load the text).
     static func quad(of word: String, page: Int) async throws -> (quad: Quad, range: NSRange) {
-        let reference = try HayroDocument(data: TestPDF.sample())
+        let reference = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
         let text = try await reference.text(onPage: page)
         let range = text.string.range(of: word)
         #expect(range.location != NSNotFound)
@@ -39,7 +39,7 @@ struct TextSelectionTests {
     // MARK: - Words and positions
 
     @Test func aPressSelectsTheWordUnderItLoadingThePageIfNeeded() async throws {
-        let (quad, _) = try await Self.quad(of: "management", page: 1)
+        let (quad, _) = try await Self.quad(of: "Nested", page: 1)
         let host = try Host()
         let view = host.view
         view.go(toPage: 1, addsToHistory: false)
@@ -51,7 +51,7 @@ struct TextSelectionTests {
         host.document.trim()
         #expect(host.document.textIfLoaded(onPage: 1) == nil, "the press comes before the prefetch")
         let word = try #require(selection.characterRange(at: selection.convert(inWord, from: view)))
-        #expect(selection.text(in: word) == "management")
+        #expect(selection.text(in: word) == "Nested")
         #expect(host.document.textIfLoaded(onPage: 1) != nil)
 
         // Far into the margin: the nearest text, never nothing.
@@ -69,9 +69,9 @@ struct TextSelectionTests {
         host.layout()
         let selection = try Self.selectionView(host)
         let text = try await host.document.text(onPage: 1)
-        let word = text.string.range(of: "management")
+        let word = text.string.range(of: "Nested")
         selection.setSelection(Self.range(page: 1, word))
-        #expect(view.selectedText == "management")
+        #expect(view.selectedText == "Nested")
 
         func check(_ tolerance: CGFloat) throws {
             let rects = selection.selectionRects(for: try #require(selection.selectedRange))
@@ -104,7 +104,7 @@ struct TextSelectionTests {
         try check(0.5)
         let zoomedWidth = selection.selectionRects(for: try #require(selection.selectedRange))[0].rect.width
         #expect(abs(zoomedWidth - 2 * fitWidth) < 0.5, "\(zoomedWidth) vs 2 × \(fitWidth)")
-        #expect(view.selectedText == "management", "a zoom keeps the selection")
+        #expect(view.selectedText == "Nested", "a zoom keeps the selection")
 
         // Lines: one rectangle each, the first with the start, the last with the end.
         let lines = NSRange(location: word.location, length: 200)
@@ -202,21 +202,21 @@ struct TextSelectionTests {
     // MARK: - Pointer
 
     @Test func thePointerShowsABeamOverTextAndTheLinkOverLinks() async throws {
-        let host = try Host()
+        let host = try Host(document: HayroDocument(data: TestPDF.fetched("basicapi")))
         let view = host.view
         let text = try await host.document.text(onPage: 0)
-        let figures = try #require(text.quads(for: text.string.range(of: "Adverse")).first)
+        let figures = try #require(text.quads(for: text.string.range(of: "Chapter")).first)
         let linkPoint = try host.viewPoint(CGPoint(x: figures.bounds.midX, y: figures.bounds.midY), page: 0)
         let link = try #require(view.pointerTarget(at: linkPoint))
         #expect(link.id.hasPrefix("link.0.") && link.rect.contains(linkPoint))
 
-        let title = try #require(text.quads(for: text.string.range(of: "CHAPTER")).first)
+        let title = try #require(text.quads(for: text.string.range(of: "Table")).first)
         let textPoint = try host.viewPoint(CGPoint(x: title.bounds.midX, y: title.bounds.midY), page: 0)
         let line = try #require(view.pointerTarget(at: textPoint))
         #expect(line.id.hasPrefix("line.0.") && line.rect.contains(textPoint))
         #expect(abs(line.rect.height - title.bounds.height * view.zoom) < 1, "a beam as tall as the line")
 
-        let margin = try host.viewPoint(CGPoint(x: 600, y: 400), page: 0)
+        let margin = try host.viewPoint(CGPoint(x: 580, y: 400), page: 0)
         #expect(view.pointerTarget(at: margin) == nil)
     }
 }

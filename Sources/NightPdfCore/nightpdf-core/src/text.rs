@@ -5,7 +5,7 @@
 //! with an identity initial transform.
 //!
 //! The rules (line grouping, spaces, ligatures, RTL, whitespace collapse, dropping unmapped
-//! glyphs) are pinned by tests/text.rs on sample.pdf and large.pdf. Whitespace at either end of
+//! glyphs) are pinned by tests/text.rs on the fetched test PDFs. Whitespace at either end of
 //! a line is dropped, so search can read each line break as one space.
 
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};

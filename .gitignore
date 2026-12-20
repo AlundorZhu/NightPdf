@@ -1,10 +1,6 @@
 build/
 xcuserdata/
 *.xcuserstate
-Tests/Assets/*.aux
-Tests/Assets/*.log
-Tests/Assets/*.out
-Tests/Assets/*.toc
 .DS_Store
 *.pdf
 AppStore/

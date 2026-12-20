@@ -11,18 +11,18 @@ import Testing
 /// Page text geometry: what search highlights, selection and copy are built on.
 @Suite(.timeLimit(.minutes(1)))
 struct PageTextTests {
-    private func samplePage(_ index: Int) async throws -> PageText {
-        try await HayroDocument(data: TestPDF.sample()).text(onPage: index)
+    private func tracemonkeyPage(_ index: Int) async throws -> PageText {
+        try await HayroDocument(data: TestPDF.fetched("tracemonkey")).text(onPage: index)
     }
 
     @Test func wordsLinesAndHits() async throws {
-        let text = try await samplePage(1)
-        let lorem = text.string.range(of: "management")
+        let text = try await tracemonkeyPage(1)
+        let lorem = text.string.range(of: "Nested")
         #expect(text.wordRange(at: lorem.location + 2) == lorem)
         #expect(text.string.substring(with: text.wordRange(at: NSMaxRange(lorem))) == " ")
-        #expect(text.string.substring(with: text.lineRange(at: 0)) == "5.0 MITIGATION AND UNAVOIDABLE IMPACTS")
+        #expect(text.string.substring(with: text.lineRange(at: 0)) == "Hence, recording and compiling a trace speculates that the path and")
         let line = text.string.substring(with: text.lineRange(at: lorem.location + 2))
-        #expect(line.hasPrefix("The management measures") && line.hasSuffix("Allowing"))
+        #expect(line.hasPrefix("Nested loops") && line.hasSuffix("VMs. In"))
 
         // The caret goes before or after the character by its halves.
         let l = try #require(text.quads(for: NSRange(location: lorem.location, length: 1)).first).bounds

@@ -10,26 +10,29 @@ fn max_diff(a: &[u8], b: &[u8]) -> u8 {
 
 #[test]
 fn tiles_stitch_into_the_full_page() {
-    let doc = open(sample()).unwrap();
-    let w = doc.worker();
-    let (fw, fh, full) = w.render_page(&doc, 1, 2.0, 0);
-    assert_eq!((fw, fh), (1224, 1584));
-    let mut stitched = vec![0u8; full.len()];
-    for ty in (0..fh).step_by(1024) {
-        for tx in (0..fw).step_by(1024) {
-            let (tw, th) = (1024.min(fw - tx), 1024.min(fh - ty));
-            let (rc, buf) = w.render(tile(1, 0, 2.0, tx as f64, ty as f64, tw, th));
-            assert_eq!(rc, OK);
-            for row in 0..th {
-                let src = &buf[(row * tw * 4) as usize..((row + 1) * tw * 4) as usize];
-                let at = (((ty + row) * fw + tx) * 4) as usize;
-                stitched[at..at + src.len()].copy_from_slice(src);
+    for (name, bytes) in documents() {
+        let doc = open(bytes).unwrap();
+        let w = doc.worker();
+        for page in 0..doc.page_count() {
+            let (fw, fh, full) = w.render_page(&doc, page, 2.0, 0);
+            let mut stitched = vec![0u8; full.len()];
+            for ty in (0..fh).step_by(1024) {
+                for tx in (0..fw).step_by(1024) {
+                    let (tw, th) = (1024.min(fw - tx), 1024.min(fh - ty));
+                    let (rc, buf) = w.render(tile(page, 0, 2.0, tx as f64, ty as f64, tw, th));
+                    assert_eq!(rc, OK);
+                    for row in 0..th {
+                        let src = &buf[(row * tw * 4) as usize..((row + 1) * tw * 4) as usize];
+                        let at = (((ty + row) * fw + tx) * 4) as usize;
+                        stitched[at..at + src.len()].copy_from_slice(src);
+                    }
+                }
             }
+            assert!(max_diff(&full, &stitched) <= 1, "{name} page {page}");
+            assert!(full.chunks(4).all(|p| p[3] == 255), "{name} page {page}: output is opaque");
+            assert!(full.chunks(4).any(|p| p[..3] != [255, 255, 255]), "{name} page {page}: something was drawn");
         }
     }
-    assert!(max_diff(&full, &stitched) <= 1);
-    assert!(full.chunks(4).all(|p| p[3] == 255), "output is opaque");
-    assert!(full.chunks(4).any(|p| p[0] < 100), "text was drawn");
 }
 
 const MEDIA: &str = "/MediaBox [0 0 612 792]";
@@ -85,7 +88,7 @@ fn rotated_pages_render_where_the_transform_says() {
 
 #[test]
 fn guards_reject_bad_tiles_and_leave_paper() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let w = doc.worker();
     let bad = [
         tile(0, 0, 0.0, 0.0, 0.0, 16, 16),
@@ -110,7 +113,7 @@ fn guards_reject_bad_tiles_and_leave_paper() {
     let (rc, buf) = w.render(tile(0, RENDER_NIGHT, f64::NAN, 0.0, 0.0, 8, 8));
     assert_eq!(rc, ERR_ARGUMENT);
     assert!(buf.chunks(4).all(|p| p == [25, 25, 25, 255]), "night paper on error");
-    let (rc, buf) = w.render(tile(9, 0, 1.0, 0.0, 0.0, 8, 8));
+    let (rc, buf) = w.render(tile(14, 0, 1.0, 0.0, 0.0, 8, 8));
     assert_eq!(rc, ERR_PAGE_RANGE);
     assert!(buf.iter().all(|&b| b == 255));
     // A buffer shorter or longer than the tile.
@@ -145,7 +148,7 @@ fn no_hairline_at_fractional_scales_in_night_mode() {
 
 #[test]
 fn night_render_is_the_night_transform_of_the_day_render() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let w = doc.worker();
     let (_, _, mut day) = w.render_page(&doc, 0, 1.0, 0);
     let (_, _, night_buf) = w.render_page(&doc, 0, 1.0, RENDER_NIGHT);

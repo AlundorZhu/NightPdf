@@ -13,11 +13,11 @@ import Testing
 /// the Rust-backed document.
 @Suite(.timeLimit(.minutes(1)))
 struct HayroDocumentTests {
-    /// The sample: eight upright US Letter pages, cropped to the media box.
-    @Test func opensSample() throws {
-        let document = try HayroDocument(data: TestPDF.sample())
-        #expect(document.pageCount == 8)
-        #expect(document.pages.count == 8)
+    /// tracemonkey.pdf: fourteen upright US Letter pages, cropped to the media box.
+    @Test func opensTracemonkey() throws {
+        let document = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
+        #expect(document.pageCount == 14)
+        #expect(document.pages.count == 14)
         for geometry in document.pages {
             #expect(geometry.cropBox == CGRect(x: 0, y: 0, width: 612, height: 792))
             #expect(geometry.size == CGSize(width: 612, height: 792))
@@ -36,11 +36,9 @@ struct HayroDocumentTests {
 
     /// A file being written (LaTeX, an editor saving) must not replace the one on screen.
     @Test func truncatedFileIsNotOpenable() throws {
-        let data = try TestPDF.sample()
+        let data = try TestPDF.fetched("tracemonkey")
         #expect(HayroDocument.isOpenable(data))
-        withKnownIssue("the core opens the first half of sample.pdf: README, Known bugs") {
-            #expect(!HayroDocument.isOpenable(data.prefix(data.count / 2)))
-        }
+        #expect(!HayroDocument.isOpenable(data.prefix(data.count / 2)))
         #expect(!HayroDocument.isOpenable(data.prefix(1024)))
     }
 
@@ -60,21 +58,21 @@ struct HayroDocumentTests {
         #expect(nodes[5].destination == nil)
     }
 
-    @Test func sampleFirstPageLinks() throws {
-        let document = try HayroDocument(data: TestPDF.sample())
+    @Test func basicapiFirstPageLinks() throws {
+        let document = try HayroDocument(data: TestPDF.fetched("basicapi"))
         let links = document.links(onPage: 0)
-        #expect(links.count == 5)
+        #expect(links.count == 4)
         let goTos = links.compactMap { if case .goTo(let d) = $0.action { d } else { nil } }
         let urls = links.compactMap { if case .url(let u) = $0.action { u } else { nil } }
-        #expect(goTos.count == 5)
+        #expect(goTos.count == 4)
         #expect(urls.isEmpty)
-        #expect(goTos.first == PageDestination(pageIndex: 0, left: 0, top: 792))
+        #expect(goTos.first == PageDestination(pageIndex: 1, left: 0, top: CGFloat(Float(841.89))))
         let first = try #require(links.first)
-        #expect(abs(first.rect.minX - 72) < 0.1 && abs(first.rect.maxY - 681.31) < 0.1)
+        #expect(abs(first.rect.minX - 45.35) < 0.1 && abs(first.rect.maxY - 724.84) < 0.1)
         #expect(first.contains(CGPoint(x: first.rect.midX, y: first.rect.midY)))
         #expect(!first.contains(CGPoint(x: first.rect.maxX + 3, y: first.rect.midY)))
         #expect(first.contains(CGPoint(x: first.rect.maxX + 3, y: first.rect.midY), slop: 4))
-        #expect(document.links(onPage: 3).isEmpty)
+        #expect(document.links(onPage: 1).isEmpty)
         #expect(document.links(onPage: 99).isEmpty)
         #expect(document.links(onPage: 0) == links)
     }
@@ -86,7 +84,7 @@ struct HayroDocumentTests {
         weak var closed: HayroDocument?
         var firstID: UInt64 = 0
         do {
-            let first = try HayroDocument(data: TestPDF.sample())
+            let first = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
             firstID = first.id
             closed = first
             _ = try await first.text(onPage: 1)
@@ -105,7 +103,7 @@ struct HayroDocumentTests {
     }
 
     @Test func cancelledThumbnailIsNil() async throws {
-        let document = try HayroDocument(data: TestPDF.sample())
+        let document = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return await document.thumbnail(page: 0, fitting: CGSize(width: 100, height: 100), scale: 2, inverted: false)
@@ -114,7 +112,7 @@ struct HayroDocumentTests {
     }
 
     @Test func thumbnailFitsThePage() async throws {
-        let document = try HayroDocument(data: TestPDF.sample())
+        let document = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
         let image = try #require(await document.thumbnail(page: 0, fitting: CGSize(width: 100, height: 100),
                                                          scale: 2, inverted: false))
         // 612 x 792 fitted into 100 x 100 points: 77.27 x 100, at 2 pixels per point.
@@ -129,10 +127,10 @@ struct HayroDocumentTests {
     }
 }
 
-/// PDFs for the tests: the bundled sample, and small files written by hand.
+/// PDFs for the tests: the fetched ones, bundled, and small files written by hand.
 enum TestPDF {
-    static func sample() throws -> Data {
-        try Data(contentsOf: Bundle(for: BundleToken.self).url(forResource: "sample", withExtension: "pdf")!)
+    static func fetched(_ name: String) throws -> Data {
+        try Data(contentsOf: Bundle(for: BundleToken.self).url(forResource: name, withExtension: "pdf")!)
     }
 
     private final class BundleToken {}

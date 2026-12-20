@@ -23,8 +23,17 @@ pub fn assets() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Tests/Assets"))
 }
 
-pub fn sample() -> Vec<u8> {
-    std::fs::read(assets().join("sample.pdf")).expect("Tests/Assets/sample.pdf")
+pub fn fetched(name: &str) -> Vec<u8> {
+    let path = assets().join(format!("{name}.pdf"));
+    std::fs::read(&path).unwrap_or_else(|_| panic!("{}: run scripts/fetch-test-pdfs.sh", path.display()))
+}
+
+pub fn documents() -> Vec<(String, Vec<u8>)> {
+    let sums = std::fs::read_to_string(assets().join("SHA256SUMS")).expect("Tests/Assets/SHA256SUMS");
+    sums.lines()
+        .map(|line| line.rsplit(' ').next().unwrap().trim_end_matches(".pdf"))
+        .map(|name| (name.to_string(), fetched(name)))
+        .collect()
 }
 
 /// Bytes owned outside Rust, as Swift's mapped `Data` is.

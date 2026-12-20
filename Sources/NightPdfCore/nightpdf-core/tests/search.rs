@@ -6,7 +6,7 @@ mod support;
 
 use std::sync::Arc;
 
-use api_support::{block_on, open, sample};
+use api_support::{block_on, fetched, open};
 use nightpdf_core::api::{Document, Search, TextRange};
 use nightpdf_core::testing;
 use proptest::prelude::*;
@@ -215,10 +215,10 @@ fn page_texts_stay_within_budget() {
 /// again once search let go of it.
 #[test]
 fn snippets_are_made_for_results() {
-    let doc = open(sample()).unwrap();
-    let (page, range) = all(&doc, "mitigation")[0];
+    let doc = open(fetched("tracemonkey")).unwrap();
+    let (page, range) = all(&doc, "tracemonkey")[0];
     let snippet = block_on(doc.snippet(page, range, None)).unwrap();
-    assert_eq!(snippet.matched.to_lowercase(), "mitigation");
+    assert_eq!(snippet.matched.to_lowercase(), "tracemonkey");
     doc.drop_search_texts();
     assert_eq!(block_on(doc.snippet(page, range, None)).unwrap(), snippet);
 }

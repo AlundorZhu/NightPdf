@@ -55,9 +55,9 @@ its sources.
 
 ## Tests
 
-- Test PDFs are not in git: `scripts/fetch-test-pdfs.sh` downloads them once,
-  checked against a pinned SHA-256.
-- `sample.pdf` is `PDFBOX-5762-722238.pdf` from Apache PDFBox's test files (Apache License 2.0).
+- Test PDFs are not in git: `scripts/fetch-test-pdfs.sh` downloads them from mozilla/pdf.js's
+  `test/pdfs` at the commit it pins (Apache License 2.0). `Tests/Assets/SHA256SUMS` lists them,
+  and the script checks each against it on every run.
 - Unit tests: the `UnitTests` test plan, on iOS and macOS.
 - Rust tests: `cd Sources/NightPdfCore && cargo test --profile xcode-debug`.
 - Memory budgets: `scripts/run-memory-tests.sh mac`, against a Release build.
@@ -71,7 +71,15 @@ and the test PDFs there. The memory tests run locally only.
 ## Known bugs
 
 - A file cut off part-way can still open with the pages the core finds in it, so a reload
-  can show a half-written file (`truncatedFileIsNotOpenable`, half of sample.pdf).
+  can show a half-written file (the first half, and even the first 1 KB, of rotation.pdf,
+  annotation-highlight.pdf and xobject-image.pdf).
+- A highlight annotation that has its own appearance stream is drawn opaque and hides the text
+  under it: the stream's `/BM /Multiply` is not applied against the page (annotation-highlight.pdf).
+- On a two-column page a selection that starts in the gap between two lines can jump to the other
+  column: `hit` with `nearest` prefers any glyph whose height spans the point, however far away it
+  is horizontally (`src/text.rs`, seen on tracemonkey.pdf).
+- On iPad, a long press to select a word jumps the PDF to the left side of the screen. Not
+  reproduced in a test yet; it probably needs a UI test.
 
 ## License
 

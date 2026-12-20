@@ -26,7 +26,7 @@ struct DocumentViewTests {
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
             window.rootViewController = controller
-            self.document = try document ?? HayroDocument(data: TestPDF.sample())
+            self.document = try document ?? HayroDocument(data: TestPDF.fetched("tracemonkey"))
             view = DocumentView(frame: .zero)
             view.document = self.document
             view.layoutMode = mode
@@ -218,16 +218,16 @@ struct DocumentViewTests {
     // MARK: - Links and taps
 
     @Test func tapsFollowLinksOrReachTheReader() async throws {
-        let host = try Host()
+        let host = try Host(document: HayroDocument(data: TestPDF.fetched("basicapi")))
         let view = host.view
         var jumps: [(PageDestination, PageDestination)] = []
         var backgroundTaps = 0
         view.onJump = { from, to, _ in jumps.append((from, to)) }
         view.onBackgroundTap = { backgroundTaps += 1 }
 
-        // "5.2 Unavoidable Adverse Impacts" in the table of contents on page 1.
+        // "Chapter 1" in the table of contents on page 1.
         let text = try await host.document.text(onPage: 0)
-        let range = text.string.range(of: "Adverse")
+        let range = text.string.range(of: "Chapter")
         #expect(range.location != NSNotFound)
         let quad = try #require(text.quads(for: range).first)
         let point = try host.viewPoint(CGPoint(x: quad.bounds.midX, y: quad.bounds.midY), page: 0)
@@ -236,18 +236,18 @@ struct DocumentViewTests {
             Issue.record("not an internal link: \(link.action)")
             return
         }
-        #expect(target.pageIndex == 5)
+        #expect(target.pageIndex == 1)
 
         // Beside the text, in the page's right margin: no link.
-        let margin = try host.viewPoint(CGPoint(x: 600, y: 400), page: 0)
+        let margin = try host.viewPoint(CGPoint(x: 580, y: 400), page: 0)
         #expect(view.link(at: margin) == nil)
         view.handleTap(at: margin)
         #expect(backgroundTaps == 1 && jumps.isEmpty)
 
         view.handleTap(at: point)
         #expect(backgroundTaps == 1, "a link tap is not a tap on the page")
-        #expect(jumps.count == 1 && jumps.first?.0.pageIndex == 0 && jumps.first?.1.pageIndex == 5)
-        #expect(view.currentPageIndex == 5)
+        #expect(jumps.count == 1 && jumps.first?.0.pageIndex == 0 && jumps.first?.1.pageIndex == 1)
+        #expect(view.currentPageIndex == 1)
     }
 
     // MARK: - Keys
@@ -328,21 +328,21 @@ struct DocumentViewTests {
     // MARK: - Accessibility
 
     @Test func pagesAndLinksAreAccessibilityElementsWithLiveFrames() async throws {
-        let host = try Host()
+        let host = try Host(document: HayroDocument(data: TestPDF.fetched("basicapi")))
         let view = host.view
         _ = try await host.document.text(onPage: 0)
         let elements = try #require(view.accessibilityElements as? [UIAccessibilityElement])
         let page = try #require(elements.first { $0.accessibilityIdentifier == "page.1" })
         #expect(page.accessibilityLabel == "Page 1")
-        #expect(page.accessibilityValue?.contains("Contents") == true)
+        #expect(page.accessibilityValue?.contains("Content") == true)
         #expect(elements.contains { $0.accessibilityIdentifier == "page.2" })
         let links = elements.filter { $0.accessibilityIdentifier?.hasPrefix("link.1.") == true }
         #expect(links.count == host.document.links(onPage: 0).count)
-        #expect(links.contains { $0.accessibilityLabel?.contains("Adverse") == true && $0.accessibilityTraits.contains(.link) })
+        #expect(links.contains { $0.accessibilityLabel?.contains("Chapter") == true && $0.accessibilityTraits.contains(.link) })
 
         // Frames follow the page as it scrolls, without a rebuild.
         let before = page.accessibilityFrame
-        #expect(abs(before.width - 612 * view.zoom) < 0.5)
+        #expect(abs(before.width - 595.28 * view.zoom) < 0.5)
         view.ios.scrollView.contentOffset.y += 100
         #expect(abs(page.accessibilityFrame.minY - (before.minY - 100)) < 0.5)
     }

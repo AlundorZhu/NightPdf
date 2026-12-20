@@ -16,7 +16,7 @@ struct ReaderModelTests {
     private static let fileURL = URL(fileURLWithPath: "/NightPdfTests/reader.pdf")
 
     private static func model(_ data: Data? = nil) throws -> ReaderModel {
-        ReaderModel(data: try data ?? TestPDF.sample(), fileURL: fileURL)
+        ReaderModel(data: try data ?? TestPDF.fetched("tracemonkey"), fileURL: fileURL)
     }
 
     @Test func historyKeepsCrossPageJumpsOnly() async throws {
@@ -46,8 +46,8 @@ struct ReaderModelTests {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model()
             for index in 0..<60 {
-                model.didJump(from: PageDestination(pageIndex: index % 8, top: CGFloat(index)),
-                              to: PageDestination(pageIndex: (index + 1) % 8))
+                model.didJump(from: PageDestination(pageIndex: index % 14, top: CGFloat(index)),
+                              to: PageDestination(pageIndex: (index + 1) % 14))
             }
             #expect(model.returnStack.count == ReaderModel.returnStackLimit)
             #expect(model.returnStack.first?.top == 10, "the oldest are dropped")
@@ -101,7 +101,7 @@ struct ReaderModelTests {
             let key = Self.fileURL.path(percentEncoded: false)
             ReadingPositions.save(.init(pageIndex: 40, point: CGPoint(x: 1, y: 2)), for: key)
             let model = try Self.model()
-            #expect(model.currentPageIndex == 7)
+            #expect(model.currentPageIndex == 13)
             model.attach(DocumentView(frame: .zero), layout: .continuous)
             #expect(model.isRestoring)
         }
@@ -148,7 +148,7 @@ struct ReaderModelTests {
             let real = folder.appending(path: "real"), link = folder.appending(path: "link")
             try files.createDirectory(at: real, withIntermediateDirectories: true)
             try files.createSymbolicLink(at: link, withDestinationURL: real)
-            let data = try TestPDF.sample()
+            let data = try TestPDF.fetched("tracemonkey")
             try data.write(to: real.appending(path: "paper.pdf"))
 
             let throughLink = ReaderModel(data: data, fileURL: link.appending(path: "paper.pdf"))
@@ -191,7 +191,7 @@ struct ReaderModelTests {
             oldSearch.query = "the"
             oldSearch.submit()
             #expect(oldSearch.isFinding)
-            let reloaded = old.reopened(with: try TestPDF.sample(), document: try HayroDocument(data: TestPDF.sample()), fileURL: Self.fileURL)
+            let reloaded = old.reopened(with: try TestPDF.fetched("tracemonkey"), document: try HayroDocument(data: TestPDF.fetched("tracemonkey")), fileURL: Self.fileURL)
             #expect(!oldSearch.isFinding && old.document == nil)
             #expect(reloaded.currentPageIndex == 3)
             reloaded.close()
@@ -203,7 +203,7 @@ struct ReaderModelTests {
     /// was, at the zoom they chose; at the fit it stays at the fit.
     @Test func aReloadReopensAtTheSameSpotAndZoom() async throws {
         try await ReadingPositionsTests.withTestDefaults {
-            let data = try TestPDF.sample()
+            let data = try TestPDF.fetched("tracemonkey")
             typealias Harness = MacDocumentViewTests.Harness
             let first = ReaderModel(data: data, fileURL: Self.fileURL)
             let firstHarness = try Harness(data) { first.attach($0, layout: .continuous) }
@@ -242,7 +242,7 @@ struct ReaderModelTests {
 
     /// What tells a reload from DocumentGroup handing over the same contents.
     @Test func contentsFingerprint() throws {
-        let data = try TestPDF.sample()
+        let data = try TestPDF.fetched("tracemonkey")
         #expect(ContentsFingerprint(data) == ContentsFingerprint(Data(data)))
         var tail = data
         tail[tail.count - 3] ^= 0x01
