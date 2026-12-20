@@ -118,19 +118,3 @@ fn open_and_outline_of_a_book_with_20000_named_destinations() {
     eprintln!("open + outline, {} KB, 20 000 names, 2 000 items: median {m:?}", bytes.len() >> 10);
     assert!(m <= Duration::from_millis(15), "median {m:?}");
 }
-
-#[test]
-fn open_large_pdf() {
-    let bytes = std::fs::read(assets().join("large.pdf")).expect("Tests/Assets/large.pdf");
-    let mut times = Vec::new();
-    for _ in 0..5 {
-        let copy = bytes.clone();
-        let start = Instant::now();
-        let doc = open(copy).unwrap();
-        times.push(start.elapsed());
-        assert_eq!(doc.page_count(), 1500);
-    }
-    let m = median(times);
-    eprintln!("open large.pdf: median {m:?}");
-    assert!(m <= Duration::from_millis(5), "median {m:?}");
-}

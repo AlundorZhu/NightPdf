@@ -90,13 +90,11 @@ struct MacDocumentViewTests {
             view.mac.contentView.keyDown(with: event)
         }
 
-        /// The sample's page 1 text, loaded.
+        /// A page's text, loaded.
         func text(onPage page: Int) async throws -> PageText {
             try await #require(view.document).text(onPage: page)
         }
     }
-
-    static func sample() throws -> Data { try TestPDF.sample() }
 
     /// 200 x 100 points: a black square at the top left, a gray one at the top right.
     static let markers = TestPDF.make(
@@ -110,7 +108,7 @@ struct MacDocumentViewTests {
     // MARK: - Fit, layers, refit, restore
 
     @Test func firstLayoutFitsTheWidthAndShowsTheFirstPage() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         let viewport = try harness.viewport
         let fit = try #require(viewport.fit)
@@ -161,7 +159,7 @@ struct MacDocumentViewTests {
     }
 
     @Test func resizingRefitsAndKeepsTheReadingSpot() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         view.go(to: PageDestination(pageIndex: 3, left: 72, top: 500), addsToHistory: false)
         let before = try #require(view.readingDestination)
@@ -174,7 +172,7 @@ struct MacDocumentViewTests {
     }
 
     @Test func aChosenZoomIsKeptOnResize() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         let fit = view.zoom
         view.zoomIn()
@@ -221,7 +219,7 @@ struct MacDocumentViewTests {
     @Test func jumpsAndRestoresBeforeTheFirstLayoutWait() throws {
         var finished = false
         let destination = PageDestination(pageIndex: 5, left: 72, top: 400)
-        let harness = try Harness(Self.sample()) { view in
+        let harness = try Harness(TestPDF.fetched("tracemonkey")) { view in
             view.restore(to: destination, zoom: 1.5) { finished = true }
             #expect(!finished)
         }
@@ -233,7 +231,7 @@ struct MacDocumentViewTests {
         #expect(shown.pageIndex == 5 && Self.close(shown.top ?? 0, 400, 0.5), "\(shown)")
         #expect(view.currentPageIndex == 5)
 
-        let jumped = try Harness(Self.sample()) { view in
+        let jumped = try Harness(TestPDF.fetched("tracemonkey")) { view in
             view.go(to: PageDestination(pageIndex: 7), addsToHistory: false)
         }
         #expect(jumped.view.currentPageIndex == 7)
@@ -243,7 +241,7 @@ struct MacDocumentViewTests {
     /// spot is put back on the reading line below it.
     @Test func restoreSurvivesALaterTopInset() throws {
         let destination = PageDestination(pageIndex: 2, left: 72, top: 600)
-        let harness = try Harness(Self.sample()) { view in
+        let harness = try Harness(TestPDF.fetched("tracemonkey")) { view in
             view.restore(to: destination, zoom: nil) {}
         }
         let view = harness.view
@@ -270,7 +268,7 @@ struct MacDocumentViewTests {
     // MARK: - Render base
 
     @Test func backingScaleChangeReplacesTiles() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         let fit = try harness.fit()
         let layer = try #require(view.livePageLayers[0])
@@ -293,13 +291,13 @@ struct MacDocumentViewTests {
         window.isReleasedWhenClosed = false
         window.colorSpace = .displayP3
         let view = DocumentView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
-        view.document = try HayroDocument(data: Self.sample())
+        view.document = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
         window.contentView = view
         #expect(window.colorSpace == .sRGB)
     }
 
     @Test func smartMagnifyTogglesBetweenFitAndTwiceIt() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         let fit = view.zoom
         let point = try harness.windowPoint(page: 0, CGPoint(x: 300, y: 600))
@@ -315,7 +313,7 @@ struct MacDocumentViewTests {
     }
 
     @Test func equalsKeyZoomsIn() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         let fit = view.zoom
         let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
@@ -329,7 +327,7 @@ struct MacDocumentViewTests {
     // MARK: - Keys and the horizontal layout
 
     @Test func keysScrollByLinesAndScreens() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         let zoom = view.zoom
         let clip = view.mac.clipView
@@ -345,13 +343,13 @@ struct MacDocumentViewTests {
         try harness.key(49, 0x20, flags: .shift)
         #expect(Self.close(clip.bounds.minY - afterPage, 40 / zoom, 0.01), "shift-space: back")
         try harness.key(119, NSEndFunctionKey)
-        #expect(view.currentPageIndex == 8)
+        #expect(view.currentPageIndex == 13)
         try harness.key(115, NSHomeFunctionKey)
         #expect(view.currentPageIndex == 0 && Self.close(clip.bounds.minY, start, 0.01))
     }
 
     @Test func horizontalLayoutScrollsAlongTheRow() throws {
-        let harness = try Harness(Self.sample(), layout: .horizontal)
+        let harness = try Harness(TestPDF.fetched("tracemonkey"), layout: .horizontal)
         let view = harness.view
         let viewport = try harness.viewport
         let fit = try #require(viewport.fit)
@@ -374,7 +372,7 @@ struct MacDocumentViewTests {
             #expect(wheel < 0 ? x > before : x < before, "moved along by \(wheel) × \(count): \(before) → \(x)")
             #expect(Self.close(clip.bounds.minY, top, 0.01), "not up or down")
             if count > 1 {
-                #expect(view.currentPageIndex == (wheel < 0 ? 8 : 0), "at the end: page \(view.currentPageIndex + 1)")
+                #expect(view.currentPageIndex == (wheel < 0 ? 13 : 0), "at the end: page \(view.currentPageIndex + 1)")
             }
         }
         #expect(Self.close(clip.bounds.minX, -viewport.insets.left / fit, 0.01), "the padding's start")
@@ -385,7 +383,7 @@ struct MacDocumentViewTests {
         let width = try harness.viewport.unobscured.width
         #expect(Self.close(clip.bounds.minX - start, width - 40 / fit, 0.01), "page down: a screen less a line")
         try harness.key(119, NSEndFunctionKey)
-        #expect(view.currentPageIndex == 8)
+        #expect(view.currentPageIndex == 13)
         try harness.key(115, NSHomeFunctionKey)
         #expect(view.currentPageIndex == 0 && Self.close(clip.bounds.minX, start, 0.01))
         try harness.key(124, NSRightArrowFunctionKey)
@@ -404,15 +402,15 @@ struct MacDocumentViewTests {
 
     // MARK: - Mouse: links and selection
 
-    /// The link to section 3 in the sample's table of contents.
+    /// The link to Chapter 1 in basicapi.pdf's table of contents.
     func figuresLink(_ view: DocumentView) async throws -> PageLink {
         let document = try #require(view.document)
         let text = try await document.text(onPage: 0)
-        return try #require(document.links(onPage: 0).first { DocumentView.label(of: $0, text: text).contains("Figures") })
+        return try #require(document.links(onPage: 0).first { DocumentView.label(of: $0, text: text).contains("Chapter") })
     }
 
     @Test func clickingALinkFollowsItWithHistory() async throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("basicapi"))
         let view = harness.view
         let link = try await figuresLink(view)
         guard case .goTo(let target) = link.action else { Issue.record("not an internal link"); return }
@@ -454,7 +452,7 @@ struct MacDocumentViewTests {
     }
 
     @Test func dragSelectsAndCopyWritesTheText() async throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         view.go(toPage: 1, addsToHistory: false)
         let text = try await harness.text(onPage: 1)
@@ -462,10 +460,10 @@ struct MacDocumentViewTests {
         defer { pasteboard.releaseGlobally() }
         view.mac.pasteboard = pasteboard
 
-        try harness.drag(from: harness.windowPoint(page: 1, CGPoint(x: 150, y: 700)),
-                         to: harness.windowPoint(page: 1, CGPoint(x: 300, y: 660)))
-        let start = try #require(text.offset(at: CGPoint(x: 150, y: 700), nearest: true))
-        let end = try #require(text.offset(at: CGPoint(x: 300, y: 660), nearest: true))
+        try harness.drag(from: harness.windowPoint(page: 1, CGPoint(x: 120, y: 624)),
+                         to: harness.windowPoint(page: 1, CGPoint(x: 200, y: 604)))
+        let start = try #require(text.offset(at: CGPoint(x: 120, y: 624), nearest: true))
+        let end = try #require(text.offset(at: CGPoint(x: 200, y: 604), nearest: true))
         let expected = text.string.substring(with: NSRange(location: start, length: end - start))
         #expect(view.selectedText == expected)
         #expect(view.livePageLayers[1]?.selection.path != nil, "drawn")
@@ -487,34 +485,34 @@ struct MacDocumentViewTests {
     }
 
     @Test func doubleAndTripleClicksSelectWordsAndLines() async throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         view.go(toPage: 1, addsToHistory: false)
         let text = try await harness.text(onPage: 1)
-        let lorem = text.string.range(of: "Lorem")
+        let lorem = text.string.range(of: "Nested")
         let quad = try #require(text.quads(for: lorem).first)
         // Right half of the word's last letter: still the word.
         let point = try harness.windowPoint(page: 1, CGPoint(x: quad.bounds.maxX - 1, y: quad.bounds.midY))
         try harness.click(point, clicks: 2)
-        #expect(view.selectedText == "Lorem")
+        #expect(view.selectedText == "Nested")
         try harness.click(point, clicks: 3)
         let line = try #require(view.selectedText)
-        #expect(line.hasPrefix("Lorem ipsum dolor sit amet") && line.hasSuffix("placerat"))
+        #expect(line.hasPrefix("Nested loops") && line.hasSuffix("VMs. In"))
         // Shift-click extends.
-        try harness.click(try harness.windowPoint(page: 1, CGPoint(x: 150, y: 700)), clicks: 2)
-        try harness.click(try harness.windowPoint(page: 1, CGPoint(x: 300, y: 660)), flags: .shift)
-        #expect(view.selectedText?.contains("consectetuer adipiscing elit") == true)
+        try harness.click(try harness.windowPoint(page: 1, CGPoint(x: 120, y: 624)), clicks: 2)
+        try harness.click(try harness.windowPoint(page: 1, CGPoint(x: 200, y: 604)), flags: .shift)
+        #expect(view.selectedText?.contains("inner loops would become hot first") == true)
     }
 
     @Test func selectAllCopiesEveryPage() async throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         let pasteboard = NSPasteboard(name: .init("NightPdfTests.\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
         view.mac.pasteboard = pasteboard
         view.mac.contentView.selectAll(nil)
         view.mac.contentView.copy(nil)
-        let last = try await harness.text(onPage: 8)
+        let last = try await harness.text(onPage: 13)
         for _ in 0..<100 where pasteboard.string(forType: .string) == nil {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -545,14 +543,14 @@ struct MacDocumentViewTests {
     }
 
     @Test func contextMenuOffersCopyLookUpAndZoom() async throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view
         view.go(toPage: 1, addsToHistory: false)
         let text = try await harness.text(onPage: 1)
-        let quad = try #require(text.quads(for: text.string.range(of: "Lorem")).first)
+        let quad = try #require(text.quads(for: text.string.range(of: "Nested")).first)
         let point = try harness.windowPoint(page: 1, CGPoint(x: quad.bounds.midX, y: quad.bounds.midY))
         let menu = try #require(view.mac.contentView.menu(for: try harness.mouse(.rightMouseDown, at: point)))
-        #expect(menu.items.map(\.title) == ["Copy", "Look Up “Lorem”", "", "Zoom In", "Zoom Out", "Actual Size", "Zoom to Fit"])
+        #expect(menu.items.map(\.title) == ["Copy", "Look Up “Nested”", "", "Zoom In", "Zoom Out", "Actual Size", "Zoom to Fit"])
     }
 
     // MARK: - Scrollers and colors
@@ -562,7 +560,7 @@ struct MacDocumentViewTests {
     /// it comes back. The horizontal layout's row that fits the height has no
     /// vertical one.
     @Test func scrollersOnlyWhereThereIsSomewhereToScroll() throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("tracemonkey"))
         let view = harness.view, scrollView = view.mac.scrollView
         for width in stride(from: 560, through: 1200, by: 20) {
             harness.resize(CGSize(width: width, height: 700))
@@ -577,7 +575,7 @@ struct MacDocumentViewTests {
         view.zoomToFit()
         #expect(!scrollView.hasHorizontalScroller)
 
-        let row = try Harness(Self.sample(), layout: .horizontal)
+        let row = try Harness(TestPDF.fetched("tracemonkey"), layout: .horizontal)
         let rowScrollView = row.view.mac.scrollView
         #expect(!rowScrollView.hasVerticalScroller && rowScrollView.hasHorizontalScroller)
         row.view.zoomIn()
@@ -629,7 +627,7 @@ struct MacDocumentViewTests {
     // MARK: - Accessibility
 
     @Test func pagesAndLinksAreAccessibilityElements() async throws {
-        let harness = try Harness(Self.sample())
+        let harness = try Harness(TestPDF.fetched("basicapi"))
         let view = harness.view
         let content = view.mac.contentView
         #expect(content.accessibilityIdentifier() == "document" && content.accessibilityLabel() == "Document")
@@ -643,8 +641,8 @@ struct MacDocumentViewTests {
         let pageText = try await harness.text(onPage: 0)
         #expect((page1.accessibilityValue() as? String) == pageText.string as String)
         #expect(elements.contains { $0.accessibilityIdentifier() == "page.2" })
-        #expect(!elements.contains { $0.accessibilityIdentifier() == "page.4" })
-        let figures = try #require(elements.first { $0.accessibilityLabel()?.contains("Figures") == true })
+        #expect(!elements.contains { $0.accessibilityIdentifier() == "page.3" })
+        let figures = try #require(elements.first { $0.accessibilityLabel()?.contains("Chapter") == true })
         #expect(figures.accessibilityRole() == .link && figures.accessibilityIdentifier()?.hasPrefix("link.1.") == true)
 
         // Frames follow scrolling, without a rebuild.
@@ -704,7 +702,7 @@ struct MacDocumentViewTests {
         let parts = name.split(separator: "-")
         let dark = parts[1] == "dark"
         let darkSystem = parts.count > 2 ? parts[2] == "darkSystem" : dark
-        let harness = try Harness(Self.sample(), size: CGSize(width: 820, height: 840)) { view in
+        let harness = try Harness(TestPDF.fetched("tracemonkey"), size: CGSize(width: 820, height: 840)) { view in
             view.invertsPages = dark
         }
         harness.window.appearance = NSAppearance(named: darkSystem ? .darkAqua : .aqua)
@@ -715,8 +713,8 @@ struct MacDocumentViewTests {
         if name.hasPrefix("selection") {
             view.go(toPage: 1, addsToHistory: false)
             _ = try await harness.text(onPage: 1)
-            try harness.drag(from: harness.windowPoint(page: 1, CGPoint(x: 150, y: 700)),
-                             to: harness.windowPoint(page: 1, CGPoint(x: 300, y: 660)))
+            try harness.drag(from: harness.windowPoint(page: 1, CGPoint(x: 120, y: 624)),
+                             to: harness.windowPoint(page: 1, CGPoint(x: 200, y: 604)))
             #expect(view.selectedText?.isEmpty == false)
         }
         let page = view.currentPageIndex
@@ -737,7 +735,7 @@ struct MacDocumentViewTests {
         }
         guard name.hasPrefix("selection") else { return }
         let text = try await harness.text(onPage: 1)
-        let quad = try #require(text.quads(for: text.string.range(of: "adipiscing vitae")).first)
+        let quad = try #require(text.quads(for: text.string.range(of: "inner loops")).first)
         let origin = try harness.viewport.documentPoint(CGPoint(x: quad.bounds.minX, y: quad.bounds.maxY), page: 1)
         let end = try harness.viewport.documentPoint(CGPoint(x: quad.bounds.maxX, y: quad.bounds.minY), page: 1)
         let a = view.mac.contentView.convert(origin, to: view), b = view.mac.contentView.convert(end, to: view)

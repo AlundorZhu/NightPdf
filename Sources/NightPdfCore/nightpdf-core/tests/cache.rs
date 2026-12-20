@@ -27,7 +27,7 @@ fn peak_rss() -> u64 {
 
 #[test]
 fn many_scales_do_not_grow_the_glyph_cache_without_bound() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     // Unbounded, one cache over these 400 scales peaked at 868 MB. Plain (iOS) and
     // emboldened (Mac) glyphs, one worker each, as in the apps.
     for flags in [0, RENDER_EMBOLDEN] {
@@ -44,7 +44,7 @@ fn many_scales_do_not_grow_the_glyph_cache_without_bound() {
 
 #[test]
 fn trimming_frees_the_old_parse() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let w = doc.worker();
     assert_eq!(w.render(tile(0, 0, 1.0, 0.0, 0.0, 64, 64)).0, OK);
     let old = testing::current_pdf(&doc.0);

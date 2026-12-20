@@ -5,37 +5,26 @@ use nightpdf_core::*;
 use support::pdf::PdfBuilder;
 use support::*;
 
-/// sample.pdf's links: page, rect, then either (target page, x, y) or a URL.
-const SAMPLE_LINKS: [(u32, [f32; 4], Result<(i32, f32, f32), &str>); 16] = [
-    (0, [71.00, 538.75, 158.53, 548.32], Ok((1, 72.000, 720.000))),
-    (0, [87.37, 523.08, 171.30, 534.77], Ok((1, 72.000, 301.474))),
-    (0, [87.37, 511.66, 166.57, 521.10], Ok((2, 72.000, 393.572))),
-    (0, [71.00, 487.20, 132.46, 496.76], Ok((3, 72.000, 582.087))),
-    (0, [87.37, 473.65, 147.69, 483.22], Ok((4, 72.000, 637.458))),
-    (0, [71.00, 447.07, 129.85, 458.76], Ok((5, 72.000, 720.000))),
-    (0, [71.00, 424.73, 149.37, 434.30], Ok((6, 72.000, 514.341))),
-    (0, [212.93, 409.06, 220.38, 420.75], Ok((5, 72.000, 720.000))),
-    (0, [261.68, 409.06, 269.13, 420.75], Ok((5, 220.530, 605.499))),
-    (0, [431.78, 409.06, 439.23, 420.75], Ok((6, 72.000, 514.341))),
-    (0, [485.65, 409.06, 541.00, 420.75], Err("https://www.apple.com")),
-    (0, [71.00, 397.63, 90.88, 407.20], Err("https://www.apple.com")),
-    (1, [534.27, 315.74, 541.00, 328.95], Ok((1, 88.588, 84.117))),
-    (1, [240.73, 68.88, 247.33, 81.83], Ok((6, 72.000, 514.341))),
-    (6, [144.88, 471.06, 205.69, 482.75], Ok((1, 72.000, 720.000))),
-    (6, [308.41, 471.06, 315.86, 482.75], Ok((5, 220.530, 605.499))),
+/// basicapi.pdf's links: page, rect, then either (target page, x, y) or a URL.
+const BASICAPI_LINKS: [(u32, [f32; 4], Result<(i32, f32, f32), &str>); 5] = [
+    (0, [45.35, 710.87, 115.89, 724.84], Ok((1, 0.000, 841.890))),
+    (0, [117.92, 711.52, 549.92, 724.18], Ok((1, 0.000, 841.890))),
+    (0, [60.62, 697.08, 141.95, 709.88], Ok((2, 0.000, 841.890))),
+    (0, [146.72, 696.52, 549.92, 709.18], Ok((2, 0.000, 841.890))),
+    (2, [2.83, 1.00, 19.00, 2.16], Err("http://www.tcpdf.org")),
 ];
 
 #[test]
-fn sample_links_and_their_destinations() {
-    let doc = open(sample()).unwrap();
+fn basicapi_links_and_their_destinations() {
+    let doc = open(fetched("basicapi")).unwrap();
     let mut all = Vec::new();
     for page in 0..doc.page_count() {
         for l in doc.links(page) {
             all.push((page, l));
         }
     }
-    assert_eq!(all.len(), SAMPLE_LINKS.len());
-    for ((page, l), (want_page, rect, target)) in all.iter().zip(SAMPLE_LINKS) {
+    assert_eq!(all.len(), BASICAPI_LINKS.len());
+    for ((page, l), (want_page, rect, target)) in all.iter().zip(BASICAPI_LINKS) {
         assert_eq!(*page, want_page);
         let r = l.link.rect;
         for (got, want) in [r.x0, r.y0, r.x1, r.y1].iter().zip(rect) {
@@ -60,16 +49,12 @@ fn sample_links_and_their_destinations() {
 }
 
 #[test]
-fn sample_outline_titles_nesting_and_destinations() {
-    let doc = open(sample()).unwrap();
+fn basicapi_outline_titles_nesting_and_destinations() {
+    let doc = open(fetched("basicapi")).unwrap();
     let expected = [
-        (0, "Introduction", true, 1, 72.000, 720.000),
-        (1, "Background", false, 1, 72.000, 301.474),
-        (1, "Motivation", false, 2, 72.000, 393.572),
-        (0, "Method", true, 3, 72.000, 582.087),
-        (1, "Details", false, 4, 72.000, 637.458),
-        (0, "Figures", false, 5, 72.000, 720.000),
-        (0, "Conclusion", false, 6, 72.000, 514.341),
+        (0, "INDEX", false, 0, 0.000, 841.890),
+        (0, "Chapter 1", false, 1, 0.000, 841.890),
+        (1, "Paragraph 1.1", false, 2, 0.000, 841.890),
     ];
     let outline = doc.outline();
     assert_eq!(outline.len(), expected.len());
@@ -84,9 +69,9 @@ fn sample_outline_titles_nesting_and_destinations() {
 
 #[test]
 fn pages_without_links_and_bad_arguments() {
-    let doc = open(sample()).unwrap();
-    assert!(doc.links(3).is_empty());
-    assert_eq!(doc.0.links(3), Ok(Vec::new()));
+    let doc = open(fetched("basicapi")).unwrap();
+    assert!(doc.links(1).is_empty());
+    assert_eq!(doc.0.links(1), Ok(Vec::new()));
     assert!(doc.links(9).is_empty());
     assert_eq!(doc.0.links(9), Err(CoreError::PageRange));
     assert_eq!(doc.0.links(u32::MAX), Err(CoreError::PageRange));

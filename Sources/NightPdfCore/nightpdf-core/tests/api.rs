@@ -13,27 +13,19 @@ use nightpdf_core::pool::{Lane, pool};
 use nightpdf_core::testing;
 use support::pdf::{PageSpec, PdfBuilder, simple, text_content};
 
-/// sample.pdf's page 0 links: rect, then (target page, left, top) or a URL.
-const SAMPLE_PAGE0_LINKS: [([f64; 4], Result<(u32, f64, f64), &str>); 12] = [
-    ([71.00, 538.75, 158.53, 548.32], Ok((1, 72.000, 720.000))),
-    ([87.37, 523.08, 171.30, 534.77], Ok((1, 72.000, 301.474))),
-    ([87.37, 511.66, 166.57, 521.10], Ok((2, 72.000, 393.572))),
-    ([71.00, 487.20, 132.46, 496.76], Ok((3, 72.000, 582.087))),
-    ([87.37, 473.65, 147.69, 483.22], Ok((4, 72.000, 637.458))),
-    ([71.00, 447.07, 129.85, 458.76], Ok((5, 72.000, 720.000))),
-    ([71.00, 424.73, 149.37, 434.30], Ok((6, 72.000, 514.341))),
-    ([212.93, 409.06, 220.38, 420.75], Ok((5, 72.000, 720.000))),
-    ([261.68, 409.06, 269.13, 420.75], Ok((5, 220.530, 605.499))),
-    ([431.78, 409.06, 439.23, 420.75], Ok((6, 72.000, 514.341))),
-    ([485.65, 409.06, 541.00, 420.75], Err("https://www.apple.com")),
-    ([71.00, 397.63, 90.88, 407.20], Err("https://www.apple.com")),
+/// basicapi.pdf's links: page, rect, then (target page, left, top) or a URL.
+const BASICAPI_LINKS: [(u32, [f64; 4], Result<(u32, f64, f64), &str>); 5] = [
+    (0, [45.35, 710.87, 115.89, 724.84], Ok((1, 0.000, 841.890))),
+    (0, [117.92, 711.52, 549.92, 724.18], Ok((1, 0.000, 841.890))),
+    (0, [60.62, 697.08, 141.95, 709.88], Ok((2, 0.000, 841.890))),
+    (0, [146.72, 696.52, 549.92, 709.18], Ok((2, 0.000, 841.890))),
+    (2, [2.83, 1.00, 19.00, 2.16], Err("http://www.tcpdf.org")),
 ];
 
 #[test]
 fn open_reports_each_failure() {
     assert_eq!(open(b"not a pdf at all".to_vec()).err(), Some(CoreError::Invalid));
     assert_eq!(open(Vec::new()).err(), Some(CoreError::Invalid));
-    assert_eq!(open(fixture("enc-user-aes128.pdf")).err(), Some(CoreError::Invalid));
     let mut b = PdfBuilder::new();
     let catalog = b.reserve();
     let tree = b.add("<< /Type /Pages /Kids [] /Count 0 >>");
@@ -43,7 +35,7 @@ fn open_reports_each_failure() {
 
 #[test]
 fn every_failed_open_releases_the_bytes() {
-    for bytes in [b"not a pdf at all".to_vec(), Vec::new(), fixture("enc-user-aes128.pdf")] {
+    for bytes in [b"not a pdf at all".to_vec(), Vec::new()] {
         let (doc, released) = open_tracked(bytes);
         assert!(doc.is_err());
         assert!(released.load(Ordering::SeqCst));
@@ -71,10 +63,10 @@ fn pages_carry_the_crop_box_in_full_precision_and_the_rotation() {
 
 #[test]
 fn links_arrive_resolved() {
-    let doc = open(sample()).unwrap();
-    let links = doc.links(0).unwrap();
-    assert_eq!(links.len(), SAMPLE_PAGE0_LINKS.len());
-    for (link, (rect, target)) in links.iter().zip(SAMPLE_PAGE0_LINKS) {
+    let doc = open(fetched("basicapi")).unwrap();
+    let links: Vec<Link> = (0..doc.page_count()).flat_map(|page| doc.links(page).unwrap()).collect();
+    assert_eq!(links.len(), BASICAPI_LINKS.len());
+    for (link, (_, rect, target)) in links.iter().zip(BASICAPI_LINKS) {
         let r = link.rect;
         for (got, want) in [r.x0, r.y0, r.x1, r.y1].into_iter().zip(rect) {
             assert!((got - want).abs() <= 0.1, "{link:?} vs {rect:?}");
@@ -90,7 +82,7 @@ fn links_arrive_resolved() {
             (want, got) => panic!("{got:?}, expected {want:?}"),
         }
     }
-    assert!(doc.links(3).unwrap().is_empty());
+    assert!(doc.links(1).unwrap().is_empty());
     assert_eq!(doc.links(doc.page_count()), Err(CoreError::PageRange));
     assert_eq!(doc.links(u32::MAX), Err(CoreError::PageRange));
 }
@@ -132,7 +124,7 @@ fn link_quads_named_actions_and_unsupported_actions() {
 
 #[test]
 fn outline_is_a_tree() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("basicapi")).unwrap();
     let outline = doc.outline().unwrap();
     let shape: Vec<(&str, Vec<&str>)> = outline
         .iter()
@@ -140,18 +132,10 @@ fn outline_is_a_tree() {
             (item.title.as_deref().unwrap(), item.children.iter().map(|c| c.title.as_deref().unwrap()).collect())
         })
         .collect();
-    assert_eq!(
-        shape,
-        [
-            ("Introduction", vec!["Background", "Motivation"]),
-            ("Method", vec!["Details"]),
-            ("Figures", vec![]),
-            ("Conclusion", vec![]),
-        ]
-    );
-    let Action::GoTo { destination } = outline[0].children[1].action else { panic!() };
+    assert_eq!(shape, [("INDEX", vec![]), ("Chapter 1", vec!["Paragraph 1.1"])]);
+    let Action::GoTo { destination } = outline[1].children[0].action else { panic!() };
     assert_eq!(destination.page, 2);
-    assert!((destination.top.unwrap() - 393.572).abs() < 0.01);
+    assert!((destination.top.unwrap() - 841.89).abs() < 0.01);
     assert!(open(simple(&[PageSpec::new("", "")])).unwrap().outline().unwrap().is_empty());
 }
 
@@ -188,7 +172,7 @@ fn outline_keeps_untitled_entries_and_nesting() {
 
 #[test]
 fn text_async_and_blocking_agree() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     for page in 0..doc.page_count() {
         let blocking = doc.text_blocking(page).unwrap();
         let token = CancelToken::new();
@@ -201,7 +185,7 @@ fn text_async_and_blocking_agree() {
         let text = blocking.string();
         assert_eq!(blocking.quads(0, text.encode_utf16().count() as u32), awaited.quads(0, u32::MAX));
     }
-    assert!(doc.text_blocking(0).unwrap().string().starts_with("NightPdf Sample Document"));
+    assert!(doc.text_blocking(0).unwrap().string().starts_with("Trace-based Just-in-Time Type Specialization"));
     assert_eq!(doc.text_blocking(doc.page_count()).err(), Some(CoreError::PageRange));
     assert_eq!(block_on(doc.text(u32::MAX, Lane::Search, None)).err(), Some(CoreError::PageRange));
 }
@@ -320,7 +304,7 @@ fn range_under_counts_visible_characters_centred_on_the_link() {
 
 #[test]
 fn tiles_must_fit_the_limits_and_the_buffer() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let failed = |r: Result<(), CoreError>| matches!(r, Err(CoreError::Failed { .. }));
     let mut small = vec![0u8; 15];
     assert!(failed(render_tile(doc.clone(), tile(0, 1.0, 0.0, 0.0, 2, 2), &mut small)));
@@ -343,18 +327,18 @@ fn tiles_must_fit_the_limits_and_the_buffer() {
 
     // A page out of range is reported, and the buffer holds paper.
     let mut pixels = vec![7u8; 4 * 4 * 4];
-    assert_eq!(render_tile(doc.clone(), tile(9, 1.0, 0.0, 0.0, 4, 4), &mut pixels), Err(CoreError::PageRange));
+    assert_eq!(render_tile(doc.clone(), tile(14, 1.0, 0.0, 0.0, 4, 4), &mut pixels), Err(CoreError::PageRange));
     assert!(pixels.iter().all(|&v| v == 255));
-    let mut night = Tile { night: true, ..tile(9, 1.0, 0.0, 0.0, 4, 4) };
+    let mut night = Tile { night: true, ..tile(14, 1.0, 0.0, 0.0, 4, 4) };
     assert_eq!(render_tile(doc.clone(), night, &mut pixels), Err(CoreError::PageRange));
     assert_eq!(&pixels[..4], &[25, 25, 25, 255]);
     night.page = 0;
-    assert_eq!(block_on(doc.thumbnail(Tile { page: 9, ..night }, None)), Err(CoreError::PageRange));
+    assert_eq!(block_on(doc.thumbnail(Tile { page: 14, ..night }, None)), Err(CoreError::PageRange));
 }
 
 #[test]
 fn thumbnails_and_tiles_render_the_same_pixels() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     for t in [tile(0, 0.5, 0.0, 0.0, 306, 396), Tile { night: true, ..tile(1, 2.0, 100.5, 200.25, 256, 128) }] {
         let drawn = render(&doc, t).unwrap();
         let thumbnail = block_on(doc.thumbnail(t, Some(CancelToken::new()))).unwrap();
@@ -376,13 +360,13 @@ fn throwing_exports_turn_panics_into_failed() {
     // A panic on a pool thread fails that call only; the thread goes on.
     let failed = pool().run_blocking(Lane::Visible, |_| -> Result<(), CoreError> { panic!("boom on the pool") });
     assert_eq!(failed, Err(CoreError::Failed { message: "boom on the pool".into() }));
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     assert!(render(&doc, tile(0, 1.0, 0.0, 0.0, 64, 64)).is_ok());
 }
 
 #[test]
 fn blocking_calls_are_refused_on_the_pool() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let inner = doc.clone();
     let nested = pool().run_blocking(Lane::Visible, move |_| {
         Ok((inner.text_blocking(0).err(), render(&inner, tile(0, 1.0, 0.0, 0.0, 8, 8)).err()))
@@ -392,7 +376,7 @@ fn blocking_calls_are_refused_on_the_pool() {
 
 #[test]
 fn the_bytes_live_as_long_as_the_document_and_its_workers() {
-    let (doc, released) = open_tracked(sample());
+    let (doc, released) = open_tracked(fetched("tracemonkey"));
     let doc = doc.unwrap();
     render(&doc, tile(0, 1.0, 0.0, 0.0, 64, 64)).unwrap();
     block_on(doc.thumbnail(tile(1, 0.25, 0.0, 0.0, 64, 64), None)).unwrap();
@@ -444,7 +428,7 @@ fn text_extraction_counts_towards_the_decoded_budget() {
 
 #[test]
 fn trim_drops_the_parse_and_every_workers_caches() {
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     testing::make_workers(&doc);
     for page in 0..doc.page_count() {
         render(&doc, tile(page, 2.0, 0.0, 0.0, 512, 512)).unwrap();
@@ -502,15 +486,9 @@ fn panics_are_logged_as_errors() {
         assert!(logged.iter().any(|(level, s)| *level == 2 && s.contains(message)), "{message}: {logged:?}");
     }
     // The document is still usable.
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     assert!(render(&doc, tile(0, 0.2, 0.0, 0.0, 32, 32)).is_ok());
     assert!(!doc.text_blocking(1).unwrap().string().is_empty());
-}
-
-fn documents() -> Vec<Vec<u8>> {
-    let mut all = vec![sample()];
-    all.extend(std::fs::read(support::assets().join("large.pdf")));
-    all
 }
 
 /// The action the API makes of an internal one.
@@ -540,10 +518,10 @@ fn converted(raw: &testing::RawAction, strings: &[u8]) -> Action {
 
 #[test]
 fn pages_links_and_outline_are_the_internal_results() {
-    for bytes in documents() {
+    for (name, bytes) in support::documents() {
         let doc = open(bytes).unwrap();
         let infos = testing::page_infos(&doc);
-        assert_eq!(doc.page_count() as usize, infos.len());
+        assert_eq!(doc.page_count() as usize, infos.len(), "{name}");
         for (b, info) in doc.pages().iter().zip(&infos) {
             assert_eq!([b.crop.x0, b.crop.y0, b.crop.x1, b.crop.y1], [info.crop_x0, info.crop_y0, info.crop_x1, info.crop_y1]);
             assert_eq!(b.rotation as i32, info.rotation);
@@ -588,14 +566,14 @@ fn pages_links_and_outline_are_the_internal_results() {
 
 #[test]
 fn text_from_the_pool_is_the_text_of_a_worker() {
-    for bytes in documents() {
+    for (name, bytes) in support::documents() {
         let doc = open(bytes).unwrap();
         let mut worker = testing::Worker::new(&doc);
-        for page in (0..doc.page_count()).step_by(37) {
+        for page in 0..doc.page_count() {
             let (text, local) = (doc.text_blocking(page).unwrap(), worker.text(page).unwrap().unwrap());
-            assert_eq!(text.string(), local.string(), "page {page}");
-            assert_eq!(testing::items(&text), testing::items(&local), "page {page}");
-            assert_eq!(testing::lines(&text), testing::lines(&local), "page {page}");
+            assert_eq!(text.string(), local.string(), "{name} page {page}");
+            assert_eq!(testing::items(&text), testing::items(&local), "{name} page {page}");
+            assert_eq!(testing::lines(&text), testing::lines(&local), "{name} page {page}");
         }
     }
 }
@@ -603,16 +581,16 @@ fn text_from_the_pool_is_the_text_of_a_worker() {
 #[test]
 fn tiles_are_drawn_with_the_flags_they_ask_for() {
     let embolden = if cfg!(target_os = "macos") { testing::RENDER_EMBOLDEN } else { 0 };
-    for bytes in documents() {
+    for (name, bytes) in support::documents() {
         let doc = open(bytes).unwrap();
         let mut worker = testing::Worker::new(&doc);
-        for page in (0..doc.page_count()).step_by(97) {
+        for page in 0..doc.page_count() {
             for (night, flags) in [(false, embolden), (true, embolden | testing::RENDER_NIGHT)] {
                 let t = Tile { night, ..tile(page, 1.5, 33.25, 47.5, 300, 200) };
                 let request = support::tile(page, flags, 1.5, 33.25, 47.5, 300, 200);
                 let mut want = vec![0; 300 * 200 * 4];
                 assert_eq!(worker.render(&request, &mut want), Ok(testing::OK));
-                assert!(render(&doc, t).unwrap() == want, "page {page} {t:?}");
+                assert!(render(&doc, t).unwrap() == want, "{name} page {page} {t:?}");
             }
         }
     }

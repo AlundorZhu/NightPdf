@@ -5,7 +5,7 @@
 //! with an identity initial transform.
 //!
 //! The rules (line grouping, spaces, ligatures, RTL, whitespace collapse, dropping unmapped
-//! glyphs) are pinned by tests/text.rs on sample.pdf and large.pdf. Whitespace at either end of
+//! glyphs) are pinned by tests/text.rs on the fetched test PDFs. Whitespace at either end of
 //! a line is dropped, so search can read each line break as one space.
 
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
@@ -432,17 +432,29 @@ impl TextPage {
     }
 
     /// Caret offset for a user-space point: the item under the point, or with `nearest` the
-    /// nearest one by distance to its line centre, then horizontally; before or after it by its
-    /// mid-point along the line direction.
+    /// nearest one, among the lines overlapping the nearest line horizontally, by distance to its
+    /// line centre, then horizontally; before or after it by its mid-point along the line direction.
     pub fn hit(&self, x: f32, y: f32, nearest: bool) -> Option<u32> {
         let under = self.items.iter().position(|it| !is_newline(it) && quad_contains(&it.quad, x, y));
         let index = match under {
             Some(i) => i,
             None if !nearest => return None,
             None => {
+                let mut near: Option<(f32, RectF)> = None;
+                for l in &self.lines {
+                    let b = l.bounds;
+                    let ex = (b.x0 - x).max(x - b.x1).max(0.0);
+                    let ey = (b.y0 - y).max(y - b.y1).max(0.0);
+                    let d = ex * ex + ey * ey;
+                    if near.is_none_or(|(nd, _)| d < nd) {
+                        near = Some((d, b));
+                    }
+                }
+                let n = near?.1;
                 let mut best: Option<(f32, f32, usize)> = None;
                 for (i, it) in self.items.iter().enumerate() {
-                    if is_newline(it) {
+                    let l = self.lines[it.line as usize].bounds;
+                    if is_newline(it) || l.x1 < n.x0 || l.x0 > n.x1 {
                         continue;
                     }
                     let b = quad_rect(&it.quad);

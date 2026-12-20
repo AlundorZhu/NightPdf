@@ -127,7 +127,7 @@ struct WindowLifetimeTests {
         weak var weakSearch: DocumentSearch?
         var actions: ReaderActions?
         do {
-            let model = ReaderModel(data: try TestPDF.sample(), fileURL: nil)
+            let model = ReaderModel(data: try TestPDF.fetched("tracemonkey"), fileURL: nil)
             let search = try #require(model.search)
             weakModel = model
             weakSearch = search
@@ -187,17 +187,17 @@ struct WindowLifetimeMemoryTests {
         var keptWindows: Int
     }
 
-    /// sample.pdf and large.pdf in turn, `count` windows, each read, zoomed
+    /// tracemonkey.pdf and long.pdf in turn, `count` windows, each read, zoomed
     /// and closed; above the reading before the first.
     func rounds(_ count: Int, log: MemoryLog) async throws -> Rounds {
-        let sample = try TestPDF.sample(), large = TestPDF.long(pages: 1500)
+        let tracemonkey = try TestPDF.fetched("tracemonkey"), long = TestPDF.long(pages: 1500)
         let base = await Reading.now()
         var remains: [DocumentWindows.Remains] = []
         var after = base - base
         for round in 0..<count {
             // A new file each time: the document controller reuses an open one.
-            let url = try DocumentWindows.file(round % 2 == 0 ? sample : large,
-                                               named: round % 2 == 0 ? "sample.pdf" : "large.pdf")
+            let url = try DocumentWindows.file(round % 2 == 0 ? tracemonkey : long,
+                                               named: round % 2 == 0 ? "tracemonkey.pdf" : "long.pdf")
             defer { DocumentWindows.remove(url) }
             remains.append(try await DocumentWindows.openReadClose(url))
             after = await Reading.now() - base
@@ -240,8 +240,8 @@ struct WindowLifetimeMemoryTests {
         let log = MemoryLog(name: "mac windows")
         // The first windows load what every window shares (the document
         // machinery, the menus, the core's threads).
-        for name in ["sample.pdf", "large.pdf", "sample.pdf"] {
-            let url = try DocumentWindows.file(name == "large.pdf" ? TestPDF.long(pages: 1500) : try TestPDF.sample(),
+        for name in ["tracemonkey.pdf", "long.pdf", "tracemonkey.pdf"] {
+            let url = try DocumentWindows.file(name == "long.pdf" ? TestPDF.long(pages: 1500) : try TestPDF.fetched("tracemonkey"),
                                                named: name)
             defer { DocumentWindows.remove(url) }
             _ = try await DocumentWindows.openReadClose(url)
@@ -262,7 +262,7 @@ struct WindowLifetimeMemoryTests {
         // doesn't take down in a closed window (about 2.5 MB live); in the
         // footprint, also what the allocator can't give back of pages a
         // document's allocations shared with the window's. Its document, the
-        // pages and their tiles are not in it: large.pdf's alone are 20–30 MB.
+        // pages and their tiles are not in it: long.pdf's alone are 20–30 MB.
         let window = Reading(footprint: empty.each.footprint + (6 << 20), live: empty.each.live + (3 << 20), tiles: 0)
         log.note("empty windows kept \(empty.keptWindows) of 5, each live \(mb(empty.each.live))",
                  now: empty.each.footprint, peak: empty.each.footprint)

@@ -1,17 +1,14 @@
 #!/bin/sh
 set -eu
 
-cd "$(dirname "$0")/.."
-base="https://raw.githubusercontent.com/AlundorZhu/NightPdf/20cd7eb623612cd90d83392ffc8c6019abdf21f5"
+cd "$(dirname "$0")/../Tests/Assets"
+base="https://raw.githubusercontent.com/mozilla/pdf.js/c255a29906e61a48d57f8c25465a81b2a1b24833/test/pdfs"
 
-while read -r sum path; do
-    [ -f "$path" ] && continue
-    curl -fsSL --retry 3 -o "$path.part" "$base/$path"
-    echo "$sum  $path.part" | shasum -a 256 -c -
-    mv "$path.part" "$path"
-done <<EOF
-f703f11279487325f20366211a7d203ec18c15254be9f95af7dee8cb34d6b378 Tests/Assets/sample.pdf
-a248d3d39fecf0f85082cb6254624bd99633b119473fc8642a39a44adda8294f Sources/NightPdfCore/nightpdf-core/tests/fixtures/enc-user-aes128.pdf
-EOF
-
-[ -f Tests/NightPdfTests/sample.pdf ] || cp Tests/Assets/sample.pdf Tests/NightPdfTests/sample.pdf
+while read -r sum name; do
+    if ! echo "$sum  $name" | shasum -a 256 -c - >/dev/null 2>&1; then
+        curl -fsSL --retry 3 -o "$name.part" "$base/$name"
+        echo "$sum  $name.part" | shasum -a 256 -c -
+        mv "$name.part" "$name"
+    fi
+    cmp -s "$name" "../NightPdfTests/$name" || cp "$name" "../NightPdfTests/$name"
+done < SHA256SUMS

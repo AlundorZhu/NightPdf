@@ -12,9 +12,10 @@ use crate::types::{ERR_INVALID_PDF, ERR_NO_PAGES, PageInfo};
 use crate::nav::NameTarget;
 
 /// Decoded page content a parse may hold before the document re-parses. hayro keeps every page's
-/// decoded content stream for the life of its parse (about 31 KB a page of large.pdf, megabytes
+/// decoded content stream for the life of its parse (about 31 KB for a page of text, megabytes
 /// for a drawing), so without a limit the parse grows with every page read. A re-parse takes
-/// ~1.3 ms for large.pdf; the workers rebuild their caches from the new one on their next call.
+/// ~1.3 ms for 1,500 pages of text; the workers rebuild their caches from the new one on their
+/// next call.
 pub const DECODED_BUDGET: usize = 8 << 20;
 
 pub struct Document {
@@ -36,6 +37,16 @@ fn parse(bytes: &PdfData) -> Result<Pdf, LoadPdfError> {
 
 impl Document {
     pub fn open(bytes: PdfData) -> Result<Self, i32> {
+        let data: &[u8] = bytes.as_ref();
+        let tail = data.len().saturating_sub(1024);
+        let eof = data[tail..].windows(5).rposition(|w| w == b"%%EOF").map(|i| tail + i).ok_or(ERR_INVALID_PDF)?;
+        let xref = data[..eof]
+            .windows(9)
+            .rposition(|w| w == b"startxref")
+            .and_then(|at| std::str::from_utf8(&data[at + 9..eof]).ok()?.trim().parse::<usize>().ok());
+        if !matches!(xref, Some(offset) if offset > 0 && offset < data.len()) {
+            return Err(ERR_INVALID_PDF);
+        }
         let pdf = parse(&bytes).map_err(|_| ERR_INVALID_PDF)?;
         let pages = pdf.pages();
         if pages.is_empty() {

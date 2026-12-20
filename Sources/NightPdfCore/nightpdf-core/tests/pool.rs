@@ -395,7 +395,7 @@ fn a_cancelled_thumbnail_frees_its_document_while_the_lane_is_busy() {
     let _global = global();
     let gate = Gate::new();
     let held = busy_low_lanes(&gate);
-    let (doc, released) = open_tracked(sample());
+    let (doc, released) = open_tracked(fetched("tracemonkey"));
     let doc = doc.unwrap();
     let token = CancelToken::new();
     let mut thumbnail = Box::pin(doc.thumbnail(tile(0, 0.5, 0.0, 0.0, 306, 396), Some(token.clone())));
@@ -419,7 +419,7 @@ fn queued_thumbnails_cancel_at_once_and_tiles_still_render() {
     let _global = global();
     let gate = Gate::new();
     let held = busy_low_lanes(&gate);
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let token = CancelToken::new();
     let mut thumbnails: Vec<_> = (0..300)
         .map(|i| Box::pin(doc.thumbnail(tile(i % 7, 0.25, 0.0, 0.0, 153, 198), Some(token.clone()))))
@@ -445,7 +445,7 @@ fn queued_thumbnails_cancel_at_once_and_tiles_still_render() {
 #[test]
 fn closing_a_document_drops_its_workers_on_every_thread() {
     let _global = global();
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let id = testing::id(&doc);
     // Workers on several threads: concurrent text and tiles.
     std::thread::scope(|s| {
@@ -472,7 +472,7 @@ fn closing_a_document_drops_its_workers_on_every_thread() {
 fn a_panic_resets_only_that_threads_workers() {
     let _global = global();
     start_every_thread();
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let id = testing::id(&doc);
     let threads = testing::make_workers(&doc);
     assert!(threads >= 2);
@@ -495,7 +495,7 @@ fn a_panic_resets_only_that_threads_workers() {
 fn trim_reaches_every_thread() {
     let _global = global();
     start_every_thread();
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let threads = testing::make_workers(&doc);
     std::thread::scope(|s| {
         for page in 0..doc.page_count() {
@@ -520,7 +520,7 @@ fn trim_reaches_every_thread() {
 #[test]
 fn a_tile_into_a_buffer_kept_by_the_caller() {
     // The caller's buffer is written in place: a pooled buffer can be handed in and reused.
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let mut buffer = vec![0u8; 64 * 64 * 4];
     let address = buffer.as_ptr();
     let t = Tile { night: true, ..tile(0, 1.0, 0.0, 0.0, 64, 64) };
@@ -534,7 +534,7 @@ fn a_tile_into_a_buffer_kept_by_the_caller() {
 #[test]
 fn trimming_all_workers_reaches_every_document_on_every_thread() {
     let _global = global();
-    let docs = [open(sample()).unwrap(), open(sample()).unwrap()];
+    let docs = [open(fetched("tracemonkey")).unwrap(), open(fetched("tracemonkey")).unwrap()];
     for doc in &docs {
         testing::make_workers(doc);
         std::thread::scope(|s| {
@@ -556,7 +556,7 @@ fn trimming_all_workers_reaches_every_document_on_every_thread() {
 #[test]
 fn renders_and_texts_from_many_threads_survive_trims() {
     let _serial = global();
-    let doc = open(sample()).unwrap();
+    let doc = open(fetched("tracemonkey")).unwrap();
     let pages = doc.page_count();
     let piece = |page, night| Tile { night, ..tile(page, 0.5, 10.0, 20.0, 200, 300) };
     let reference: Arc<Vec<_>> = Arc::new(
@@ -606,7 +606,7 @@ fn renders_and_texts_from_many_threads_survive_trims() {
 
 #[test]
 fn a_page_text_is_read_from_many_threads_at_once() {
-    let text = open(sample()).unwrap().text_blocking(1).unwrap();
+    let text = open(fetched("tracemonkey")).unwrap().text_blocking(1).unwrap();
     let expected = text.string();
     let len = expected.encode_utf16().count() as u32;
     let readers: Vec<_> = (0..8)
