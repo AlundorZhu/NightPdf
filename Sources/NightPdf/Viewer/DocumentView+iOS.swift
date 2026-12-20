@@ -643,6 +643,11 @@ class ZoomingScrollView: UIScrollView {
         let minY = -inset.top, maxY = max(minY, contentSize.height - bounds.height + inset.bottom)
         return CGPoint(x: min(max(offset.x, minX), maxX), y: min(max(offset.y, minY), maxY))
     }
+
+    override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        guard !bounds.inset(by: obscured).contains(rect) else { return }
+        super.scrollRectToVisible(rect, animated: animated)
+    }
 }
 
 // MARK: - Touches

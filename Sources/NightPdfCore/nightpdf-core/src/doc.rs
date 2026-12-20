@@ -37,6 +37,16 @@ fn parse(bytes: &PdfData) -> Result<Pdf, LoadPdfError> {
 
 impl Document {
     pub fn open(bytes: PdfData) -> Result<Self, i32> {
+        let data: &[u8] = bytes.as_ref();
+        let tail = data.len().saturating_sub(1024);
+        let eof = data[tail..].windows(5).rposition(|w| w == b"%%EOF").map(|i| tail + i).ok_or(ERR_INVALID_PDF)?;
+        let xref = data[..eof]
+            .windows(9)
+            .rposition(|w| w == b"startxref")
+            .and_then(|at| std::str::from_utf8(&data[at + 9..eof]).ok()?.trim().parse::<usize>().ok());
+        if !matches!(xref, Some(offset) if offset > 0 && offset < data.len()) {
+            return Err(ERR_INVALID_PDF);
+        }
         let pdf = parse(&bytes).map_err(|_| ERR_INVALID_PDF)?;
         let pages = pdf.pages();
         if pages.is_empty() {

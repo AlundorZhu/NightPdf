@@ -1,5 +1,7 @@
 Sources/NightPdfCore/vendor/hayro-interpret = hayro-interpret 0.10.0 from crates.io plus this patch:
-RasterImage::bits_per_component, which hayro's night-mode image coverage reads.
+RasterImage::bits_per_component, which hayro's night-mode image coverage reads, and no layer for
+a non-isolated, non-knockout form group drawn with Normal blending, alpha 1 and no soft mask (its
+blend modes then apply against the page, as for a highlight's /BM /Multiply appearance).
 Apply to a pristine hayro-interpret-0.10.0 with `patch -p1`.
 
 diff -ru a/src/types.rs b/src/types.rs
@@ -38,3 +40,41 @@ diff -ru a/src/types.rs b/src/types.rs
      }
  
      // Hidden: clients should use the dimensions of the decoded data.
+diff -ru a/src/x_object/form.rs b/src/x_object/form.rs
+--- a/src/x_object/form.rs	2006-07-23 18:21:28
++++ b/src/x_object/form.rs	2026-12-18 17:08:27
+@@ -1,7 +1,7 @@
+ use super::xobject_oc;
+ use crate::context::Context;
+ use crate::device::Device;
+-use crate::{ClipPath, FillRule, interpret};
++use crate::{BlendMode, ClipPath, FillRule, interpret};
+ use hayro_syntax::content::TypedIter;
+ use hayro_syntax::object::Dict;
+ use hayro_syntax::object::Stream;
+@@ -83,7 +83,15 @@
+         context.pre_concat_affine(self.matrix);
+         context.push_root_transform();
+ 
+-        if self.is_transparency_group {
++        let group = self.is_transparency_group
++            && (self.isolated
++                || self.knockout
++                || context.fill_paint().alpha != 1.0
++                || context.stroke_paint().alpha != 1.0
++                || context.compositing().soft_mask.is_some()
++                || context.compositing().blend_mode != BlendMode::Normal);
++
++        if group {
+             device.push_transparency_group(
+                 context.fill_paint().alpha,
+                 std::mem::take(&mut context.compositing_mut().soft_mask),
+@@ -117,7 +125,7 @@
+ 
+         device.pop_clip();
+ 
+-        if self.is_transparency_group {
++        if group {
+             device.pop_transparency_group();
+         }
+ 

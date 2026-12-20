@@ -48,7 +48,8 @@ cargo builds hayro and the bindings generator.
 published 0.10.0 sources with a patch each, and `Cargo.toml` there points the
 two crates at them.
 The patches add glyph emboldening, byte counting in the glyph cache, where
-images were drawn (night mode leaves them in their own colors), and the bits per component of raster images.
+images were drawn (night mode leaves them in their own colors), the bits per component of raster images,
+and form groups that need no layer drawn straight onto the page (so their blend modes apply to it).
 `vendor/hayro.patch` and `vendor/hayro-interpret.patch` hold exactly
 what differs from the published crates: to move to a newer hayro, apply them to
 its sources.
@@ -70,16 +71,9 @@ and the test PDFs there. The memory tests run locally only.
 
 ## Known bugs
 
-- A file cut off part-way can still open with the pages the core finds in it, so a reload
-  can show a half-written file (the first half, and even the first 1 KB, of rotation.pdf,
-  annotation-highlight.pdf and xobject-image.pdf).
-- A highlight annotation that has its own appearance stream is drawn opaque and hides the text
-  under it: the stream's `/BM /Multiply` is not applied against the page (annotation-highlight.pdf).
-- On a two-column page a selection that starts in the gap between two lines can jump to the other
-  column: `hit` with `nearest` prefers any glyph whose height spans the point, however far away it
-  is horizontally (`src/text.rs`, seen on tracemonkey.pdf).
-- On iPad, a long press to select a word jumps the PDF to the left side of the screen. Not
-  reproduced in a test yet; it probably needs a UI test.
+- On a two-column page a selection that starts inside a figure, away from its labels, can go to
+  the other column: `hit` with `nearest` picks the nearest line, which there can be the other
+  column's text (`src/text.rs`, seen in tracemonkey.pdf's figures and charts).
 
 ## License
 

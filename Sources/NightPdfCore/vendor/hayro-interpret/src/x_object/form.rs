@@ -1,7 +1,7 @@
 use super::xobject_oc;
 use crate::context::Context;
 use crate::device::Device;
-use crate::{ClipPath, FillRule, interpret};
+use crate::{BlendMode, ClipPath, FillRule, interpret};
 use hayro_syntax::content::TypedIter;
 use hayro_syntax::object::Dict;
 use hayro_syntax::object::Stream;
@@ -83,7 +83,15 @@ impl<'a> FormXObject<'a> {
         context.pre_concat_affine(self.matrix);
         context.push_root_transform();
 
-        if self.is_transparency_group {
+        let group = self.is_transparency_group
+            && (self.isolated
+                || self.knockout
+                || context.fill_paint().alpha != 1.0
+                || context.stroke_paint().alpha != 1.0
+                || context.compositing().soft_mask.is_some()
+                || context.compositing().blend_mode != BlendMode::Normal);
+
+        if group {
             device.push_transparency_group(
                 context.fill_paint().alpha,
                 std::mem::take(&mut context.compositing_mut().soft_mask),
@@ -117,7 +125,7 @@ impl<'a> FormXObject<'a> {
 
         device.pop_clip();
 
-        if self.is_transparency_group {
+        if group {
             device.pop_transparency_group();
         }
 
