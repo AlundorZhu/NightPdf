@@ -49,6 +49,7 @@ final class ReaderModel {
     #if os(iOS)
     /// Hidden by tapping the page. The Mac's toolbar and sidebar don't hide.
     var isChromeHidden = false
+    private(set) var isOffCentre = false
     /// Whether the reader's window is in the foreground and active. Decides
     /// whether to listen for knocks.
     private(set) var isSceneActive = true
@@ -101,6 +102,7 @@ final class ReaderModel {
         #endif
         #if os(iOS)
         view.onTouch = { [weak self] isDown in self?.knocks.touchChanged(isDown: isDown) }
+        view.onOffCentreChange = { [weak self] isOffCentre in self?.isOffCentre = isOffCentre }
         #endif
 
         let point = restorePoint
@@ -240,6 +242,10 @@ final class ReaderModel {
     func step(forward: Bool) {
         if view == nil { DebugLog.scroll("step skipped: no document view") }
         view?.step(forward: forward)
+    }
+
+    func lockCentre() {
+        view?.lockCentre()
     }
     #endif
 

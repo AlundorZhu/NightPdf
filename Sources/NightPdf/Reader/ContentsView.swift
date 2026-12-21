@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// The outline or the page grid: a sheet on iPhone and iPad, the sidebar on the Mac.
+/// The outline or the page grid: a sheet on iPhone, a sidebar on iPad and the Mac.
 enum ContentsTab: String, CaseIterable, Identifiable {
     case outline = "Contents"
     case pages = "Pages"
@@ -21,8 +21,9 @@ enum ContentsTab: String, CaseIterable, Identifiable {
 #if os(iOS)
 struct ContentsView: View {
     let model: ReaderModel
+    @Binding var isPresented: Bool
+    var staysOpen = false
 
-    @Environment(\.dismiss) private var dismiss
     @State private var tab: ContentsTab?
 
     private var selectedTab: Binding<ContentsTab> {
@@ -43,7 +44,7 @@ struct ContentsView: View {
                 .fixedSize()
                 .accessibilityIdentifier("contents.tab")
                 Spacer()
-                Button("Done", systemImage: "xmark", role: .close) { dismiss() }
+                Button("Done", systemImage: "xmark", role: .close) { withAnimation { isPresented = false } }
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
                     .labelStyle(.iconOnly)
@@ -58,12 +59,12 @@ struct ContentsView: View {
             case .outline:
                 OutlineList(model: model) { destination in
                     model.go(to: destination)
-                    dismiss()
+                    if !staysOpen { isPresented = false }
                 }
             case .pages:
                 PagesGrid(model: model) { index in
                     model.go(toPage: index)
-                    dismiss()
+                    if !staysOpen { isPresented = false }
                 }
             }
         }
@@ -89,6 +90,8 @@ struct OutlineList: View {
     /// The entry last chosen. It stays selected while the reader is on its
     /// page, even if another entry starts on the same page.
     @State private var chosen: OutlineNode.ID?
+    #else
+    @State private var expanded: Set<OutlineNode.ID> = []
     #endif
 
     var body: some View {
@@ -118,20 +121,8 @@ struct OutlineList: View {
                     }
                     .listStyle(.sidebar)
                     #else
-                    List(model.outline, children: \.children) { node in
-                        let isCurrent = node.id == currentPath.last
-                        Button {
-                            if let destination = node.destination {
-                                select(destination)
-                            }
-                        } label: {
-                            row(for: node)
-                        }
-                        .disabled(node.destination == nil)
-                        .listRowBackground(isCurrent ? Color.accentColor.opacity(0.15) : nil)
-                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-                        .accessibilityIdentifier("outline.\(node.id)")
-                        .id(node.id)
+                    List {
+                        ForEach(model.outline) { entry(for: $0) }
                     }
                     .listStyle(.plain)
                     #endif
@@ -144,15 +135,21 @@ struct OutlineList: View {
                     }
                     #endif
                     let path = model.currentOutlinePath().map(\.id)
-                    let topChanged = path.first != currentPath.first
-                    currentPath = path
+                    #if os(macOS)
                     // The top-level entry, which shows even when its children are collapsed.
-                    guard let top = path.first else { return }
+                    let target = path.first, shown = currentPath.first
+                    #else
+                    expanded.formUnion(path.dropLast())
+                    let target = path.last, shown = currentPath.last
+                    #endif
+                    currentPath = path
+                    guard let target else { return }
                     if !hasScrolled {
-                        proxy.scrollTo(top, anchor: .center)
+                        await Task.yield()
+                        proxy.scrollTo(target, anchor: .center)
                         hasScrolled = true
-                    } else if topChanged {
-                        withAnimation { proxy.scrollTo(top) }   // only as far as it takes to show it
+                    } else if target != shown {
+                        withAnimation { proxy.scrollTo(target) }   // only as far as it takes to show it
                     }
                 }
             }
@@ -174,6 +171,34 @@ struct OutlineList: View {
             }
         }
     }
+
+    #if os(iOS)
+    private func entry(for node: OutlineNode) -> AnyView {
+        let isCurrent = node.id == currentPath.last
+        let button = Button {
+            if let destination = node.destination {
+                select(destination)
+            }
+        } label: {
+            row(for: node)
+        }
+        .disabled(node.destination == nil)
+        .listRowBackground(isCurrent ? Color.accentColor.opacity(0.15) : nil)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .accessibilityIdentifier("outline.\(node.id)")
+        .id(node.id)
+        guard let children = node.children else { return AnyView(button) }
+        let isExpanded = Binding(
+            get: { expanded.contains(node.id) },
+            set: { if $0 { expanded.insert(node.id) } else { expanded.remove(node.id) } }
+        )
+        return AnyView(DisclosureGroup(isExpanded: isExpanded) {
+            ForEach(children) { entry(for: $0) }
+        } label: {
+            button
+        })
+    }
+    #endif
 
     #if os(macOS)
     /// The current section; choosing another, by click or arrow keys, goes there.

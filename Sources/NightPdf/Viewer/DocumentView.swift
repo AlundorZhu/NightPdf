@@ -126,6 +126,7 @@ final class DocumentView: PlatformView {
     var onTouch: ((Bool) -> Void)?
     /// A single tap that wasn't on a link and didn't clear a selection.
     var onBackgroundTap: (() -> Void)?
+    var onOffCentreChange: ((Bool) -> Void)?
     /// All iOS stored state; the class is in DocumentView+iOS.swift.
     let ios = IOSState()
     #else

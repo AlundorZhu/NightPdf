@@ -173,36 +173,17 @@ struct DocumentReader: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
-                         highlights: search.highlights, hidesBars: model.isChromeHidden,
-                         bottomObscuredHeight: barsHeight)
-                .ignoresSafeArea()
-
-            // ⌘F on a hardware keyboard, also while the bars are hidden or a
-            // search is open (it puts the focus back in the field). Hidden
-            // views lose their shortcuts; an invisible one keeps it.
-            Button("Search", action: startSearch)
-                .keyboardShortcut("f")
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
-
-            if search.isActive {
-                searchBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if !model.isChromeHidden {
-                bottomBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if showsPageIndicator {
-                pageIndicator
-                    .transition(.opacity)
+        HStack(spacing: 0) {
+            if showsSidebar {
+                ContentsView(model: model, isPresented: $showingContents, staysOpen: true)
+                    .frame(width: 320)
+                    .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
+                    .transition(.move(edge: .leading))
+                Divider()
+                    .ignoresSafeArea()
             }
+            reader
         }
-        // The search bar's width, known before search starts: the bar picks
-        // one row or two from it as it appears, so the field it focuses
-        // isn't made again a moment later (on an iPad, without the keyboard).
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { searchBarWidth = $0 }
         .toolbar { toolbar }
         .focusedSceneValue(\.readerActions, actions)
         // (`.statusBarHidden` has no effect under DocumentGroup's navigation controller.)
@@ -215,8 +196,9 @@ struct DocumentReader: View {
             guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.4)) { showsPageIndicator = false }
         }
-        .sheet(isPresented: $showingContents) {
-            ContentsView(model: model)
+        .sheet(isPresented: Binding(get: { showingContents && sizeClass != .regular },
+                                    set: { showingContents = $0 })) {
+            ContentsView(model: model, isPresented: $showingContents)
         }
         .sheet(isPresented: $showingResults) {
             SearchResultsView(search: search)
@@ -233,6 +215,49 @@ struct DocumentReader: View {
             model.close()
         }
         .goToPageAlert(isPresented: $showingGoToPage, model: model)
+    }
+
+    private var showsSidebar: Bool {
+        showingContents && sizeClass == .regular
+    }
+
+    private var reader: some View {
+        ZStack(alignment: .bottom) {
+            ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
+                         highlights: search.highlights, hidesBars: model.isChromeHidden,
+                         bottomObscuredHeight: barsHeight)
+                .ignoresSafeArea()
+
+            // ⌘F on a hardware keyboard, also while the bars are hidden or a
+            // search is open (it puts the focus back in the field). Hidden
+            // views lose their shortcuts; an invisible one keeps it.
+            Button("Search", action: startSearch)
+                .keyboardShortcut("f")
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+
+            VStack(spacing: 8) {
+                if model.isOffCentre {
+                    recentreButton
+                        .transition(.opacity)
+                }
+                if search.isActive {
+                    searchBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if !model.isChromeHidden {
+                    bottomBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if showsPageIndicator {
+                    pageIndicator
+                        .transition(.opacity)
+                }
+            }
+        }
+        // The search bar's width, known before search starts: the bar picks
+        // one row or two from it as it appears, so the field it focuses
+        // isn't made again a moment later (on an iPad, without the keyboard).
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { searchBarWidth = $0 }
     }
 
     /// For the menu bar, on iPad with a hardware keyboard.
@@ -337,8 +362,8 @@ struct DocumentReader: View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 Button {
-                    Signposts.begin("Show Contents")
-                    showingContents = true
+                    if !showingContents { Signposts.begin("Show Contents") }
+                    withAnimation { showingContents.toggle() }
                 } label: {
                     Image(systemName: "list.bullet")
                         .frame(width: buttonSide, height: buttonSide)
@@ -427,6 +452,23 @@ struct DocumentReader: View {
         // from two rows to one, which mustn't bring the keyboard back.
         .onAppear { searchFieldFocused = true }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { searchBarHeight = $0 + 4 }
+    }
+
+    private var recentreButton: some View {
+        Button {
+            withAnimation { model.lockCentre() }
+        } label: {
+            Image(systemName: "arrow.left.and.right")
+                .frame(width: buttonSide, height: buttonSide)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .imageScale(.large)
+        .foregroundStyle(.primary)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("Center Page")
+        .accessibilityIdentifier("reader.recentre")
+        .dynamicTypeSize(...Self.largestTypeSize)
     }
 
     private var doneButton: some View {

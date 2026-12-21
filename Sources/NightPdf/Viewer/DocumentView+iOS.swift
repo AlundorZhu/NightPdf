@@ -35,6 +35,7 @@ final class IOSState {
     let accessibility = PageAccessibility()
     /// The text selection, over the scroll view's zoomed content.
     var selectionView: TextSelectionView?
+    var isOffCentre = false
 }
 
 // MARK: - Hooks for DocumentView.swift
@@ -222,6 +223,24 @@ extension DocumentView {
         didLayout()
         ios.settledDestination = readingDestination
         placeSelectionView()
+        updateOffCentre()
+    }
+
+    func lockCentre() {
+        let scrollView = ios.scrollView
+        scrollView.centresAcross = true
+        withoutScrollCallbacks { scrollView.updateInsets() }
+        updateOffCentre()
+        scrollView.setContentOffset(scrollView.clampedOffset(scrollView.contentOffset), animated: true)
+    }
+
+    private func updateOffCentre() {
+        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        let centred = layout.column(viewport.clamped(viewport.origin, centred: true)).x
+        let isOffCentre = !ios.scrollView.centresAcross && abs(centred - viewport.column.origin.x) * viewport.zoom > 1
+        guard isOffCentre != ios.isOffCentre else { return }
+        ios.isOffCentre = isOffCentre
+        onOffCentreChange?(isOffCentre)
     }
 
     override func safeAreaInsetsDidChange() {
@@ -269,6 +288,7 @@ extension DocumentView {
         didScroll()
         ios.settledDestination = readingDestination
         placeSelectionView()
+        updateOffCentre()
     }
 
     /// Puts the selection over the scroll view's zoomed content, its frame
@@ -576,6 +596,7 @@ class ZoomingScrollView: UIScrollView {
     /// What the safe area and the bars cover along each edge.
     var obscured: UIEdgeInsets = .zero
     var isHorizontal = false
+    var centresAcross = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -623,7 +644,8 @@ class ZoomingScrollView: UIScrollView {
         let content = contentView.frame.size
         let area = isHorizontal ? bounds.height - obscured.top - obscured.bottom
                                 : bounds.width - obscured.left - obscured.right
-        let room = area - min(Viewport.dragStrip, isHorizontal ? content.height : content.width, area)
+        let across = isHorizontal ? content.height : content.width
+        let room = centresAcross ? max(area - across, 0) / 2 : area - min(Viewport.dragStrip, across, area)
         let dx = isHorizontal ? 0 : room
         let dy = isHorizontal ? room : 0
         let inset = UIEdgeInsets(top: obscured.top + dy, left: obscured.left + dx,
