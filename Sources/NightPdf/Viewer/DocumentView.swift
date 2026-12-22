@@ -178,7 +178,7 @@ final class DocumentView: PlatformView {
     /// (either way, as a fraction of it) are rendered again at the screen's
     /// (`limitTiles`): one tile pixel to one screen pixel, anything else is
     /// resampled, and blurs.
-    static let tileDensityTolerance: CGFloat = 1e-6
+    nonisolated static let tileDensityTolerance: CGFloat = 1e-6
     /// While a pinch is in progress, tiles are rendered again only beyond
     /// this factor either way, not for every frame of it.
     static let pinchDensitySlack: CGFloat = 1.25
