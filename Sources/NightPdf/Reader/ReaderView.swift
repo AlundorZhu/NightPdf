@@ -238,7 +238,7 @@ struct DocumentReader: View {
                 .accessibilityHidden(true)
 
             VStack(spacing: 8) {
-                if model.isOffCentre {
+                if model.isCentreLocked ? !model.isChromeHidden && !search.isActive : model.isOffCentre {
                     recentreButton
                         .transition(.opacity)
                 }
@@ -456,9 +456,9 @@ struct DocumentReader: View {
 
     private var recentreButton: some View {
         Button {
-            withAnimation { model.lockCentre() }
+            withAnimation { model.lockCentre(!model.isCentreLocked) }
         } label: {
-            Image(systemName: "arrow.left.and.right")
+            Image(systemName: model.isCentreLocked ? "lock.fill" : "arrow.left.and.right")
                 .frame(width: buttonSide, height: buttonSide)
                 .contentShape(.circle)
         }
@@ -466,7 +466,7 @@ struct DocumentReader: View {
         .imageScale(.large)
         .foregroundStyle(.primary)
         .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel("Center Page")
+        .accessibilityLabel(model.isCentreLocked ? "Unlock Page Position" : "Center Page")
         .accessibilityIdentifier("reader.recentre")
         .dynamicTypeSize(...Self.largestTypeSize)
     }

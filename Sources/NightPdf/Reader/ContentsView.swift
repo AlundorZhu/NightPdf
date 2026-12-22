@@ -90,9 +90,8 @@ struct OutlineList: View {
     /// The entry last chosen. It stays selected while the reader is on its
     /// page, even if another entry starts on the same page.
     @State private var chosen: OutlineNode.ID?
-    #else
-    @State private var expanded: Set<OutlineNode.ID> = []
     #endif
+    @State private var expanded: Set<OutlineNode.ID> = []
 
     var body: some View {
         if model.outline.isEmpty {
@@ -105,19 +104,8 @@ struct OutlineList: View {
             ScrollViewReader { proxy in
                 Group {
                     #if os(macOS)
-                    List(model.outline, children: \.children, selection: selection) { node in
-                        row(for: node)
-                            .contentShape(.rect)
-                            // A click on the selected entry doesn't change the
-                            // selection, but still goes to the entry's start.
-                            .simultaneousGesture(TapGesture().onEnded {
-                                guard let destination = node.destination else { return }
-                                chosen = node.id
-                                select(destination)
-                            })
-                            .selectionDisabled(node.destination == nil)
-                            .accessibilityIdentifier("outline.\(node.id)")
-                            .id(node.id)
+                    List(selection: selection) {
+                        ForEach(model.outline) { entry(for: $0) }
                     }
                     .listStyle(.sidebar)
                     #else
@@ -135,13 +123,8 @@ struct OutlineList: View {
                     }
                     #endif
                     let path = model.currentOutlinePath().map(\.id)
-                    #if os(macOS)
-                    // The top-level entry, which shows even when its children are collapsed.
-                    let target = path.first, shown = currentPath.first
-                    #else
-                    expanded.formUnion(path.dropLast())
+                    if path != currentPath { expanded.formUnion(path.dropLast()) }
                     let target = path.last, shown = currentPath.last
-                    #endif
                     currentPath = path
                     guard let target else { return }
                     if !hasScrolled {
@@ -172,10 +155,24 @@ struct OutlineList: View {
         }
     }
 
-    #if os(iOS)
     private func entry(for node: OutlineNode) -> AnyView {
+        #if os(macOS)
+        let item = row(for: node)
+            .contentShape(.rect)
+            // A click on the selected entry doesn't change the
+            // selection, but still goes to the entry's start.
+            .simultaneousGesture(TapGesture().onEnded {
+                guard let destination = node.destination else { return }
+                chosen = node.id
+                select(destination)
+            })
+            .selectionDisabled(node.destination == nil)
+            .tag(node.id)
+            .accessibilityIdentifier("outline.\(node.id)")
+            .id(node.id)
+        #else
         let isCurrent = node.id == currentPath.last
-        let button = Button {
+        let item = Button {
             if let destination = node.destination {
                 select(destination)
             }
@@ -187,7 +184,8 @@ struct OutlineList: View {
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .accessibilityIdentifier("outline.\(node.id)")
         .id(node.id)
-        guard let children = node.children else { return AnyView(button) }
+        #endif
+        guard let children = node.children else { return AnyView(item) }
         let isExpanded = Binding(
             get: { expanded.contains(node.id) },
             set: { if $0 { expanded.insert(node.id) } else { expanded.remove(node.id) } }
@@ -195,10 +193,9 @@ struct OutlineList: View {
         return AnyView(DisclosureGroup(isExpanded: isExpanded) {
             ForEach(children) { entry(for: $0) }
         } label: {
-            button
+            item
         })
     }
-    #endif
 
     #if os(macOS)
     /// The current section; choosing another, by click or arrow keys, goes there.

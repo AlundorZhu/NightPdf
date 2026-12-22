@@ -226,11 +226,12 @@ extension DocumentView {
         updateOffCentre()
     }
 
-    func lockCentre() {
+    func lockCentre(_ locks: Bool) {
         let scrollView = ios.scrollView
-        scrollView.centresAcross = true
+        scrollView.centresAcross = locks
         withoutScrollCallbacks { scrollView.updateInsets() }
         updateOffCentre()
+        guard locks else { return }
         scrollView.setContentOffset(scrollView.clampedOffset(scrollView.contentOffset), animated: true)
     }
 

@@ -50,6 +50,7 @@ final class ReaderModel {
     /// Hidden by tapping the page. The Mac's toolbar and sidebar don't hide.
     var isChromeHidden = false
     private(set) var isOffCentre = false
+    private(set) var isCentreLocked = false
     /// Whether the reader's window is in the foreground and active. Decides
     /// whether to listen for knocks.
     private(set) var isSceneActive = true
@@ -244,8 +245,9 @@ final class ReaderModel {
         view?.step(forward: forward)
     }
 
-    func lockCentre() {
-        view?.lockCentre()
+    func lockCentre(_ locks: Bool) {
+        isCentreLocked = locks
+        view?.lockCentre(locks)
     }
     #endif
 
