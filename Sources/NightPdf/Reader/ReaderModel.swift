@@ -51,6 +51,7 @@ final class ReaderModel {
     var isChromeHidden = false
     private(set) var isOffCentre = false
     private(set) var isCentreLocked = false
+    @ObservationIgnored var backAction: UIAction?
     /// Whether the reader's window is in the foreground and active. Decides
     /// whether to listen for knocks.
     private(set) var isSceneActive = true

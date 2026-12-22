@@ -23,7 +23,8 @@ struct SidebarView: View {
     let model: ReaderModel
     @Binding var isPresented: Bool
     var staysOpen = false
-    @Binding var tab: SidebarTab?
+
+    @State private var tab: SidebarTab?
 
     private var selectedTab: Binding<SidebarTab> {
         Binding(
@@ -56,7 +57,7 @@ struct SidebarView: View {
                 .padding(.bottom, 8)
             }
 
-            switch selectedTab.wrappedValue {
+            switch staysOpen ? .outline : selectedTab.wrappedValue {
             case .outline:
                 OutlineList(model: model) { destination in
                     model.go(to: destination)
@@ -87,11 +88,9 @@ struct OutlineList: View {
     /// IDs of the current section and the entries above it.
     @State private var currentPath: [Int] = []
     @State private var hasScrolled = false
-    #if os(macOS)
     /// The entry last chosen. It stays selected while the reader is on its
     /// page, even if another entry starts on the same page.
     @State private var chosen: OutlineNode.ID?
-    #endif
     @State private var expanded: Set<OutlineNode.ID> = []
 
     var body: some View {
@@ -119,11 +118,9 @@ struct OutlineList: View {
                 }
                 // Again as the reader moves on while it stays open (the Mac's sidebar).
                 .task(id: model.currentPageIndex) {
-                    #if os(macOS)
                     if let chosen, model.outlinePageIndices[chosen] != model.currentPageIndex {
                         self.chosen = nil   // read on past it
                     }
-                    #endif
                     let path = model.currentOutlinePath().map(\.id)
                     if path != currentPath { expanded.formUnion(path.dropLast()) }
                     let target = path.last, shown = currentPath.last
@@ -146,11 +143,12 @@ struct OutlineList: View {
     private func row(for node: OutlineNode) -> some View {
         HStack {
             Text(node.title)
-                .fontWeight(currentPath.contains(node.id) ? .semibold : .regular)
                 #if os(macOS)
+                .fontWeight(currentPath.contains(node.id) ? .semibold : .regular)
                 .foregroundStyle(.primary)
                 #else
-                .foregroundStyle(currentPath.contains(node.id) ? .primary : .secondary)
+                .fontWeight(node.id == (chosen ?? currentPath.last) ? .semibold : .regular)
+                .foregroundStyle(node.id == (chosen ?? currentPath.last) ? .primary : .secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 #endif
@@ -193,7 +191,7 @@ struct OutlineList: View {
             item
         })
         #else
-        let isCurrent = node.id == currentPath.last
+        let isCurrent = node.id == (chosen ?? currentPath.last)
         let isExpanded = expanded.contains(node.id)
         let item = HStack(spacing: 4) {
             Button {
@@ -212,6 +210,7 @@ struct OutlineList: View {
             .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
             Button {
                 if let destination = node.destination {
+                    chosen = node.id
                     select(destination)
                 }
             } label: {

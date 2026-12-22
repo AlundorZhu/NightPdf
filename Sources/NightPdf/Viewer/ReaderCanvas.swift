@@ -53,8 +53,7 @@ struct ReaderCanvas {
             navigation.setNavigationBarHidden(hidesBars, animated: true)
         }
         Self.navigationController(of: view)?.topViewController?.navigationItem.renameDelegate = nil
-        Self.navigationController(of: view)?.topViewController?.navigationItem.leftBarButtonItems?.forEach { $0.hidesSharedBackground = true }
-        Self.navigationController(of: view)?.topViewController?.navigationItem.leadingItemGroups.forEach { $0.barButtonItems.forEach { $0.hidesSharedBackground = true } }
+        Self.navigationController(of: view)?.topViewController?.navigationItem.backAction = nil
         Self.navigationController(of: view)?.interactivePopGestureRecognizer?.isEnabled = view.traitCollection.horizontalSizeClass != .regular
         Self.navigationController(of: view)?.interactiveContentPopGestureRecognizer?.isEnabled = view.traitCollection.horizontalSizeClass != .regular
         #endif

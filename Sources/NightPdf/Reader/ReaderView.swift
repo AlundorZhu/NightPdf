@@ -160,9 +160,9 @@ struct DocumentReader: View {
     @AppStorage("pageLayout") private var layout = PageLayout.continuous
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dismiss) private var dismiss
 
     @State private var showingContents = false
-    @State private var sidebarTab: SidebarTab?
     @State private var showingGoToPage = false
     @State private var showingResults = false
     @State private var showingKnockSettings = false
@@ -176,9 +176,9 @@ struct DocumentReader: View {
     var body: some View {
         HStack(spacing: 0) {
             if showsSidebar {
-                SidebarView(model: model, isPresented: $showingContents, staysOpen: true, tab: $sidebarTab)
+                SidebarView(model: model, isPresented: $showingContents, staysOpen: true)
                     .frame(width: 260)
-                    .background { Color.clear.glassEffect(.regular, in: .rect).ignoresSafeArea() }
+                    .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
                     .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
                         guard drag.translation.width < -60, abs(drag.translation.height) < abs(drag.translation.width) else { return }
                         withAnimation { showingContents = false }
@@ -216,7 +216,7 @@ struct DocumentReader: View {
         }
         .sheet(isPresented: Binding(get: { showingContents && sizeClass != .regular },
                                     set: { showingContents = $0 })) {
-            SidebarView(model: model, isPresented: $showingContents, tab: $sidebarTab)
+            SidebarView(model: model, isPresented: $showingContents)
         }
         .sheet(isPresented: $showingResults) {
             SearchResultsView(search: search)
@@ -298,15 +298,17 @@ struct DocumentReader: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button("Back", systemImage: "chevron.backward") { dismiss() }
+                .accessibilityIdentifier("reader.close")
+        }
+        .sharedBackgroundVisibility(.hidden)
+
         if showsSidebar {
             ToolbarItem(placement: .topBarLeading) {
-                Picker("View", selection: Binding(get: { sidebarTab ?? .initial(for: model) }, set: { sidebarTab = $0 })) {
-                    ForEach(SidebarTab.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .frame(width: 196, alignment: .leading)
-                .accessibilityIdentifier("contents.tab")
+                Color.clear
+                    .frame(width: 196, height: 1)
+                    .accessibilityHidden(true)
             }
             .sharedBackgroundVisibility(.hidden)
         }
