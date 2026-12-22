@@ -23,7 +23,7 @@ struct DocumentReader: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var sidebarVisibility: NavigationSplitViewVisibility
-    @State private var sidebarTab: ContentsTab?
+    @State private var sidebarTab: SidebarTab?
     @State private var showingGoToPage = false
     @State private var showingResults = false
     @FocusState private var searchFieldFocused: Bool
@@ -112,7 +112,7 @@ struct DocumentReader: View {
 
     // MARK: - Sidebar
 
-    private var selectedTab: Binding<ContentsTab> {
+    private var selectedTab: Binding<SidebarTab> {
         Binding(
             get: { sidebarTab ?? .initial(for: model) },
             set: { sidebarTab = $0 }
@@ -124,7 +124,7 @@ struct DocumentReader: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             Picker("View", selection: selectedTab) {
-                ForEach(ContentsTab.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(SidebarTab.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()

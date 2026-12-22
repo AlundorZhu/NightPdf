@@ -1,12 +1,12 @@
 //
-//  ContentsView.swift
+//  SidebarView.swift
 //  NightPdf
 //
 
 import SwiftUI
 
 /// The outline or the page grid: a sheet on iPhone, a sidebar on iPad and the Mac.
-enum ContentsTab: String, CaseIterable, Identifiable {
+enum SidebarTab: String, CaseIterable, Identifiable {
     case outline = "Contents"
     case pages = "Pages"
 
@@ -19,14 +19,13 @@ enum ContentsTab: String, CaseIterable, Identifiable {
 }
 
 #if os(iOS)
-struct ContentsView: View {
+struct SidebarView: View {
     let model: ReaderModel
     @Binding var isPresented: Bool
     var staysOpen = false
+    @Binding var tab: SidebarTab?
 
-    @State private var tab: ContentsTab?
-
-    private var selectedTab: Binding<ContentsTab> {
+    private var selectedTab: Binding<SidebarTab> {
         Binding(
             get: { tab ?? .initial(for: model) },
             set: { tab = $0 }
@@ -36,24 +35,26 @@ struct ContentsView: View {
     var body: some View {
         VStack(spacing: 0) {
             // A NavigationStack here would inherit DocumentGroup's back button.
-            HStack {
-                Picker("View", selection: selectedTab) {
-                    ForEach(ContentsTab.allCases) { Text($0.rawValue).tag($0) }
+            if !staysOpen {
+                ZStack(alignment: .trailing) {
+                    Picker("View", selection: selectedTab) {
+                        ForEach(SidebarTab.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("contents.tab")
+                    Button("Done", systemImage: "xmark", role: .close) { withAnimation { isPresented = false } }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .labelStyle(.iconOnly)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("contents.done")
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .accessibilityIdentifier("contents.tab")
-                Spacer()
-                Button("Done", systemImage: "xmark", role: .close) { withAnimation { isPresented = false } }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .labelStyle(.iconOnly)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("contents.done")
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 8)
 
             switch selectedTab.wrappedValue {
             case .outline:
@@ -113,6 +114,7 @@ struct OutlineList: View {
                         ForEach(model.outline) { entry(for: $0) }
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                     #endif
                 }
                 // Again as the reader moves on while it stays open (the Mac's sidebar).
@@ -145,17 +147,27 @@ struct OutlineList: View {
         HStack {
             Text(node.title)
                 .fontWeight(currentPath.contains(node.id) ? .semibold : .regular)
+                #if os(macOS)
                 .foregroundStyle(.primary)
+                #else
+                .foregroundStyle(currentPath.contains(node.id) ? .primary : .secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                #endif
             Spacer()
             if let page = model.pageIndex(of: node) {
                 Text("\(page + 1)")
                     .monospacedDigit()
+                    #if os(macOS)
                     .foregroundStyle(.primary)
+                    #else
+                    .foregroundStyle(.secondary)
+                    #endif
             }
         }
     }
 
-    private func entry(for node: OutlineNode) -> AnyView {
+    private func entry(for node: OutlineNode, depth: Int = 0) -> AnyView {
         #if os(macOS)
         let item = row(for: node)
             .contentShape(.rect)
@@ -170,21 +182,6 @@ struct OutlineList: View {
             .tag(node.id)
             .accessibilityIdentifier("outline.\(node.id)")
             .id(node.id)
-        #else
-        let isCurrent = node.id == currentPath.last
-        let item = Button {
-            if let destination = node.destination {
-                select(destination)
-            }
-        } label: {
-            row(for: node)
-        }
-        .disabled(node.destination == nil)
-        .listRowBackground(isCurrent ? Color.accentColor.opacity(0.15) : nil)
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .accessibilityIdentifier("outline.\(node.id)")
-        .id(node.id)
-        #endif
         guard let children = node.children else { return AnyView(item) }
         let isExpanded = Binding(
             get: { expanded.contains(node.id) },
@@ -195,6 +192,48 @@ struct OutlineList: View {
         } label: {
             item
         })
+        #else
+        let isCurrent = node.id == currentPath.last
+        let isExpanded = expanded.contains(node.id)
+        let item = HStack(spacing: 4) {
+            Button {
+                withAnimation { expanded.formSymmetricDifference([node.id]) }
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 24, height: 24)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .opacity(node.children == nil ? 0 : 1)
+            .disabled(node.children == nil)
+            .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
+            Button {
+                if let destination = node.destination {
+                    select(destination)
+                }
+            } label: {
+                row(for: node)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(node.destination == nil)
+            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            .accessibilityIdentifier("outline.\(node.id)")
+        }
+        .padding(.leading, CGFloat(depth) * 16)
+        .padding(.trailing, 20)
+        .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(isCurrent ? 0.1 : 0)).padding(.horizontal, 8))
+        .listRowSeparator(.hidden)
+        .id(node.id)
+        guard let children = node.children, isExpanded else { return AnyView(item) }
+        return AnyView(Group {
+            item
+            ForEach(children) { entry(for: $0, depth: depth + 1) }
+        })
+        #endif
     }
 
     #if os(macOS)

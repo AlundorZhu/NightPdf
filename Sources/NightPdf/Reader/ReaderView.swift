@@ -162,6 +162,7 @@ struct DocumentReader: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var showingContents = false
+    @State private var sidebarTab: SidebarTab?
     @State private var showingGoToPage = false
     @State private var showingResults = false
     @State private var showingKnockSettings = false
@@ -175,14 +176,31 @@ struct DocumentReader: View {
     var body: some View {
         HStack(spacing: 0) {
             if showsSidebar {
-                ContentsView(model: model, isPresented: $showingContents, staysOpen: true)
-                    .frame(width: 320)
-                    .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
+                SidebarView(model: model, isPresented: $showingContents, staysOpen: true, tab: $sidebarTab)
+                    .frame(width: 260)
+                    .background { Color.clear.glassEffect(.regular, in: .rect).ignoresSafeArea() }
+                    .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                        guard drag.translation.width < -60, abs(drag.translation.height) < abs(drag.translation.width) else { return }
+                        withAnimation { showingContents = false }
+                    })
                     .transition(.move(edge: .leading))
                 Divider()
                     .ignoresSafeArea()
             }
             reader
+                .overlay(alignment: .leading) {
+                    if sizeClass == .regular && !showingContents {
+                        Color.clear
+                            .frame(width: 20)
+                            .contentShape(.rect)
+                            .gesture(DragGesture(minimumDistance: 10).onEnded { drag in
+                                guard drag.translation.width > 40 else { return }
+                                Signposts.begin("Show Contents")
+                                withAnimation { showingContents = true }
+                            })
+                            .ignoresSafeArea()
+                    }
+                }
         }
         .toolbar { toolbar }
         .focusedSceneValue(\.readerActions, actions)
@@ -198,7 +216,7 @@ struct DocumentReader: View {
         }
         .sheet(isPresented: Binding(get: { showingContents && sizeClass != .regular },
                                     set: { showingContents = $0 })) {
-            ContentsView(model: model, isPresented: $showingContents)
+            SidebarView(model: model, isPresented: $showingContents, tab: $sidebarTab)
         }
         .sheet(isPresented: $showingResults) {
             SearchResultsView(search: search)
@@ -238,7 +256,7 @@ struct DocumentReader: View {
                 .accessibilityHidden(true)
 
             VStack(spacing: 8) {
-                if !model.isChromeHidden && !search.isActive && (model.isCentreLocked || model.isOffCentre) {
+                if sizeClass != .regular && !model.isChromeHidden && !search.isActive && (model.isCentreLocked || model.isOffCentre) {
                     recentreButton
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.trailing, 16)
@@ -280,16 +298,50 @@ struct DocumentReader: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if showsSidebar {
+            ToolbarItem(placement: .topBarLeading) {
+                Picker("View", selection: Binding(get: { sidebarTab ?? .initial(for: model) }, set: { sidebarTab = $0 })) {
+                    ForEach(SidebarTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .frame(width: 196, alignment: .leading)
+                .accessibilityIdentifier("contents.tab")
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+
         if let destination = model.returnStack.last {
             ToolbarItem(placement: .topBarTrailing) {
                 ReturnButton(model: model, destination: destination)
             }
+            .sharedBackgroundVisibility(.hidden)
+        }
+
+        if sizeClass == .regular {
+            if model.isCentreLocked || model.isOffCentre {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(model.isCentreLocked ? "Unlock Page Position" : "Center Page",
+                           systemImage: model.isCentreLocked ? "lock.fill" : "arrow.left.and.right") {
+                        withAnimation { model.lockCentre(!model.isCentreLocked) }
+                    }
+                    .accessibilityIdentifier("reader.recentre")
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Search", systemImage: "magnifyingglass", action: startSearch)
+                    .accessibilityIdentifier("reader.search")
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
 
         ToolbarItem(placement: .topBarTrailing) {
             moreMenu
                 .accessibilityIdentifier("reader.more")
         }
+        .sharedBackgroundVisibility(.hidden)
     }
 
     private func endSearch() {
@@ -363,18 +415,20 @@ struct DocumentReader: View {
     private var bottomBar: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                Button {
-                    if !showingContents { Signposts.begin("Show Contents") }
-                    withAnimation { showingContents.toggle() }
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .frame(width: buttonSide, height: buttonSide)
-                        .contentShape(.circle)
+                if sizeClass != .regular {
+                    Button {
+                        if !showingContents { Signposts.begin("Show Contents") }
+                        withAnimation { showingContents.toggle() }
+                    } label: {
+                        Image(systemName: "list.bullet")
+                            .frame(width: buttonSide, height: buttonSide)
+                            .contentShape(.circle)
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Contents")
+                    .accessibilityIdentifier("reader.contents")
+                    .accessibilityShowsLargeContentViewer()
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Contents")
-                .accessibilityIdentifier("reader.contents")
-                .accessibilityShowsLargeContentViewer()
 
                 Spacer(minLength: 0)
 
@@ -396,15 +450,17 @@ struct DocumentReader: View {
 
                 Spacer(minLength: 0)
 
-                Button(action: startSearch) {
-                    Image(systemName: "magnifyingglass")
-                        .frame(width: buttonSide, height: buttonSide)
-                        .contentShape(.circle)
+                if sizeClass != .regular {
+                    Button(action: startSearch) {
+                        Image(systemName: "magnifyingglass")
+                            .frame(width: buttonSide, height: buttonSide)
+                            .contentShape(.circle)
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Search")
+                    .accessibilityIdentifier("reader.search")
+                    .accessibilityShowsLargeContentViewer()
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Search")
-                .accessibilityIdentifier("reader.search")
-                .accessibilityShowsLargeContentViewer()
             }
         }
         .buttonStyle(.plain)
@@ -622,14 +678,6 @@ struct DocumentReader: View {
                 }
             }
         }
-    }
-}
-
-#Preview {
-    let pdf = URL(filePath: #filePath).appending(path: "../../../../Tests/Assets/tracemonkey.pdf").standardizedFileURL
-    let model = ReaderModel(data: (try? Data(contentsOf: pdf)) ?? Data(), fileURL: nil)
-    if let search = model.search {
-        DocumentReader(model: model, search: search)
     }
 }
 #endif
