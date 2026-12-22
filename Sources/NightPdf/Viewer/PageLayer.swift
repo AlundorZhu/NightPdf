@@ -4,6 +4,7 @@
 //
 
 import QuartzCore
+internal import NightPdfCore
 #if os(macOS)
 import AppKit
 #else
@@ -21,7 +22,8 @@ final class PageLayer: CALayer {
     private(set) var document: HayroDocument?
     private(set) var pageIndex = 0
     private(set) var isNight = false
-    /// The tiles' `contentsScale`: backing scale × render zoom.
+    /// The tiles' `contentsScale`: backing scale × the zoom they are for (the
+    /// fit, or the one the reader chose), so one tile pixel is one screen pixel.
     private(set) var renderScale: CGFloat = 1
     private(set) var tiles: TiledPageLayer?
     /// Where the tiles' top-left corner sits in this layer: on the device
@@ -47,13 +49,6 @@ final class PageLayer: CALayer {
     /// Highlights reach this far past the text, in page points.
     static let highlightOutset: CGFloat = 1
     static let highlightRadius: CGFloat = 1.5
-
-    /// The tiles' render base for a zoom (the fit, or the one the reader
-    /// chose): level 0 is drawn at that zoom's device pixels, one tile pixel
-    /// to one screen pixel (there is no level above it to take instead).
-    static func renderScale(backing: CGFloat, zoom: CGFloat) -> CGFloat {
-        backing * zoom
-    }
 
     init(document: HayroDocument, pageIndex: Int, night: Bool, renderScale: CGFloat) {
         super.init()
@@ -121,11 +116,6 @@ final class PageLayer: CALayer {
 
     var isRefreshingTiles: Bool {
         retiring != nil
-    }
-
-    /// The tiles being replaced, and the part of the page they still show.
-    var retiringTiles: (tiles: TiledPageLayer, shown: CGRect)? {
-        retiring.map { ($0.tiles, $0.clip.frame) }
     }
 
     /// Off screen: drops the tiles, drawn again when the page comes back.
@@ -211,7 +201,8 @@ final class PageLayer: CALayer {
     }
 
     func setRenderScale(_ scale: CGFloat) {
-        guard scale.isFinite, scale > 0, scale != renderScale else { return }
+        guard scale.isFinite, scale > 0,
+              abs(scale - renderScale) > renderScale * DocumentView.tileDensityTolerance else { return }
         renderScale = scale
         withoutAnimation { replaceTiles() }
     }
@@ -239,18 +230,7 @@ final class PageLayer: CALayer {
         withoutAnimation { selection.path = path(quads, outset: 0, radius: 0) }
     }
 
-    /// A user-space point on this page, in the layer's (display) space.
-    func displayPoint(_ user: CGPoint) -> CGPoint {
-        guard let geometry else { return user }
-        return user.applying(geometry.toDisplay)
-    }
-
     // MARK: - Private
-
-    private var geometry: PageGeometry? {
-        guard let document, document.pages.indices.contains(pageIndex) else { return nil }
-        return document.pages[pageIndex]
-    }
 
     private func applyPaper() {
         backgroundColor = isNight ? Self.nightPaper : Self.lightPaper
@@ -312,23 +292,16 @@ final class PageLayer: CALayer {
     /// Rounded rectangles around quads that are upright on screen (text in
     /// any page rotation); a quad turned some other way becomes a polygon.
     private func path(_ quads: [Quad], outset: CGFloat, radius: CGFloat) -> CGPath? {
-        guard !quads.isEmpty, let geometry else { return nil }
+        guard !quads.isEmpty, let page = document?.pages[pageIndex] else { return nil }
         let path = CGMutablePath()
         for quad in quads {
-            let corners = [quad.p0, quad.p1, quad.p2, quad.p3].map { $0.applying(geometry.toDisplay) }
-            guard corners.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { continue }
-            let xs = corners.map(\.x), ys = corners.map(\.y)
-            let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-            let upright = corners.allSatisfy { corner in
-                (abs(corner.x - box.minX) < 0.01 || abs(corner.x - box.maxX) < 0.01)
-                    && (abs(corner.y - box.minY) < 0.01 || abs(corner.y - box.maxY) < 0.01)
-            }
-            if upright {
-                let rect = box.insetBy(dx: -outset, dy: -outset)
+            let shown = page.shown(quad: quad)
+            if shown.isUpright() {
+                let rect = shown.bounds().insetBy(dx: -outset, dy: -outset)
                 let r = min(radius, rect.width / 2, rect.height / 2)
                 path.addRoundedRect(in: rect, cornerWidth: r, cornerHeight: r)
             } else {
-                path.addLines(between: corners)
+                path.addLines(between: [shown.p0, shown.p1, shown.p2, shown.p3])
                 path.closeSubpath()
             }
         }

@@ -5,6 +5,7 @@
 
 #if os(iOS)
 import UIKit
+internal import NightPdfCore
 
 /// VoiceOver's view of the document: one element per page on screen (and
 /// one either side), carrying the page's text, and one per link on those
@@ -32,12 +33,12 @@ final class PageAccessibilityElement: UIAccessibilityElement {
     private var view: DocumentView? { accessibilityContainer as? DocumentView }
 
     override var accessibilityValue: String? {
-        get { view?.document?.textIfLoaded(onPage: page)?.string as String? }
+        get { view?.document?.core.textIfLoaded(page: page)?.string() }
         set {}
     }
 
     override var accessibilityFrame: CGRect {
-        get { view?.accessibilityScreenFrame(page: page, displayRect: nil) ?? .zero }
+        get { view?.accessibilityScreenFrame(page: page) ?? .zero }
         set {}
     }
 }
@@ -45,9 +46,9 @@ final class PageAccessibilityElement: UIAccessibilityElement {
 /// A link: the text under it, or where it goes.
 final class LinkAccessibilityElement: UIAccessibilityElement {
     let page: Int
-    let link: PageLink
+    let link: Link
 
-    init(view: DocumentView, page: Int, index: Int, link: PageLink) {
+    init(view: DocumentView, page: Int, index: Int, link: Link) {
         self.page = page
         self.link = link
         super.init(accessibilityContainer: view)
@@ -58,14 +59,13 @@ final class LinkAccessibilityElement: UIAccessibilityElement {
     private var view: DocumentView? { accessibilityContainer as? DocumentView }
 
     override var accessibilityLabel: String? {
-        get { view?.accessibilityLabel(for: link, onPage: page) }
+        get { view?.document?.core.linkLabel(link: link, page: page) }
         set {}
     }
 
     override var accessibilityFrame: CGRect {
         get {
-            guard let view, let geometry = view.document?.pages[page] else { return .zero }
-            return view.accessibilityScreenFrame(page: page, displayRect: link.rect.applying(geometry.toDisplay))
+            view?.accessibilityScreenFrame(page: page, userRect: link.rect) ?? .zero
         }
         set {}
     }
@@ -78,7 +78,21 @@ final class LinkAccessibilityElement: UIAccessibilityElement {
 
 extension DocumentView {
     override var accessibilityElements: [Any]? {
-        get { currentAccessibilityElements() }
+        get {
+            let pages = platformViewport()?.nearbyPages() ?? []
+            let documentID = document.map(ObjectIdentifier.init)
+            let state = ios.accessibility
+            if pages != state.pages || documentID != state.document {
+                state.pages = pages
+                state.document = documentID
+                state.elements = pages.flatMap { page -> [UIAccessibilityElement] in
+                    let links = document?.core.links(page: page) ?? []
+                    return [PageAccessibilityElement(view: self, page: page)]
+                        + links.enumerated().map { LinkAccessibilityElement(view: self, page: page, index: $0, link: $1) }
+                }
+            }
+            return state.elements
+        }
         set {}
     }
 
@@ -95,8 +109,8 @@ extension DocumentView {
         }
         guard let document, document.pageCount > 0 else { return false }
         userDidInteract()
-        if let viewport = platformViewport(), viewport.isUsable {
-            platformScroll(to: viewport.origin(stepping: forward), animated: false)
+        if let viewport = platformViewport() {
+            platformScroll(to: viewport.originStepping(forward: forward, overlap: nil), animated: false)
         }
         UIAccessibility.post(notification: .pageScrolled,
                              argument: "Page \(currentPageIndex + 1) of \(document.pageCount)")
@@ -115,65 +129,11 @@ extension DocumentView {
         }
     }
 
-    /// A page rectangle in display points (nil: the whole page), on screen.
-    func accessibilityScreenFrame(page: Int, displayRect: CGRect?) -> CGRect {
-        guard let document, document.pages.indices.contains(page) else { return .zero }
-        let rect = displayRect ?? CGRect(origin: .zero, size: document.pages[page].size)
-        let local: CGRect
-        if let pageLayer = livePageLayers[page], pageLayer.superlayer != nil {
-            local = pageLayer.convert(rect, to: layer)
-        } else if layout.frames.indices.contains(page), let viewport = platformViewport(), viewport.isUsable {
-            let frame = layout.frames[page]
-            local = CGRect(x: (frame.minX + rect.minX - viewport.origin.x) * viewport.zoom,
-                           y: (frame.minY + rect.minY - viewport.origin.y) * viewport.zoom,
-                           width: rect.width * viewport.zoom, height: rect.height * viewport.zoom)
-        } else {
-            return .zero
-        }
-        return UIAccessibility.convertToScreenCoordinates(local, in: self)
-    }
-
-    /// The text under a link, or else its web host or target page.
-    func accessibilityLabel(for link: PageLink, onPage page: Int) -> String {
-        if let text = document?.textIfLoaded(onPage: page), let range = text.range(under: link) {
-            let words = text.string.substring(with: range).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if !words.isEmpty { return words }
-        }
-        switch link.action {
-        case .url(let url): return url.host() ?? url.absoluteString
-        case .goTo(let destination): return "Page \(destination.pageIndex + 1)"
-        case .named(.next): return "Next Page"
-        case .named(.previous): return "Previous Page"
-        case .named(.first): return "First Page"
-        case .named(.last): return "Last Page"
-        case .unsupported: return "Link"
-        }
-    }
-
-    private func currentAccessibilityElements() -> [Any] {
-        let pages = accessibilityPages()
-        let documentID = document.map(ObjectIdentifier.init)
-        let state = ios.accessibility
-        if pages != state.pages || documentID != state.document {
-            state.pages = pages
-            state.document = documentID
-            state.elements = pages.flatMap { page -> [UIAccessibilityElement] in
-                let links = document?.links(onPage: page) ?? []
-                return [PageAccessibilityElement(view: self, page: page)]
-                    + links.enumerated().map { LinkAccessibilityElement(view: self, page: page, index: $0, link: $1) }
-            }
-        }
-        return state.elements
-    }
-
-    /// The pages on screen and one either side.
-    private func accessibilityPages() -> [Int] {
-        guard let document, document.pageCount > 0, let viewport = platformViewport(), viewport.isUsable else {
-            return []
-        }
-        let shown = layout.rows(intersecting: viewport.visible).flatMap { Array(layout.rows[$0].pages) }
-        guard let first = shown.min(), let last = shown.max() else { return [] }
-        return Array(max(first - 1, 0)...min(last + 1, document.pageCount - 1))
+    /// Where a page, or a rectangle on it in user space, is on screen now.
+    func accessibilityScreenFrame(page: Int, userRect: CGRect? = nil) -> CGRect {
+        guard let document, document.pages.indices.contains(page), let viewport = platformViewport(),
+              let rect = viewport.documentRect(user: userRect ?? document.pages[page].crop, page: page) else { return .zero }
+        return UIAccessibility.convertToScreenCoordinates(ios.scrollView.contentView.convert(rect, to: self), in: self)
     }
 }
 #endif

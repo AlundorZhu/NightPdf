@@ -6,8 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
-use api_support::{block_on, fetched, open};
-use nightpdf_core::api::{Document, Search, TextRange};
+use api_support::{block_on, fetched, open, render, tile};
+use nightpdf_core::api::{CancelToken, Document, Growth, ResultsListing, Search, TextRange};
 use nightpdf_core::testing;
 use proptest::prelude::*;
 use support::pdf::{PageSpec, simple};
@@ -26,30 +26,27 @@ fn pages(pages: &[&[&str]]) -> Arc<Document> {
 }
 
 /// Every match the search hands out, in order, with its page; and whether it was capped.
-fn collect(search: &Search) -> (Vec<(u32, TextRange)>, bool) {
-    let (mut found, mut capped) = (Vec::new(), false);
+fn collect(search: &Search) -> (Vec<(usize, TextRange)>, bool) {
     loop {
         let update = block_on(search.next_update()).unwrap();
-        for page in update.pages {
-            found.extend(page.ranges.into_iter().map(|range| (page.page, range)));
-        }
-        capped |= update.capped;
         if update.done {
-            return (found, capped);
+            let found: Vec<_> = (0..).map_while(|index| search.match_at(index)).map(|found| (found.page, found.range)).collect();
+            assert_eq!(found.len(), update.count);
+            return (found, update.capped);
         }
     }
 }
 
-fn search(doc: &Document, query: &str, start: u32, limit: usize) -> (Vec<(u32, TextRange)>, bool) {
+fn search(doc: &Arc<Document>, query: &str, start: usize, limit: usize) -> (Vec<(usize, TextRange)>, bool) {
     collect(&testing::search(doc, query, start, limit))
 }
 
-fn all(doc: &Document, query: &str) -> Vec<(u32, TextRange)> {
-    collect(&doc.search(query.into(), 0).unwrap()).0
+fn all(doc: &Arc<Document>, query: &str) -> Vec<(usize, TextRange)> {
+    collect(&doc.clone().search(query.into(), 0).unwrap()).0
 }
 
 fn substring(utf16: &[u16], range: TextRange) -> String {
-    String::from_utf16_lossy(&utf16[range.start as usize..range.end as usize])
+    String::from_utf16_lossy(&utf16[range.start..range.end])
 }
 
 #[test]
@@ -60,7 +57,7 @@ fn phrases_match_across_line_breaks() {
     let (page, range) = found[0];
     let text = doc.text_blocking(page).unwrap();
     assert_eq!(substring(&testing::utf16(&text), range), "night\nvision", "the range is in the page's own text");
-    assert_eq!(block_on(doc.snippet(page, range, None)).unwrap().matched, "night vision");
+    assert_eq!(block_on(doc.clone().snippet(page, range, CancelToken::new())).unwrap().matched, "night vision");
 
     // However the query is spaced or cased.
     assert_eq!(all(&doc, "  NIGHT \t vision "), found);
@@ -85,7 +82,7 @@ fn matches_do_not_overlap() {
 /// the text, the query and the UTF-16 ranges it found.
 #[test]
 fn folds_as_nsstring_does() {
-    let cases: [(&str, &str, &[(u32, u32)]); 16] = [
+    let cases: [(&str, &str, &[(usize, usize)]); 16] = [
         ("Straße", "STRASSE", &[(0, 6)]),
         ("Straße", "ss", &[(4, 5)]),
         ("ß", "s", &[]),
@@ -104,7 +101,7 @@ fn folds_as_nsstring_does() {
         ("a\u{a0}b", "a b", &[]),
     ];
     for (text, query, expected) in cases {
-        let found: Vec<(u32, u32)> = testing::find(text, query).iter().map(|r| (r.start, r.end)).collect();
+        let found: Vec<(usize, usize)> = testing::find(text, query).iter().map(|r| (r.start, r.end)).collect();
         assert_eq!(found, expected, "{text:?} / {query:?}");
     }
 }
@@ -122,8 +119,8 @@ proptest! {
         let utf16: Vec<u16> = text.encode_utf16().collect();
         let mut end = 0;
         for range in testing::find(&text, &query) {
-            prop_assert!(range.start >= end && range.start < range.end && range.end as usize <= utf16.len());
-            let matched = String::from_utf16(&utf16[range.start as usize..range.end as usize]);
+            prop_assert!(range.start >= end && range.start < range.end && range.end <= utf16.len());
+            let matched = String::from_utf16(&utf16[range.start..range.end]);
             prop_assert!(matched.is_ok(), "{:?} splits a character", range);
             prop_assert_eq!(testing::folded(&matched.unwrap()), testing::folded_query(&query));
             end = range.end;
@@ -137,7 +134,7 @@ proptest! {
         let mut expected = Vec::new();
         let mut from = 0;
         while let Some(at) = haystack[from..].find(&needle) {
-            expected.push(TextRange { start: (from + at) as u32, end: (from + at + needle.len()) as u32 });
+            expected.push(TextRange { start: from + at, end: from + at + needle.len() });
             from += at + needle.len();
         }
         prop_assert_eq!(testing::find(&text, &query), expected);
@@ -171,12 +168,23 @@ fn results_come_in_page_order() {
     let doc = pages(&page_refs);
     let found = all(&doc, "night");
     assert_eq!(found.len(), counts.iter().sum::<usize>());
-    let order: Vec<(u32, u32)> = found.iter().map(|(page, range)| (*page, range.start)).collect();
+    let order: Vec<(usize, usize)> = found.iter().map(|(page, range)| (*page, range.start)).collect();
     assert!(order.is_sorted());
     assert_eq!((0..40).map(|page| found.iter().filter(|f| f.0 == page).count()).collect::<Vec<_>>(), counts);
     assert_eq!(testing::search_texts(&doc).0, 40);
     doc.drop_search_texts();
     assert_eq!(testing::search_texts(&doc), (0, 0));
+}
+
+/// With every thread searching, a tile is drawn between two pages, not after the last one.
+#[test]
+fn a_tile_does_not_wait_for_a_search() {
+    let lines = vec!["Wear goggles for night vision."; 20];
+    let doc = pages(&vec![&lines[..]; 3_000]);
+    let search = doc.clone().search("night".into(), 0).unwrap();
+    assert!(render(&doc, tile(0, 1.0, 0.0, 0.0, 256, 256)).is_ok());
+    assert!(testing::search_texts(&doc).0 < 3_000, "the search was over before the tile");
+    assert_eq!(collect(&search).0.len(), 60_000);
 }
 
 /// The search starts at the given page, goes on to the last one, then from the first page
@@ -192,6 +200,31 @@ fn searches_from_the_start_page_and_wraps_round() {
     let (found, capped) = search(&doc, "night", 3, 3);
     assert!(capped);
     assert_eq!(found.iter().map(|f| f.0).collect::<Vec<_>>(), [3, 4, 0]);
+}
+
+/// The results list around a match, once the search is over: in page order, with more pages before
+/// and after on request.
+#[test]
+fn results_are_listed_around_the_current_match() {
+    let doc = pages(&vec![&["night night night"][..]; 1_000]);
+    let search = doc.clone().search("night".into(), 400).unwrap();
+    let count = collect(&search).0.len();
+    assert_eq!((count, search.ranges(3).len()), (3_000, 3));
+    let last = search.match_at(count - 1).unwrap();
+    assert_eq!((last.id, last.page, last.range), (count - 1, 399, search.ranges(399)[2]), "just before the start page");
+
+    let listed = |listing: &ResultsListing| (listing.pages[0].page, listing.pages.last().unwrap().page);
+    let around = search.listing(None, 300, None).unwrap();   // page 500
+    let (first, last) = listed(&around);
+    assert!(first < 500 && last > 500 && around.has_earlier && around.has_later && around.window.offers_earlier);
+    assert!((400..=520).contains(&(around.pages.len() * 4)), "about 500 rows, each page's header one");
+    let matches = around.pages.iter().flat_map(|page| &page.matches);
+    assert!(matches.clone().all(|found| search.match_at(found.id).as_ref() == Some(found)));
+    let earlier = search.listing(Some(around.window), 300, Some(Growth::Earlier)).unwrap();
+    assert!(listed(&earlier).0 < first && listed(&earlier).1 == last);
+    let later = search.listing(Some(earlier.window), 300, Some(Growth::Later)).unwrap();
+    assert!(listed(&later).0 == listed(&earlier).0 && listed(&later).1 > last);
+    assert!(search.listing(None, count, None).is_none());
 }
 
 /// However long the document, the kept texts stay within their budget; pages past it are read
@@ -217,16 +250,16 @@ fn page_texts_stay_within_budget() {
 fn snippets_are_made_for_results() {
     let doc = open(fetched("tracemonkey")).unwrap();
     let (page, range) = all(&doc, "tracemonkey")[0];
-    let snippet = block_on(doc.snippet(page, range, None)).unwrap();
+    let snippet = block_on(doc.clone().snippet(page, range, CancelToken::new())).unwrap();
     assert_eq!(snippet.matched.to_lowercase(), "tracemonkey");
     doc.drop_search_texts();
-    assert_eq!(block_on(doc.snippet(page, range, None)).unwrap(), snippet);
+    assert_eq!(block_on(doc.clone().snippet(page, range, CancelToken::new())).unwrap(), snippet);
 }
 
 fn snippet(text: &str, matched: &str, occurrence: usize) -> (String, String, String) {
     let at = text.match_indices(matched).nth(occurrence).unwrap().0;
-    let start = text[..at].encode_utf16().count() as u32;
-    let range = TextRange { start, end: start + matched.encode_utf16().count() as u32 };
+    let start = text[..at].encode_utf16().count();
+    let range = TextRange { start, end: start + matched.encode_utf16().count() };
     let snippet = testing::snippet(text, range);
     (snippet.head, snippet.matched, snippet.tail)
 }
@@ -255,4 +288,44 @@ fn snippet_collapses_whitespace_and_bolds_the_matched_occurrence() {
     assert_eq!(snippet("cat dog cat", "cat", 1), ("cat dog ".into(), "cat".into(), String::new()));
     let past = testing::snippet("short", TextRange { start: 5, end: 15 });
     assert!(past.head.is_empty() && past.matched.is_empty() && past.tail.is_empty());
+}
+
+/// A list opened while the search runs, at any point of it, keeps the pages above the current match
+/// as they are while the rest comes in, wrapped pages included, takes in later pages below it up to
+/// about `ROWS` rows, and once the search is over offers the earlier ones.
+#[test]
+fn a_list_opened_during_a_search_keeps_the_pages_above_the_current_match() {
+    let (count, start, chunk) = (2_000, 1_000, 50);
+    let results = |steps: usize| {
+        let mut pages = Vec::new();
+        let mut first = 0;
+        for page in (0..steps).map(|step| (start + step) % count).filter(|page| page % 7 != 0) {
+            pages.push(testing::Found { page, first, count: 1 + page % 3 });
+            first += 1 + page % 3;
+        }
+        pages.sort_by_key(|found| found.page);
+        testing::Results { pages, start, is_finding: steps < count }
+    };
+    for current_page in [start + 1, 150] {   // near the reader's page, and one on a wrapped page
+        for opened in (chunk..=count).step_by(chunk) {
+            let at_opening = results(opened);
+            let Some(current) = at_opening.pages.iter().find(|found| found.page == current_page) else { continue };
+            let mut window = None;
+            let mut above = None;
+            for steps in (opened..=count).step_by(chunk) {
+                let all = results(steps);
+                let (listed, segment, range) = all.listed(window, current.first, None).unwrap();
+                window = Some(listed);
+                let shown: Vec<usize> = all.pages[range.clone()].iter().map(|found| found.page).collect();
+                let place = shown.iter().position(|&page| page == current_page).unwrap();
+                assert_eq!(above.get_or_insert(shown[..=place].to_vec())[..], shown[..=place], "opened at {opened}, {steps} searched");
+                let rows: usize = all.pages[range.clone()].iter().map(|found| found.count + 1).sum();
+                assert!(rows <= testing::ROWS + 8, "{rows} rows");
+                if !all.is_finding {
+                    assert!(listed.last.is_some());
+                    assert_eq!((segment.start, range.start > 0), (0, shown[0] != all.pages[0].page));
+                }
+            }
+        }
+    }
 }

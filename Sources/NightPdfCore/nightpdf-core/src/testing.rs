@@ -1,26 +1,20 @@
-//! Test hooks; not exported to Swift. The internal results behind the API (page infos, links and
-//! outline before conversion, text items and lines) and a worker on the calling thread, which
-//! runs what a pool thread runs with any render flags.
+//! Test hooks; not exported to Swift. The internals behind the API (caches, text items and lines)
+//! and a worker on the calling thread, which runs what a pool thread runs with any render flags.
 
 use std::sync::{Arc, Weak};
 
 use hayro::hayro_syntax::Pdf;
 
 use crate::api::{CoreError, Document, PageText, Search, Snippet, TextRange};
-use crate::nav::Nav;
-use crate::pool::pool;
+use crate::pool::{self, POOL};
 use crate::render;
 
 pub use crate::doc::DECODED_BUDGET;
-pub use crate::kept::{LINK_PAGES, TEXT_PAGES};
+pub use crate::api::{LINK_PAGES, TEXT_PAGES};
+pub use crate::results::{Found, ROWS, Results};
 pub use crate::search::{MAX_RESULTS, TEXT_BUDGET, Texts};
 pub use crate::types::*;
 pub use crate::worker::GLYPH_BUDGET;
-
-/// The pool's key for the document's workers.
-pub fn id(document: &Document) -> u64 {
-    document.id
-}
 
 /// Decoded page content the document's current parse holds.
 pub fn decoded_bytes(document: &Document) -> usize {
@@ -32,21 +26,26 @@ pub fn current_pdf(document: &Document) -> Weak<Pdf> {
     Arc::downgrade(&document.inner.pdf())
 }
 
-/// Makes the document's worker on every started pool thread; returns how many threads.
+/// Makes the document's worker on every pool thread; returns how many threads.
 pub fn make_workers(document: &Document) -> usize {
-    let (id, inner) = (document.id, document.inner.clone());
-    pool()
-        .on_every_thread(move |ts| {
-            ts.worker(id, &inner);
-        })
-        .map_or(0, |made| made.len())
+    POOL.broadcast(|_| pool::with_worker(document, |_| ())).len()
 }
 
-/// The glyph bytes of the document's worker on each started pool thread that has one.
+/// The glyph bytes of the document's worker on each pool thread that has one.
 pub fn glyph_cache_bytes(document: &Document) -> Vec<usize> {
+    let (sender, bytes) = std::sync::mpsc::channel();
     let id = document.id;
-    let answers = pool().on_every_thread(move |ts| ts.existing_worker(id).map(|w| w.glyph_cache_bytes()));
-    answers.unwrap_or_default().into_iter().flatten().collect()
+    pool::change_workers(move |workers| {
+        if let Some(worker) = workers.get(&id) {
+            let _ = sender.send(worker.glyph_cache_bytes());
+        }
+    });
+    bytes.iter().collect()
+}
+
+/// What a call answers when the core panics on a pool thread.
+pub fn panic_on_the_pool(document: &Document) -> Result<(), CoreError> {
+    POOL.install(|| pool::with_worker(document, |_| panic!("boom on the pool")))
 }
 
 /// Runs `body` inside the guard of the throwing exports.
@@ -59,27 +58,9 @@ pub fn query<T>(empty: T, body: impl FnOnce() -> T) -> T {
     crate::api::query(empty, body)
 }
 
-/// Every page's info, as computed at open.
-pub fn page_infos(document: &Document) -> Vec<PageInfo> {
-    document.inner.infos.clone()
-}
-
-/// The page's links as `Document::links` reads them, before conversion: the links, their quads
-/// and the string table of their URIs.
-pub fn links(document: &Document, page: u32) -> (Vec<RawLink>, Vec<QuadF>, Vec<u8>) {
-    let pdf = document.inner.pdf();
-    Nav::new(&document.inner, &pdf).links(page as usize)
-}
-
-/// The outline as `Document::outline` reads it, before conversion: the entries in pre-order with
-/// their depths, and the string table of their titles and URIs.
-pub fn outline(document: &Document) -> (Vec<RawOutlineItem>, Vec<u8>) {
-    let pdf = document.inner.pdf();
-    Nav::new(&document.inner, &pdf).outline()
-}
-
-pub fn kept_pages(document: &Document) -> (Vec<u32>, Vec<u32>) {
-    (document.texts.pages(), document.links.pages())
+/// The pages whose text and links are kept, the least recently used first.
+pub fn kept_pages(document: &Document) -> (Vec<usize>, Vec<usize>) {
+    (document.texts.lock().iter().rev().map(|(&page, _)| page).collect(), document.links.lock().iter().rev().map(|(&page, _)| page).collect())
 }
 
 /// The page text's UTF-16 units, unpaired surrogates included.
@@ -98,9 +79,8 @@ pub fn lines(text: &PageText) -> Vec<TextLine> {
 }
 
 /// A search like `Document::search` that stops at `limit` matches.
-pub fn search(document: &Document, query: &str, start: u32, limit: usize) -> Arc<Search> {
-    let run = crate::search::Run::start(document.id, document.inner.clone(), document.search_texts.clone(), query, start, limit);
-    Arc::new(Search(run))
+pub fn search(document: &Arc<Document>, query: &str, start: usize, limit: usize) -> Arc<Search> {
+    Arc::new(Search(crate::search::Run::start(document.clone(), query, start, limit)))
 }
 
 /// The pages whose text searches keep, and their bytes.
@@ -144,24 +124,22 @@ impl Worker {
         Self(crate::worker::Worker::new(document.inner.clone()))
     }
 
-    /// Renders the tile into `out`, which must be exactly its size: `OK`, `ERR_ARGUMENT` for a
-    /// tile past the limits or a buffer of another size, or `ERR_PAGE_RANGE`; the message of a
-    /// caught panic as `Err`. On anything but `OK` the buffer holds paper.
-    pub fn render(&mut self, tile: &TileRequest, out: &mut [u8]) -> Result<i32, String> {
-        let result = match render::checked_len(tile) {
-            Some(len) if len == out.len() => self.0.guarded(|worker| render::render(worker, tile, out)),
-            _ => Ok(ERR_ARGUMENT),
-        };
-        if result != Ok(OK) {
-            render::fill_paper(out, tile.flags);
+    /// Renders the tile into `out`; `Failed` for a tile past the limits, a buffer of another size
+    /// or a caught panic.
+    pub fn render(&mut self, tile: &TileRequest, out: &mut [u8]) -> Result<(), CoreError> {
+        let failed = |message| CoreError::Failed { message };
+        match render::checked_len(tile) {
+            Some(len) if len == out.len() => {
+                self.0.guarded(|worker| render::render(worker, tile, out)).map_err(failed).flatten()
+            }
+            _ => Err(failed("a bad tile".into())),
         }
-        result
     }
 
     /// The page's text (None when `page` is out of range), or the message of a caught panic.
-    pub fn text(&mut self, page: u32) -> Result<Option<Arc<PageText>>, String> {
+    pub fn text(&mut self, page: usize) -> Result<Option<Arc<PageText>>, String> {
         let text = self.0.guarded(|worker| worker.text(page))?;
-        Ok(text.map(|inner| Arc::new(PageText { page, inner })))
+        Ok(text.map(|inner| Arc::new(PageText { inner })))
     }
 
     /// Drops the caches and render buffers; the next call rebuilds them from the current parse.

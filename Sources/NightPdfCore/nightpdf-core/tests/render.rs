@@ -1,5 +1,6 @@
 mod support;
 
+use nightpdf_core::api::{CoreError, PageBox};
 use nightpdf_core::night;
 use support::pdf::{PageSpec, PdfBuilder, simple};
 use support::*;
@@ -37,39 +38,40 @@ fn tiles_stitch_into_the_full_page() {
 
 const MEDIA: &str = "/MediaBox [0 0 612 792]";
 
-fn info_case(entries: &str) -> PageInfo {
+fn info_case(entries: &str) -> PageBox {
     let doc = open(simple(&[PageSpec::new(entries, "")])).unwrap();
-    doc.infos()[0]
+    doc.0.pages()[0]
 }
 
 #[test]
-fn page_infos_for_rotation_and_crop() {
-    let cases: [(&str, [f64; 6], (f64, f64), i32); 5] = [
+fn page_boxes_for_rotation_and_crop() {
+    let cases: [(&str, [f64; 6], (f64, f64), u16); 5] = [
         ("", [1.0, 0.0, 0.0, -1.0, 0.0, 792.0], (612.0, 792.0), 0),
         ("/Rotate 90", [0.0, 1.0, 1.0, 0.0, 0.0, 0.0], (792.0, 612.0), 90),
         ("/Rotate 180", [-1.0, 0.0, 0.0, 1.0, 612.0, 0.0], (612.0, 792.0), 180),
         ("/Rotate 270", [0.0, -1.0, -1.0, 0.0, 792.0, 612.0], (792.0, 612.0), 270),
         ("/Rotate -90", [0.0, -1.0, -1.0, 0.0, 792.0, 612.0], (792.0, 612.0), 270),
     ];
-    for (entries, transform, size, rotation) in cases {
+    let transform = |info: &PageBox| info.to_display.as_coeffs().map(|v| v + 0.0);
+    for (entries, to_display, size, rotation) in cases {
         let info = info_case(&format!("{MEDIA} {entries}"));
-        assert_eq!(info.transform.map(|v| v + 0.0), transform, "{entries}");
-        assert_eq!((info.width, info.height), size, "{entries}");
+        assert_eq!(transform(&info), to_display, "{entries}");
+        assert_eq!((info.size.width, info.size.height), size, "{entries}");
         assert_eq!(info.rotation, rotation, "{entries}");
-        assert_eq!((info.crop_x0, info.crop_y0, info.crop_x1, info.crop_y1), (0.0, 0.0, 612.0, 792.0));
+        assert_eq!((info.crop.x0, info.crop.y0, info.crop.x1, info.crop.y1), (0.0, 0.0, 612.0, 792.0));
     }
     // 02's measured case: crop [50 100 400 600] on media [-100 -50 512 742], Rotate 90.
     let info = info_case("/MediaBox [-100 -50 512 742] /CropBox [50 100 400 600] /Rotate 90");
-    assert_eq!(info.transform.map(|v| v + 0.0), [0.0, 1.0, 1.0, 0.0, -100.0, -50.0]);
-    assert_eq!((info.width, info.height), (500.0, 350.0));
-    assert_eq!((info.crop_x0, info.crop_y0, info.crop_x1, info.crop_y1), (50.0, 100.0, 400.0, 600.0));
+    assert_eq!(transform(&info), [0.0, 1.0, 1.0, 0.0, -100.0, -50.0]);
+    assert_eq!((info.size.width, info.size.height), (500.0, 350.0));
+    assert_eq!((info.crop.x0, info.crop.y0, info.crop.x1, info.crop.y1), (50.0, 100.0, 400.0, 600.0));
     // Crop is intersected with the media box.
     let info = info_case("/MediaBox [0 0 300 300] /CropBox [-50 100 200 500]");
-    assert_eq!((info.crop_x0, info.crop_y0, info.crop_x1, info.crop_y1), (0.0, 100.0, 200.0, 300.0));
-    assert_eq!((info.width, info.height), (200.0, 200.0));
+    assert_eq!((info.crop.x0, info.crop.y0, info.crop.x1, info.crop.y1), (0.0, 100.0, 200.0, 300.0));
+    assert_eq!((info.size.width, info.size.height), (200.0, 200.0));
     // A page without area is A4.
     let info = info_case("/MediaBox [10 10 10 510]");
-    assert!((info.width - 595.2756).abs() < 0.001 && (info.height - 841.8898).abs() < 0.001, "{info:?}");
+    assert!((info.size.width - 595.2756).abs() < 0.001 && (info.size.height - 841.8898).abs() < 0.001, "{info:?}");
 }
 
 #[test]
@@ -87,7 +89,7 @@ fn rotated_pages_render_where_the_transform_says() {
 }
 
 #[test]
-fn guards_reject_bad_tiles_and_leave_paper() {
+fn guards_reject_bad_tiles() {
     let doc = open(fetched("tracemonkey")).unwrap();
     let w = doc.worker();
     let bad = [
@@ -102,26 +104,18 @@ fn guards_reject_bad_tiles_and_leave_paper() {
         tile(0, 0, 1.0, 0.0, 0.0, 1, 9000),
     ];
     for t in bad {
-        let (rc, buf) = w.render(t);
-        assert_eq!(rc, ERR_ARGUMENT, "{t:?}");
-        assert!(buf.iter().all(|&b| b == 255), "{t:?}: buffer is white");
+        assert!(matches!(w.render(t).0, Err(CoreError::Failed { .. })), "{t:?}");
     }
     // The highest scale is drawn (a 16 × level of a large render base).
     let (rc, buf) = w.render(tile(0, 0, 256.0, 30000.0, 40000.0, 16, 16));
     assert_eq!(rc, OK);
     assert!(buf.iter().any(|&b| b != 7), "the tile is written");
-    let (rc, buf) = w.render(tile(0, RENDER_NIGHT, f64::NAN, 0.0, 0.0, 8, 8));
-    assert_eq!(rc, ERR_ARGUMENT);
-    assert!(buf.chunks(4).all(|p| p == [25, 25, 25, 255]), "night paper on error");
-    let (rc, buf) = w.render(tile(14, 0, 1.0, 0.0, 0.0, 8, 8));
-    assert_eq!(rc, ERR_PAGE_RANGE);
-    assert!(buf.iter().all(|&b| b == 255));
+    assert_eq!(w.render(tile(14, 0, 1.0, 0.0, 0.0, 8, 8)).0, Err(CoreError::PageRange));
     // A buffer shorter or longer than the tile.
     let t = tile(0, 0, 1.0, 0.0, 0.0, 16, 16);
     for len in [15 * 16 * 4, 16 * 16 * 4 + 4] {
         let mut wrong = vec![0u8; len];
-        assert_eq!(w.0.borrow_mut().render(&t, &mut wrong), Ok(ERR_ARGUMENT));
-        assert!(wrong.iter().all(|&b| b == 255));
+        assert!(matches!(w.0.borrow_mut().render(&t, &mut wrong), Err(CoreError::Failed { .. })));
     }
     // Still usable.
     assert_eq!(w.render(tile(0, 0, 1.0, 0.0, 0.0, 16, 16)).0, OK);

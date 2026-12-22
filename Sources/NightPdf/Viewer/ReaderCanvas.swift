@@ -18,11 +18,13 @@ struct ReaderCanvas {
     let hidesBars: Bool
     /// See `DocumentView.bottomObscuredHeight`.
     let bottomObscuredHeight: CGFloat
+    /// The sidebar's, beside which the page and the navigation bar go.
+    let sidebarWidth: CGFloat
     #endif
 
     func makeView() -> DocumentView {
         let view = DocumentView(frame: .zero)
-        model.apply(invertsPages: invertsPages)
+        view.invertsPages = invertsPages
         model.attach(view, layout: layout)
         #if os(iOS)
         view.onBackgroundTap = { [weak model, weak view] in
@@ -34,7 +36,7 @@ struct ReaderCanvas {
                 return
             }
             withAnimation(.easeInOut(duration: 0.2)) {
-                model.isChromeHidden.toggle()
+                model.hidesBars.toggle()
             }
         }
         #endif
@@ -42,32 +44,31 @@ struct ReaderCanvas {
     }
 
     func updateView(_ view: DocumentView) {
-        model.apply(invertsPages: invertsPages)
         view.layoutMode = layout
-        view.invertsPages = model.invertsPages
+        view.invertsPages = invertsPages
         view.highlights = highlights
         #if os(iOS)
         view.bottomObscuredHeight = bottomObscuredHeight
-        // DocumentGroup's navigation controller ignores SwiftUI's toolbar visibility.
-        if let navigation = Self.navigationController(of: view), navigation.isNavigationBarHidden != hidesBars {
+        // DocumentGroup's navigation controller, set here as it ignores
+        // SwiftUI's toolbar visibility and has no other way to these.
+        guard let navigation = sequence(first: view as UIResponder, next: \.next).lazy
+            .compactMap({ ($0 as? UIViewController)?.navigationController }).first else { return }
+        if navigation.isNavigationBarHidden != hidesBars {
             navigation.setNavigationBarHidden(hidesBars, animated: true)
         }
+        navigation.additionalSafeAreaInsets.left = sidebarWidth
+        let touches = view.ios.sidebarTouches
+        touches.reader = navigation.topViewController?.view
+        touches.frame = CGRect(x: 0, y: 0, width: sidebarWidth, height: navigation.navigationBar.frame.maxY)
+        if touches.superview == nil { navigation.view.addSubview(touches) }
+        // No renaming from the title, and no back button beside the reader's own.
+        navigation.topViewController?.navigationItem.renameDelegate = nil
+        navigation.topViewController?.navigationItem.backAction = nil
+        // A swipe from the left opens the sidebar instead of going back.
+        navigation.interactivePopGestureRecognizer?.isEnabled = false
+        navigation.interactiveContentPopGestureRecognizer?.isEnabled = false
         #endif
     }
-
-    #if os(iOS)
-    /// The navigation controller of the view controller the view is in, if any.
-    private static func navigationController(of view: UIView) -> UINavigationController? {
-        var responder: UIResponder? = view
-        while let next = responder?.next {
-            if let controller = next as? UIViewController, let navigation = controller.navigationController {
-                return navigation
-            }
-            responder = next
-        }
-        return nil
-    }
-    #endif
 }
 
 #if os(macOS)

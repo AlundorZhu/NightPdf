@@ -7,6 +7,7 @@
 import Testing
 import UIKit
 @testable import NightPdf
+import NightPdfCore
 
 /// The iOS document view's memory over a long document, in a real window of
 /// the test host: scrolling end to end with flings, zooming to the maximum
@@ -88,7 +89,7 @@ struct IOSMemoryTests {
 
     static func settledBase() async -> Int {
         _ = document
-        HayroDocument.trimAllWorkers()
+        trimAllWorkers()
         try? await Task.sleep(for: .seconds(0.3))
         return Footprint.relieved
     }
@@ -113,7 +114,6 @@ struct IOSMemoryTests {
         try await body(host!, reading)
 
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: UIApplication.shared)
-        MemoryPressure.shared.handleMemoryPressure()
         await host?.frames(1)
         let warned = reading("after memory warning")
         #expect(warned.now <= Self.budget.idle,
@@ -128,7 +128,7 @@ struct IOSMemoryTests {
         host?.close()
         host = nil
         try? await Task.sleep(for: .seconds(0.5))
-        HayroDocument.trimAllWorkers()
+        trimAllWorkers()
         try? await Task.sleep(for: .seconds(0.5))
         malloc_zone_pressure_relief(nil, 0)
         let closed = reading("closed")
@@ -218,7 +218,7 @@ struct IOSMemoryTests {
             await host.frames(0.3)
             host.close()
             await host.frames(0.3)
-            HayroDocument.trimAllWorkers()
+            trimAllWorkers()
             await host.frames(0.3)
             after.append(Footprint.current - base)
             log.note("closed \(round)", now: after.last!, peak: after.last!)

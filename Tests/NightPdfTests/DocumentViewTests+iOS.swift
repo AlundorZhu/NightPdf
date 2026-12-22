@@ -7,6 +7,7 @@
 import Testing
 import UIKit
 @testable import NightPdf
+import NightPdfCore
 
 /// The iOS document view in a real window of the test host: fit, refit on
 /// size changes, manual zoom, pending jumps and restores, insets, links and
@@ -56,7 +57,7 @@ struct DocumentViewTests {
         /// A user-space point of a page, in the view's coordinates.
         func viewPoint(_ user: CGPoint, page: Int) throws -> CGPoint {
             let viewport = try #require(view.platformViewport())
-            let document = viewport.documentPoint(user, page: page)
+            let document = try #require(viewport.documentRect(user: CGRect(origin: user, size: .zero), page: page)).origin
             return CGPoint(x: (document.x - viewport.origin.x) * viewport.zoom,
                            y: (document.y - viewport.origin.y) * viewport.zoom)
         }
@@ -69,14 +70,14 @@ struct DocumentViewTests {
     /// `checksLeft: false` for destinations not read from the view: a jump
     /// keeps x while the page is in view, so only a reading destination's
     /// own left comes back.
-    static func expectClose(_ a: PageDestination?, _ b: PageDestination?, within tolerance: CGFloat,
+    static func expectClose(_ a: Destination?, _ b: Destination?, within tolerance: CGFloat,
                             checksLeft: Bool = true, sourceLocation: SourceLocation = #_sourceLocation) {
         guard let a, let b else {
             Issue.record("missing destination: \(String(describing: a)) vs \(String(describing: b))",
                          sourceLocation: sourceLocation)
             return
         }
-        #expect(a.pageIndex == b.pageIndex, sourceLocation: sourceLocation)
+        #expect(a.page == b.page, sourceLocation: sourceLocation)
         if checksLeft {
             #expect(abs((a.left ?? .nan) - (b.left ?? .nan)) < tolerance, "\(a) vs \(b)", sourceLocation: sourceLocation)
         }
@@ -99,10 +100,10 @@ struct DocumentViewTests {
         // The page's top edge on the reading line, unless that would bring the
         // padding above the page's margin down past the top bar (a small zoom:
         // the margin is shorter on screen than the reading margin).
-        #expect(view.readingDestination?.pageIndex == 0)
+        #expect(view.readingDestination?.page == 0)
         let scrollView = view.ios.scrollView
-        let readingLineOffset = view.layout.frames[0].minY * view.zoom - scrollView.contentInset.top - Viewport.readingMargin
-        let start = view.layout.span.lowerBound * view.zoom - scrollView.contentInset.top
+        let readingLineOffset = view.frames[0].minY * view.zoom - scrollView.contentInset.top - 12
+        let start = (view.frames[0].minY - 6) * view.zoom - scrollView.contentInset.top
         #expect(abs(scrollView.contentOffset.y - max(readingLineOffset, start)) < 0.5,
                 "\(scrollView.contentOffset.y) vs \(readingLineOffset), start \(start)")
         #expect(scrollView.minimumZoomScale <= host.fit + 1e-6 && scrollView.maximumZoomScale >= 12 * host.fit - 1e-6)
@@ -113,9 +114,9 @@ struct DocumentViewTests {
         let view = host.view
         // A scroll of the reader's own (not a jump: no anchor to fall back on)
         // into the second page, whatever the screen's size.
-        view.ios.scrollView.contentOffset.y += (view.layout.frames[1].minY + 150) * view.zoom
+        view.ios.scrollView.contentOffset.y += (view.frames[1].minY + 150) * view.zoom
         let before = try #require(view.readingDestination)
-        #expect(before.pageIndex > 0)
+        #expect(before.page > 0)
 
         // Like a rotation: new size and a different top inset in one pass.
         let portrait = view.bounds.size
@@ -146,7 +147,7 @@ struct DocumentViewTests {
         #expect(abs(view.zoom - zoom) < 1e-6, "a zoom the reader chose stays")
         // The tiles' base is the zoom the reader chose, at the screen's
         // density: not the fit's, magnified.
-        let expected = PageLayer.renderScale(backing: view.platformBackingScale, zoom: zoom)
+        let expected = view.platformBackingScale * zoom
         await Self.wait(0.6)
         for _ in 0..<400 where view.livePageLayers.values.contains(where: {
             abs(($0.tiles?.contentsScale ?? 0) - expected) >= 1e-6
@@ -162,16 +163,16 @@ struct DocumentViewTests {
     // MARK: - Jumps and restore
 
     @Test func aJumpBeforeTheFirstLayoutIsApplied() throws {
-        let host = try Host { view in view.go(to: PageDestination(pageIndex: 5), addsToHistory: false) }
+        let host = try Host { view in view.go(to: Destination(page: 5), addsToHistory: false) }
         let view = host.view
         #expect(view.currentPageIndex == 5)
         let destination = try #require(view.readingDestination)
-        #expect(destination.pageIndex == 5 && abs((destination.top ?? 0) - 792) < 0.5, "\(destination)")
+        #expect(destination.page == 5 && abs((destination.top ?? 0) - 792) < 0.5, "\(destination)")
     }
 
     @Test func restoreSurvivesALaterTopInsetChange() throws {
         var finished = false
-        let saved = PageDestination(pageIndex: 4, left: 50, top: 400)
+        let saved = Destination(page: 4, left: 50, top: 400)
         let host = try Host { view in view.restore(to: saved, zoom: nil) { finished = true } }
         let view = host.view
         #expect(finished)
@@ -190,7 +191,7 @@ struct DocumentViewTests {
     }
 
     @Test func restoreKeepsAZoom() throws {
-        let saved = PageDestination(pageIndex: 2, left: 100, top: 600)
+        let saved = Destination(page: 2, left: 100, top: 600)
         let host = try Host { view in view.restore(to: saved, zoom: 2.5) {} }
         let view = host.view
         #expect(abs(view.zoom - 2.5) < 1e-6)
@@ -220,23 +221,23 @@ struct DocumentViewTests {
     @Test func tapsFollowLinksOrReachTheReader() async throws {
         let host = try Host(document: HayroDocument(data: TestPDF.fetched("basicapi")))
         let view = host.view
-        var jumps: [(PageDestination, PageDestination)] = []
+        var jumps: [(Destination, Destination)] = []
         var backgroundTaps = 0
-        view.onJump = { from, to, _ in jumps.append((from, to)) }
+        view.onJump = { from, to in jumps.append((from, to)) }
         view.onBackgroundTap = { backgroundTaps += 1 }
 
         // "Chapter 1" in the table of contents on page 1.
         let text = try await host.document.text(onPage: 0)
-        let range = text.string.range(of: "Chapter")
+        let range = (text.string() as NSString).range(of: "Chapter")
         #expect(range.location != NSNotFound)
-        let quad = try #require(text.quads(for: range).first)
-        let point = try host.viewPoint(CGPoint(x: quad.bounds.midX, y: quad.bounds.midY), page: 0)
+        let quad = try #require(text.quads(range: range).first)
+        let point = try host.viewPoint(CGPoint(x: quad.bounds().midX, y: quad.bounds().midY), page: 0)
         let link = try #require(view.link(at: point))
         guard case .goTo(let target) = link.action else {
             Issue.record("not an internal link: \(link.action)")
             return
         }
-        #expect(target.pageIndex == 1)
+        #expect(target.page == 1)
 
         // Beside the text, in the page's right margin: no link.
         let margin = try host.viewPoint(CGPoint(x: 580, y: 400), page: 0)
@@ -246,7 +247,7 @@ struct DocumentViewTests {
 
         view.handleTap(at: point)
         #expect(backgroundTaps == 1, "a link tap is not a tap on the page")
-        #expect(jumps.count == 1 && jumps.first?.0.pageIndex == 0 && jumps.first?.1.pageIndex == 1)
+        #expect(jumps.count == 1 && jumps.first?.0.page == 0 && jumps.first?.1.page == 1)
         #expect(view.currentPageIndex == 1)
     }
 
@@ -264,7 +265,7 @@ struct DocumentViewTests {
             _ = view.perform(command.action)
         }
         let top = scrollView.contentOffset.y
-        let bottom = view.layout.span.upperBound * view.zoom - scrollView.bounds.height + scrollView.contentInset.bottom
+        let bottom = (view.frames.last!.maxY + 6) * view.zoom - scrollView.bounds.height + scrollView.contentInset.bottom
         #expect(scrollView.clampedOffset(CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude)).y > bottom + 100,
                 "room to scroll on past the end")
         try press(UIKeyCommand.inputDownArrow)
@@ -293,18 +294,18 @@ struct DocumentViewTests {
         view.layoutMode = .horizontal
         host.layout()
         #expect(view.currentPageIndex == page)
-        #expect(view.readingDestination?.pageIndex == page)
+        #expect(view.readingDestination?.page == page)
         let safe = view.safeAreaInsets, scrollView = view.ios.scrollView
         let height = view.bounds.height - safe.top - safe.bottom
         #expect(abs(view.zoom - min((view.bounds.width - safe.left - safe.right) / 612, height / 792)) < 1e-6)
-        let slack = max(height - view.layout.size.height * view.zoom, 0)
+        let slack = max(height - view.layoutSize.height * view.zoom, 0)
         #expect(abs(scrollView.contentOffset.y + safe.top + slack / 2) < 0.5, "\(scrollView.contentOffset.y)")
-        scrollView.contentOffset.x += (view.layout.frames[page + 1].minX - view.layout.frames[page].minX) * view.zoom
+        scrollView.contentOffset.x += (view.frames[page + 1].minX - view.frames[page].minX) * view.zoom
         #expect(view.currentPageIndex == page + 1)
         view.layoutMode = .continuous
         host.layout()
         #expect(view.currentPageIndex == page + 1)
-        #expect(view.readingDestination?.pageIndex == page + 1)
+        #expect(view.readingDestination?.page == page + 1)
     }
 
     /// After a jump, until the reader scrolls, the page indicator and the
@@ -315,14 +316,14 @@ struct DocumentViewTests {
         let view = host.view
         host.resize(CGSize(width: 400, height: 900))
         let last = try #require(host.view.document?.pageCount) - 1
-        var jumps: [(from: PageDestination, to: PageDestination)] = []
-        view.onJump = { from, to, _ in jumps.append((from, to)) }
+        var jumps: [(from: Destination, to: Destination)] = []
+        view.onJump = { from, to in jumps.append((from, to)) }
         view.go(toPage: last, addsToHistory: true)
         host.layout()
         #expect(view.currentPageIndex == last)
         view.go(toPage: 0, addsToHistory: true)
         host.layout()
-        #expect(jumps.last?.from.pageIndex == last, "Back names \(jumps.last?.from.pageIndex ?? -1)")
+        #expect(jumps.last?.from.page == last, "Back names \(jumps.last?.from.page ?? -1)")
     }
 
     // MARK: - Accessibility
@@ -337,7 +338,7 @@ struct DocumentViewTests {
         #expect(page.accessibilityValue?.contains("Content") == true)
         #expect(elements.contains { $0.accessibilityIdentifier == "page.2" })
         let links = elements.filter { $0.accessibilityIdentifier?.hasPrefix("link.1.") == true }
-        #expect(links.count == host.document.links(onPage: 0).count)
+        #expect(links.count == host.document.core.links(page: 0).count)
         #expect(links.contains { $0.accessibilityLabel?.contains("Chapter") == true && $0.accessibilityTraits.contains(.link) })
 
         // Frames follow the page as it scrolls, without a rebuild.

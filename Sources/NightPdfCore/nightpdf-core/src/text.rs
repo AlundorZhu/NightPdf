@@ -16,7 +16,9 @@ use hayro::hayro_interpret::{
     InterpreterSettings, RenderContent, SoftMask, interpret_page,
 };
 use hayro::hayro_syntax::page::Page;
+use unicode_normalization::UnicodeNormalization;
 
+use crate::api::quad;
 use crate::types::{ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, QuadF, RectF, TextItem, TextLine};
 
 /// hayro exposes no font ascent/descent, so glyph boxes use typical values (in em).
@@ -118,16 +120,6 @@ impl<'a> Device<'a> for Collector {
     }
 }
 
-fn collect_glyphs<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> Vec<RawGlyph> {
-    // Annotation appearance streams are not page text.
-    let settings = InterpreterSettings { render_content: RenderContent::PAGE, ..Default::default() };
-    let bbox = page.media_box();
-    let mut ctx = Context::new(Affine::IDENTITY, Rect::new(bbox.x0, bbox.y0, bbox.x1, bbox.y1), cache, page.xref(), settings);
-    let mut collector = Collector::default();
-    interpret_page(page, &mut ctx, &mut collector);
-    collector.glyphs
-}
-
 /// Extracted text of one page: immutable, shared by readers on any thread.
 #[derive(Default)]
 pub struct TextPage {
@@ -146,42 +138,23 @@ struct Item {
 }
 
 pub fn extract_page<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> TextPage {
-    let mut glyphs = collect_glyphs(page, cache);
+    // Annotation appearance streams are not page text.
+    let settings = InterpreterSettings { render_content: RenderContent::PAGE, ..Default::default() };
+    let bbox = page.media_box();
+    let mut ctx = Context::new(Affine::IDENTITY, Rect::new(bbox.x0, bbox.y0, bbox.x1, bbox.y1), cache, page.xref(), settings);
+    let mut collector = Collector::default();
+    interpret_page(page, &mut ctx, &mut collector);
+    let mut glyphs = collector.glyphs;
     // Drop text whose centre lies outside the visible (crop ∩ media) box.
     let crop = page.intersected_crop_box();
     glyphs.retain(|g| {
-        let b = quad_bounds(&g.quad);
-        let (x, y) = ((b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0);
-        x >= crop.x0 && x <= crop.x1 && y >= crop.y0 && y <= crop.y1
+        let [bl, br, tr, tl] = g.quad;
+        let centre = Rect::from_points(bl, br).union_pt(tr).union_pt(tl).center();
+        centre.x >= crop.x0 && centre.x <= crop.x1 && centre.y >= crop.y0 && centre.y <= crop.y1
     });
     let mut items = build_items(&glyphs);
     reorder_rtl(&mut items);
     finish(items)
-}
-
-fn along(dir: Vec2, v: Vec2) -> f64 {
-    dir.x * v.x + dir.y * v.y
-}
-
-fn perp(dir: Vec2, v: Vec2) -> f64 {
-    dir.x * v.y - dir.y * v.x
-}
-
-fn lerp(a: Point, b: Point, t: f64) -> Point {
-    Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-}
-
-/// Latin presentation-form ligatures, expanded to their letters.
-fn expand_ligature(c: char) -> Option<&'static str> {
-    Some(match c {
-        '\u{FB00}' => "ff",
-        '\u{FB01}' => "fi",
-        '\u{FB02}' => "fl",
-        '\u{FB03}' => "ffi",
-        '\u{FB04}' => "ffl",
-        '\u{FB05}' | '\u{FB06}' => "st",
-        _ => return None,
-    })
 }
 
 /// Groups glyphs (content-stream order) into lines and inserts spaces and newlines.
@@ -194,8 +167,8 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
         let (p, g) = (&glyphs[i - 1], &glyphs[i]);
         let size = p.size.max(g.size).max(1e-3);
         let d = g.origin - p.end;
-        let gap = along(p.dir, d);
-        continues[i] = along(p.dir, g.dir) > 0.95 && perp(p.dir, d).abs() < 0.5 * size && gap > -0.5 * size;
+        let gap = p.dir.dot(d);
+        continues[i] = p.dir.dot(g.dir) > 0.95 && p.dir.cross(d).abs() < 0.5 * size && gap > -0.5 * size;
         gaps[i] = gap / size;
     }
     let starts_ws = |g: &RawGlyph| g.text.chars().next().is_some_and(char::is_whitespace);
@@ -240,9 +213,10 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
             }
             let mut chars: Vec<char> = Vec::with_capacity(g.text.len());
             for c in g.text.chars() {
-                match expand_ligature(c) {
-                    Some(s) => chars.extend(s.chars()),
-                    None => chars.push(c),
+                match c {
+                    // Latin ligatures, expanded to their letters.
+                    '\u{FB00}'..='\u{FB06}' => chars.extend(c.nfkc()),
+                    _ => chars.push(c),
                 }
             }
             // Multi-character glyphs ("fi", "ffl") share the glyph box evenly.
@@ -250,10 +224,10 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
             for (e, &c) in chars.iter().enumerate() {
                 let (t0, t1) = (e as f64 / m, (e + 1) as f64 / m);
                 let quad = [
-                    lerp(g.quad[0], g.quad[1], t0),
-                    lerp(g.quad[0], g.quad[1], t1),
-                    lerp(g.quad[3], g.quad[2], t1),
-                    lerp(g.quad[3], g.quad[2], t0),
+                    g.quad[0].lerp(g.quad[1], t0),
+                    g.quad[0].lerp(g.quad[1], t1),
+                    g.quad[3].lerp(g.quad[2], t1),
+                    g.quad[3].lerp(g.quad[2], t0),
                 ];
                 if c.is_whitespace() {
                     // Tabs become spaces and a run of whitespace one space.
@@ -321,23 +295,6 @@ fn reorder_rtl(items: &mut [Item]) {
     }
 }
 
-fn to_quad(q: &[Point; 4]) -> QuadF {
-    QuadF {
-        x0: q[0].x as f32,
-        y0: q[0].y as f32,
-        x1: q[1].x as f32,
-        y1: q[1].y as f32,
-        x2: q[2].x as f32,
-        y2: q[2].y as f32,
-        x3: q[3].x as f32,
-        y3: q[3].y as f32,
-    }
-}
-
-fn quad_bounds(q: &[Point; 4]) -> Rect {
-    Rect::from_points(q[0], q[1]).union_pt(q[2]).union_pt(q[3])
-}
-
 fn quad_rect(q: &QuadF) -> RectF {
     RectF {
         x0: q.x0.min(q.x1).min(q.x2).min(q.x3),
@@ -364,12 +321,13 @@ fn finish(items: Vec<Item>) -> TextPage {
         let start = page.utf16.len() as u32;
         let units = it.ch.encode_utf16(&mut buf);
         page.utf16.extend_from_slice(units);
+        let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = it.quad.map(|p| (p.x as f32, p.y as f32));
         page.items.push(TextItem {
             utf16_start: start,
             utf16_len: units.len() as u16,
             flags: it.flags,
             line: it.line,
-            quad: to_quad(&it.quad),
+            quad: QuadF { x0, y0, x1, y1, x2, y2, x3, y3 },
         });
         page.chars.push(it.ch);
     }
@@ -380,7 +338,7 @@ fn finish(items: Vec<Item>) -> TextPage {
         let mut bounds: Option<RectF> = None;
         while end < page.items.len() && page.items[end].line == line {
             let it = &page.items[end];
-            if it.flags & ITEM_NEWLINE as u16 == 0 {
+            if !is_newline(it) {
                 let r = quad_rect(&it.quad);
                 bounds = Some(bounds.map_or(r, |b| union(b, r)));
             }
@@ -398,23 +356,6 @@ fn finish(items: Vec<Item>) -> TextPage {
 
 fn is_newline(it: &TextItem) -> bool {
     it.flags & ITEM_NEWLINE as u16 != 0
-}
-
-fn quad_contains(q: &QuadF, x: f32, y: f32) -> bool {
-    let p = [(q.x0, q.y0), (q.x1, q.y1), (q.x2, q.y2), (q.x3, q.y3)];
-    let mut sign = 0f32;
-    for k in 0..4 {
-        let (ax, ay) = p[k];
-        let (bx, by) = p[(k + 1) % 4];
-        let cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
-        if cross != 0.0 {
-            if sign != 0.0 && cross.signum() != sign {
-                return false;
-            }
-            sign = cross.signum();
-        }
-    }
-    sign != 0.0
 }
 
 impl TextPage {
@@ -435,7 +376,7 @@ impl TextPage {
     /// nearest one, among the lines overlapping the nearest line horizontally, by distance to its
     /// line centre, then horizontally; before or after it by its mid-point along the line direction.
     pub fn hit(&self, x: f32, y: f32, nearest: bool) -> Option<u32> {
-        let under = self.items.iter().position(|it| !is_newline(it) && quad_contains(&it.quad, x, y));
+        let under = self.items.iter().position(|it| !is_newline(it) && quad(it.quad).contains(Point::new(x as f64, y as f64)));
         let index = match under {
             Some(i) => i,
             None if !nearest => return None,

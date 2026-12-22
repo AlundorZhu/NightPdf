@@ -5,6 +5,7 @@
 
 #if os(iOS)
 import UIKit
+internal import NightPdfCore
 import UIKit.UIGestureRecognizerSubclass
 
 /// The iOS document view's stored state (extensions can't add stored
@@ -29,10 +30,11 @@ final class IOSState {
     var lastSafeInsets: UIEdgeInsets = .zero
     /// The reading destination after the last scroll or layout, read before
     /// the next size change moves anything.
-    var settledDestination: PageDestination?
+    var settledDestination: Destination?
     /// Where the scroll the last arrow key started ends; nil once it has.
     var keyScrollTarget: CGPoint?
     let accessibility = PageAccessibility()
+    let sidebarTouches = SidebarTouches()
     /// The text selection, over the scroll view's zoomed content.
     var selectionView: TextSelectionView?
 }
@@ -53,6 +55,7 @@ extension DocumentView {
         scrollView.delegate = self
         scrollView.scrollsToTop = true
         scrollView.allowsKeyboardScrolling = true
+        scrollView.topEdgeEffect.isHidden = true
         addSubview(scrollView)
 
         ios.doubleTap.numberOfTapsRequired = 2
@@ -103,7 +106,7 @@ extension DocumentView {
         return makeViewport(zoom: zoom,
                             origin: CGPoint(x: scrollView.contentOffset.x / zoom, y: scrollView.contentOffset.y / zoom),
                             size: scrollView.bounds.size,
-                            insets: (insets.top, insets.left, insets.bottom, insets.right))
+                            insets: Insets(top: insets.top, left: insets.left, bottom: insets.bottom, right: insets.right))
     }
 
     /// Scrolls so `origin` (a document point of `layout`) is at the top-left.
@@ -124,7 +127,7 @@ extension DocumentView {
     /// Sets the zoom, keeping `viewPoint` (or the middle of the unobscured
     /// area) in place. Doesn't decide `autoScales`: the shared code does.
     func platformSetZoom(_ zoom: CGFloat, centeredAt viewPoint: CGPoint?, animated: Bool) {
-        guard let viewport = platformViewport(), viewport.isUsable, zoom.isFinite, zoom > 0 else { return }
+        guard let viewport = platformViewport(), zoom.isFinite, zoom > 0 else { return }
         let scrollView = ios.scrollView
         ios.keyScrollTarget = nil
         let insets = scrollView.obscured
@@ -143,13 +146,13 @@ extension DocumentView {
             noteScrolled()
             return
         }
-        let before = viewport.visible
+        let before = viewport.visible()
         ios.zoomAnimations += 1
         ios.selectionView?.isHidden = true
         UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
             self.withoutScrollCallbacks(apply)
             // Pages for the whole way, not just the end: none goes blank mid-zoom.
-            if let after = self.platformViewport()?.visible {
+            if let after = self.platformViewport()?.visible() {
                 self.arrangePages(visible: before.union(after))
             }
         } completion: { _ in
@@ -168,11 +171,12 @@ extension DocumentView {
         setNeedsLayout()
     }
 
-    var platformSelectedText: String? {
+    /// The selected text; nil when nothing (or only whitespace) is selected.
+    var selectedText: String? {
         ios.selectionView?.selectedText
     }
 
-    func platformClearSelection() {
+    func clearSelection() {
         ios.selectionView?.clearSelection()
     }
 
@@ -198,10 +202,6 @@ extension DocumentView {
     var platformContainerLayer: CALayer? {
         ios.scrollView.contentView.layer
     }
-
-    func platformBottomInsetChanged() {
-        setNeedsLayout()
-    }
 }
 
 // MARK: - Layout
@@ -224,6 +224,23 @@ extension DocumentView {
         placeSelectionView()
     }
 
+    /// Keeps the pages in the middle across, where dragging moves them otherwise.
+    var isCentreLocked: Bool {
+        get { ios.scrollView.centresAcross }
+        set {
+            let scrollView = ios.scrollView
+            guard newValue != scrollView.centresAcross else { return }
+            scrollView.centresAcross = newValue
+            withoutScrollCallbacks { scrollView.updateInsets() }
+            if newValue { scrollView.setContentOffset(scrollView.clampedOffset(scrollView.contentOffset), animated: true) }
+        }
+    }
+
+    /// Whether the pages were dragged clearly away from the middle.
+    var isOffCentre: Bool {
+        !isCentreLocked && platformViewport()?.isOffCentre() == true
+    }
+
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         setNeedsLayout()
@@ -233,13 +250,11 @@ extension DocumentView {
         let scrollView = ios.scrollView
         withoutScrollCallbacks {
             if scrollView.frame != bounds { scrollView.frame = bounds }
-            scrollView.isHorizontal = layout.mode == .horizontal
+            scrollView.isHorizontal = layoutMode == .horizontal
             scrollView.obscured = UIEdgeInsets(top: safe.top, left: safe.left,
                                                bottom: safe.bottom + bottomObscuredHeight, right: safe.right)
-            scrollView.setDocumentSize(layout.size)
-            if let fit = platformViewport()?.fit {
-                scrollView.setZoomLimits(Self.zoomRange(fit: fit))
-            }
+            scrollView.setDocumentSize(layoutSize)
+            if let limits = platformViewport()?.zoomLimits() { scrollView.setZoomLimits(limits) }
             scrollView.updateInsets()
         }
         // Past the end once the room at the bottom is gone: settle back
@@ -447,12 +462,10 @@ extension DocumentView {
     @objc private func scrollLeft() { scrollByKey(dx: -Self.keyboardLineStep, dy: 0) }
     @objc private func scrollRight() { scrollByKey(dx: Self.keyboardLineStep, dy: 0) }
     @objc private func scrollToStart() {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
-        scrollByKey(to: CGPoint(x: viewport.start.x * viewport.zoom, y: viewport.start.y * viewport.zoom))
+        if let viewport = platformViewport() { scrollByKey(to: viewport.start().applying(.init(scaleX: viewport.zoom, y: viewport.zoom))) }
     }
     @objc private func scrollToEnd() {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
-        scrollByKey(to: CGPoint(x: viewport.end.x * viewport.zoom, y: viewport.end.y * viewport.zoom))
+        if let viewport = platformViewport() { scrollByKey(to: viewport.end().applying(.init(scaleX: viewport.zoom, y: viewport.zoom))) }
     }
 
     /// Scrolls by a key, on from where the scroll an earlier key started is
@@ -462,9 +475,7 @@ extension DocumentView {
         let scrollView = ios.scrollView
         let base = ios.keyScrollTarget ?? scrollView.contentOffset
         var step = CGPoint(x: dx, y: dy)
-        if layoutMode == .horizontal, dx == 0, let viewport = platformViewport(), viewport.isUsable,
-           viewport.layout.size.height * viewport.zoom
-               <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
+        if layoutMode == .horizontal, dx == 0, platformViewport()?.fitsAcross() == true {
             step = CGPoint(x: dy, y: 0)
         }
         scrollByKey(to: CGPoint(x: base.x + step.x, y: base.y + step.y))
@@ -539,6 +550,7 @@ extension DocumentView {
         super.didMoveToWindow()
         ios.windowObservers.forEach(NotificationCenter.default.removeObserver)
         ios.windowObservers = []
+        if window == nil { ios.sidebarTouches.removeFromSuperview() }
         takeKeyboardIfFree()
         guard let scene = window?.windowScene else { return }
         onSceneActivity?(scene.activationState == .foregroundActive)
@@ -576,6 +588,7 @@ class ZoomingScrollView: UIScrollView {
     /// What the safe area and the bars cover along each edge.
     var obscured: UIEdgeInsets = .zero
     var isHorizontal = false
+    var centresAcross = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -603,9 +616,9 @@ class ZoomingScrollView: UIScrollView {
 
     /// The pinch range; widened to the current zoom until the next change
     /// brings it in, so setting the limits never jumps.
-    func setZoomLimits(_ range: ClosedRange<CGFloat>) {
-        minimumZoomScale = min(range.lowerBound, zoomScale)
-        maximumZoomScale = max(range.upperBound, zoomScale)
+    func setZoomLimits(_ limits: ZoomLimits) {
+        minimumZoomScale = min(limits.lowest, zoomScale)
+        maximumZoomScale = max(limits.highest, zoomScale)
     }
 
     func setZoom(_ zoom: CGFloat) {
@@ -623,7 +636,8 @@ class ZoomingScrollView: UIScrollView {
         let content = contentView.frame.size
         let area = isHorizontal ? bounds.height - obscured.top - obscured.bottom
                                 : bounds.width - obscured.left - obscured.right
-        let room = area - min(Viewport.dragStrip, isHorizontal ? content.height : content.width, area)
+        let across = isHorizontal ? content.height : content.width
+        let room = centresAcross ? max(area - across, 0) / 2 : area - min(dragStrip(), across, area)
         let dx = isHorizontal ? 0 : room
         let dy = isHorizontal ? room : 0
         let inset = UIEdgeInsets(top: obscured.top + dy, left: obscured.left + dx,
@@ -651,6 +665,17 @@ class ZoomingScrollView: UIScrollView {
 }
 
 // MARK: - Touches
+
+/// Lies over the part of the navigation bar the sidebar shows through, and
+/// hands its touches on to the reader: the bar would keep them.
+final class SidebarTouches: UIView {
+    weak var reader: UIView?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard bounds.contains(point), let reader else { return nil }
+        return reader.hitTest(convert(point, to: reader), with: event)
+    }
+}
 
 /// Reports touches without taking part in gesture handling.
 final class TouchObserver: UIGestureRecognizer {

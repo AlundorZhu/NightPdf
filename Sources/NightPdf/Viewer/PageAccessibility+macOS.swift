@@ -5,6 +5,7 @@
 
 #if os(macOS)
 import AppKit
+internal import NightPdfCore
 
 /// A page, or a link on one, for VoiceOver (and the tests): pages read their
 /// text, links say where they go and follow on press. Only the pages on
@@ -17,9 +18,9 @@ import AppKit
 final class PageAccessibilityElement: NSAccessibilityElement {
     weak var view: DocumentView?
     let page: Int
-    let link: PageLink?
+    let link: Link?
 
-    init(view: DocumentView, page: Int, link: PageLink?) {
+    init(view: DocumentView, page: Int, link: Link?) {
         self.view = view
         self.page = page
         self.link = link
@@ -37,7 +38,7 @@ final class PageAccessibilityElement: NSAccessibilityElement {
         guard link == nil else { return nil }
         let view = view, page = page
         return MainActor.assumeIsolated { () -> String? in
-            view?.document?.textIfLoaded(onPage: page).map { $0.string as String }
+            view?.document?.core.textIfLoaded(page: page)?.string()
         }
     }
 
@@ -45,7 +46,7 @@ final class PageAccessibilityElement: NSAccessibilityElement {
         guard let link else { return "Page \(page + 1)" }
         let view = view, page = page
         return MainActor.assumeIsolated {
-            DocumentView.label(of: link, text: view?.document?.textIfLoaded(onPage: page))
+            view?.document?.core.linkLabel(link: link, page: page)
         }
     }
 
@@ -86,19 +87,13 @@ extension DocumentView {
     /// those pages (or the document) change. VoiceOver hears about it (once
     /// things settle) only while it runs.
     func rebuildAccessibilityElements() {
-        guard let document, let viewport = platformViewport(), viewport.isUsable else {
+        let pages = platformViewport()?.nearbyPages() ?? []
+        guard let document, !pages.isEmpty else {
             mac.accessibilityElements = []
             mac.accessibilityKey = nil
             return
         }
-        let shown = layout.rows(intersecting: viewport.visible).flatMap { Array(layout.rows[$0].pages) }
-        guard let first = shown.min(), let last = shown.max() else {
-            mac.accessibilityElements = []
-            mac.accessibilityKey = nil
-            return
-        }
-        let pages = max(first - 1, 0)...min(last + 1, document.pageCount - 1)
-        let loaded = Set(pages.filter { document.textIfLoaded(onPage: $0) != nil })
+        let loaded = Set(pages.filter { document.core.textIfLoaded(page: $0) != nil })
         if let key = mac.accessibilityKey, key.document === document, key.pages == pages {
             guard key.loaded != loaded else { return }
             mac.accessibilityKey?.loaded = loaded
@@ -109,7 +104,7 @@ extension DocumentView {
                 element.setAccessibilityRole(.group)
                 element.setAccessibilityIdentifier("page.\(page + 1)")
                 elements.append(element)
-                for (index, link) in document.links(onPage: page).enumerated() {
+                for (index, link) in document.core.links(page: page).enumerated() {
                     let element = PageAccessibilityElement(view: self, page: page, link: link)
                     element.setAccessibilityRole(.link)
                     element.setAccessibilityIdentifier("link.\(page + 1).\(index + 1)")
@@ -129,41 +124,11 @@ extension DocumentView {
         }
     }
 
-    /// The text under a link; else its web address's host or the page it
-    /// goes to.
-    static func label(of link: PageLink, text: PageText?) -> String {
-        if let text, let range = text.range(under: link) {
-            let words = text.string.substring(with: range).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if !words.isEmpty { return words }
-        }
-        switch link.action {
-        case .url(let url):
-            return url.host() ?? url.absoluteString
-        case .goTo(let destination):
-            return "Page \(destination.pageIndex + 1)"
-        case .named(let action):
-            switch action {
-            case .next: return "Next Page"
-            case .previous: return "Previous Page"
-            case .first: return "First Page"
-            case .last: return "Last Page"
-            }
-        case .unsupported:
-            return "Link"
-        }
-    }
-
     /// Where a page (or a link on it) is on screen, now.
-    func screenFrame(page: Int, link: PageLink?) -> NSRect {
-        guard let window, let document, layout.frames.indices.contains(page), document.pages.indices.contains(page) else {
-            return .zero
-        }
-        let frame = layout.frames[page]
-        var rect = frame
-        if let link {
-            rect = link.rect.applying(document.pages[page].toDisplay).offsetBy(dx: frame.minX, dy: frame.minY)
-        }
-        guard rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite else { return .zero }
+    func screenFrame(page: Int, link: Link?) -> NSRect {
+        guard let window, let document, document.pages.indices.contains(page),
+              let rect = platformViewport()?.documentRect(user: link?.rect ?? document.pages[page].crop, page: page)
+        else { return .zero }
         return window.convertToScreen(mac.contentView.convert(rect, to: nil))
     }
 }

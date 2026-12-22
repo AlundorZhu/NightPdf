@@ -38,7 +38,7 @@ Copy each field into App Store Connect. Character limits are in brackets.
 >
 > FIND YOUR WAY AROUND
 > • Search the whole document, step through matches, or see every result with its context
-> • Jump through the table of contents or page thumbnails
+> • Jump through the table of contents
 > • Follow links inside a paper, then tap Back to return where you were
 > • Picks up where you left off in each document
 >
@@ -111,6 +111,8 @@ screencapture -x -o -l <window id> AppStore/screenshots/Mac/5-light.png
 >
 > Dark pages: tap the ••• (More) button → Page Color → Dark. Pages darken while figures keep their colors.
 >
+> Contents: swipe from the left edge of the screen; swipe left to close them.
+>
 > Knock to Scroll (iPhone and iPad only): tap ••• → Knock to Scroll…, turn it on, and lay the device flat on a table. Knock on the table next to the device twice to scroll forward, three times to scroll back. The Try It buttons at the bottom of that screen show the same scrolling without knocking. It uses the accelerometer only while a document is open, needs no permission, and stores nothing.
 >
 > The app collects no data and makes no network requests.
@@ -140,7 +142,7 @@ Same keywords, support URL, and copyright as above. Use these in place of the iO
 >
 > FIND YOUR WAY AROUND
 > • Search the whole document, step through matches, or see every result with its context
-> • A sidebar with the table of contents and page thumbnails
+> • A sidebar with the table of contents
 > • Follow links inside a paper, then click Back to return where you were
 > • Picks up where you left off in each document
 >
@@ -161,6 +163,6 @@ Same keywords, support URL, and copyright as above. Use these in place of the iO
 >
 > Dark pages: click the page color button in the toolbar (half-filled circle) and choose Dark, or use View → Page Color. Pages darken while figures keep their colors.
 >
-> Search with ⌘F; the list button next to the match count shows every result. The sidebar (⌃⌘S) shows the contents and page thumbnails.
+> Search with ⌘F; the list button next to the match count shows every result. The sidebar (⌃⌘S) shows the contents.
 >
 > The app collects no data and makes no network requests.

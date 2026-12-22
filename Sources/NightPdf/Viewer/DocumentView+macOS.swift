@@ -5,6 +5,7 @@
 
 #if os(macOS)
 import AppKit
+internal import NightPdfCore
 
 /// The Mac document view's stored state (extensions can't add stored
 /// properties to `DocumentView`).
@@ -61,7 +62,7 @@ final class MacState {
 /// those pages' text was loaded when VoiceOver last heard of a change.
 struct AccessibilityKey {
     weak var document: HayroDocument?
-    var pages: ClosedRange<Int>
+    var pages: [Int]
     var loaded: Set<Int>
 }
 
@@ -91,19 +92,15 @@ final class DocumentScrollView: NSScrollView {
             owner.userDidInteract()
             let horizontal = owner.layoutMode == .horizontal
             let wheel = horizontal ? event.scrollingDeltaY : event.scrollingDeltaX
-            if wheel != 0, let viewport = owner.platformViewport(), viewport.isUsable {
+            if wheel != 0, let viewport = owner.platformViewport() {
                 let delta = event.hasPreciseScrollingDeltas ? wheel : wheel * DocumentView.keyLine
                 var origin = viewport.origin
-                if horizontal && !event.hasPreciseScrollingDeltas
-                    && viewport.layout.size.height * viewport.zoom
-                        <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
-                    origin.x -= delta / viewport.zoom
-                } else if horizontal {
+                if horizontal && (event.hasPreciseScrollingDeltas || !viewport.fitsAcross()) {
                     origin.y -= delta / viewport.zoom
                 } else {
                     origin.x -= delta / viewport.zoom
                 }
-                owner.platformScroll(to: viewport.clamped(origin), animated: false)
+                owner.platformScroll(to: viewport.clamped(origin: origin, centred: false), animated: false)
                 if let copy = event.cgEvent?.copy() {
                     let fields: [CGEventField] = horizontal
                         ? [.scrollWheelEventDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventPointDeltaAxis1]
@@ -137,7 +134,7 @@ final class CenteringClipView: NSClipView {
         let (length, before, after, content, proposed, current) = isHorizontal
             ? (rect.height, insets.top, insets.bottom, document.frame.height, proposedBounds.origin.y, bounds.minY)
             : (rect.width, insets.left, insets.right, document.frame.width, proposedBounds.origin.x, bounds.minX)
-        let strip = min(Viewport.dragStrip, content * zoom, length * zoom - before - after)
+        let strip = min(dragStrip(), content * zoom, length * zoom - before - after)
         let across = proposed.isFinite
             ? min(max(proposed, -(length - (after + strip) / zoom)), content - (before + strip) / zoom)
             : current
@@ -270,17 +267,17 @@ extension DocumentView {
     func platformPageColorsChanged() {
         mac.scrollView.backgroundColor = Self.canvasColor(night: invertsPages)
         mac.scrollView.scrollerKnobStyle = invertsPages ? .light : .dark
-        updateSelectionColor()
+        refreshSelectionLayers()
     }
 
     /// What is on screen. nil while the content doesn't have the layout's
     /// size yet (a layout pass is due). Doesn't need a window.
     func platformViewport() -> Viewport? {
-        guard document != nil, mac.isLayingOut || mac.contentView.frame.size == layout.size else { return nil }
+        guard document != nil, mac.isLayingOut || mac.contentView.frame.size == layoutSize else { return nil }
         let clip = mac.clipView
         let insets = mac.scrollView.contentInsets
         return makeViewport(zoom: mac.scrollView.magnification, origin: clip.bounds.origin, size: clip.frame.size,
-                            insets: (insets.top, insets.left, insets.bottom, insets.right))
+                            insets: Insets(top: insets.top, left: insets.left, bottom: insets.bottom, right: insets.right))
     }
 
     /// Scrolls so `origin` (a document point of `layout`) is at the top-left.
@@ -314,11 +311,11 @@ extension DocumentView {
         if let viewPoint {
             point = documentPoint(forViewPoint: viewPoint)
         } else {
-            let visible = platformViewport()?.unobscured ?? clip.documentVisibleRect
+            let visible = platformViewport()?.unobscured() ?? clip.documentVisibleRect
             point = CGPoint(x: visible.midX, y: visible.midY)
         }
         if animated, window?.isVisible == true {
-            let start = scrollView.magnification, before = platformViewport()?.visible ?? .null
+            let start = scrollView.magnification, before = platformViewport()?.visible() ?? .null
             mac.zoomAnimations += 1
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.25
@@ -346,11 +343,12 @@ extension DocumentView {
         mac.scrollView.needsLayout = true
     }
 
-    var platformSelectedText: String? {
+    /// The selected text; nil when nothing (or only whitespace) is selected.
+    var selectedText: String? {
         selectionText(loadingMissing: false)
     }
 
-    func platformClearSelection() {
+    func clearSelection() {
         setSelection(nil)
     }
 
@@ -416,7 +414,7 @@ extension DocumentView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateSelectionColor()
+        refreshSelectionLayers()
     }
 
     /// Every layout pass: sizes the content to the layout, then the shared
@@ -438,8 +436,8 @@ extension DocumentView {
         }
         for _ in 0..<3 {
             let geometry = scrollGeometry
-            if mac.contentView.frame.size != layout.size {
-                mac.contentView.setFrameSize(layout.size)
+            if mac.contentView.frame.size != layoutSize {
+                mac.contentView.setFrameSize(layoutSize)
             }
             updateZoomRange()
             didLayout()
@@ -465,10 +463,10 @@ extension DocumentView {
     /// fit (up to the fit the pages move across without one; at the fit,
     /// rounding would make AppKit show one whose knob fills its track).
     private func updateScrollers() {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        guard let viewport = platformViewport() else { return }
         let horizontal = layoutMode == .horizontal
-        let wide = horizontal || layout.size.width * viewport.zoom > contentArea.width + 0.5
-        let tall = !horizontal || layout.size.height * viewport.zoom > contentArea.height + 0.5
+        let wide = horizontal || !viewport.fitsAcross()
+        let tall = !horizontal || !viewport.fitsAcross()
         let scrollView = mac.scrollView
         if scrollView.hasHorizontalScroller != wide { scrollView.hasHorizontalScroller = wide }
         if scrollView.hasVerticalScroller != tall { scrollView.hasVerticalScroller = tall }
@@ -476,10 +474,9 @@ extension DocumentView {
 
     /// The magnifications pinching may reach, around the current fit.
     private func updateZoomRange(including zoom: CGFloat? = nil) {
-        guard let fit = platformViewport()?.fit else { return }
-        let range = Self.zoomRange(fit: fit)
-        mac.scrollView.minMagnification = min(range.lowerBound, zoom ?? .infinity)
-        mac.scrollView.maxMagnification = max(range.upperBound, zoom ?? 0)
+        guard let limits = platformViewport()?.zoomLimits() else { return }
+        mac.scrollView.minMagnification = min(limits.lowest, zoom ?? .infinity)
+        mac.scrollView.maxMagnification = max(limits.highest, zoom ?? 0)
     }
 
     // MARK: - Points
@@ -507,58 +504,43 @@ extension DocumentView {
     /// Arrow keys: a line up or down; in the horizontal layout, along the
     /// row when it fits the view's height.
     func keyScroll(lines: CGFloat) {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        guard let viewport = platformViewport() else { return }
         userDidInteract()
         var origin = viewport.origin
         let step = lines * Self.keyLine / viewport.zoom
-        if layoutMode == .horizontal, viewport.layout.size.height * viewport.zoom
-               <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
+        if layoutMode == .horizontal, viewport.fitsAcross() {
             origin.x += step
         } else {
             origin.y += step
         }
-        platformScroll(to: viewport.clamped(origin), animated: false)
+        platformScroll(to: viewport.clamped(origin: origin, centred: false), animated: false)
     }
 
     /// Page Up/Down and Space: a screenful less a line.
     func keyPage(forward: Bool) {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        guard let viewport = platformViewport() else { return }
         userDidInteract()
-        let length = layout.column(viewport.unobscured).height
-        let step = max(length - Self.keyLine / viewport.zoom, length / 2)
-        var origin = layout.column(viewport.origin)
-        origin.y += forward ? step : -step
-        platformScroll(to: viewport.clamped(layout.column(origin)), animated: false)
+        platformScroll(to: viewport.originStepping(forward: forward, overlap: Self.keyLine), animated: false)
     }
 
     /// Left and right arrows: scroll sideways.
     func keySideways(forward: Bool) {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
+        guard let viewport = platformViewport() else { return }
         userDidInteract()
         var origin = viewport.origin
         origin.x += (forward ? 1 : -1) * Self.keyLine / viewport.zoom
-        platformScroll(to: viewport.clamped(origin), animated: false)
+        platformScroll(to: viewport.clamped(origin: origin, centred: false), animated: false)
     }
 
     /// Home and End: the document's start or end.
     func keyEnd(atStart: Bool) {
         guard let document, document.pageCount > 0 else { return }
         userDidInteract()
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
-        platformScroll(to: atStart ? viewport.start : viewport.end, animated: false)
+        guard let viewport = platformViewport() else { return }
+        platformScroll(to: atStart ? viewport.start() : viewport.end(), animated: false)
     }
 
     // MARK: - Window
-
-    /// The reader saves its place and lets go (`onClose`), then the pages,
-    /// their tiles and the document go at once: SwiftUI and AppKit may keep
-    /// a closed window, and so this view, for a long while.
-    private func windowWillClose() {
-        onSceneActivity?(false)
-        onClose?()
-        document = nil
-        CATransaction.flush()
-    }
 
     /// Sheets and other windows take key status, so it's the app's activity
     /// that counts, not the window's; otherwise opening the contents would
@@ -588,16 +570,25 @@ extension DocumentView {
                     if let isActive {
                         self.onSceneActivity?(isActive)
                     } else {
-                        self.updateSelectionColor()
+                        self.refreshSelectionLayers()
                     }
                 }
             })
         }
         mac.appObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.windowWillClose() }
+            // The reader saves its place and lets go (`onClose`), then the pages,
+            // their tiles and the document go at once: SwiftUI and AppKit may keep
+            // a closed window, and so this view, for a long while.
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.onSceneActivity?(false)
+                self.onClose?()
+                self.document = nil
+                CATransaction.flush()
+            }
         })
-        updateSelectionColor()
+        refreshSelectionLayers()
         registerServices()
         // The pages take the keyboard unless something else has it.
         DispatchQueue.main.async { [weak self] in

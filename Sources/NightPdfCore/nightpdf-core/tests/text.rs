@@ -3,7 +3,7 @@ mod support;
 use support::pdf::PdfBuilder;
 use support::*;
 
-fn golden(name: &str, page: u32) -> String {
+fn golden(name: &str, page: usize) -> String {
     let path = format!("{}/tests/golden/{name}-p{page}.txt", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(&path).expect(&path)
 }

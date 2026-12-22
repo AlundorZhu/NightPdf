@@ -5,6 +5,7 @@
 
 import os
 import SwiftUI
+internal import NightPdfCore
 
 struct ReaderView: View {
     let data: Data
@@ -52,7 +53,7 @@ struct ReaderView: View {
                 guard contents != loadedContents else { continue }
                 loadedContents = contents
                 opening?.cancel()
-                show(reload.data, document: reload.document)
+                show(reload.document)
             }
         }
         // Renamed or moved while open.
@@ -83,14 +84,13 @@ struct ReaderView: View {
         opening = Task {
             let document = await Self.open(data)
             guard !Task.isCancelled else { return }
-            show(data, document: document)
+            show(document)
         }
     }
 
     /// The new reader opens where the old one was, at the same zoom.
-    private func show(_ data: Data, document: HayroDocument?) {
-        model = model?.reopened(with: data, document: document, fileURL: fileURL)
-            ?? ReaderModel(data: data, document: document, fileURL: fileURL)
+    private func show(_ document: HayroDocument?) {
+        model = model?.reopened(with: document, fileURL: fileURL) ?? ReaderModel(document: document, fileURL: fileURL)
     }
 
     /// Damaged, password-protected and empty files all open as nil.
@@ -127,7 +127,7 @@ struct ContentsFingerprint: Equatable {
 /// Back to where the last jump left from; a long press clears the history.
 struct ReturnButton: View {
     let model: ReaderModel
-    let destination: PageDestination
+    let destination: Destination
 
     var body: some View {
         Button {
@@ -135,11 +135,11 @@ struct ReturnButton: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.uturn.backward")
-                Text("\(destination.pageIndex + 1)")
+                Text("\(destination.page + 1)")
                     .monospacedDigit()
             }
         }
-        .accessibilityLabel("Back to page \(destination.pageIndex + 1)")
+        .accessibilityLabel("Back to page \(destination.page + 1)")
         .accessibilityIdentifier("reader.back")
         .contextMenu {
             Button("Clear History", systemImage: "xmark", role: .destructive) {
@@ -149,435 +149,23 @@ struct ReturnButton: View {
     }
 }
 
-#if os(iOS)
-/// The reader on iPhone and iPad: the page full screen, with floating bars
-/// that a tap hides. The Mac's is in ReaderView+macOS.swift.
-struct DocumentReader: View {
-    let model: ReaderModel
-    @Bindable var search: DocumentSearch
-
-    @AppStorage("pageAppearance") private var appearance = PageAppearance.automatic
-    @AppStorage("pageLayout") private var layout = PageLayout.continuous
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.horizontalSizeClass) private var sizeClass
-
-    @State private var showingContents = false
-    @State private var showingGoToPage = false
-    @State private var showingResults = false
-    @State private var showingKnockSettings = false
-    @State private var showsPageIndicator = false
-    @FocusState private var searchFieldFocused: Bool
-    @State private var bottomBarHeight: CGFloat = 56
-    @State private var searchBarHeight: CGFloat = 56
-    @State private var searchBarWidth: CGFloat = 0
-    @Environment(\.dynamicTypeSize) private var typeSize
+/// How the search for the text in the field stands: "3 of 120", under way, or nothing found.
+struct SearchStatus: View {
+    let search: DocumentSearch
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
-                         highlights: search.highlights, hidesBars: model.isChromeHidden,
-                         bottomObscuredHeight: barsHeight)
-                .ignoresSafeArea()
-
-            // ⌘F on a hardware keyboard, also while the bars are hidden or a
-            // search is open (it puts the focus back in the field). Hidden
-            // views lose their shortcuts; an invisible one keeps it.
-            Button("Search", action: startSearch)
-                .keyboardShortcut("f")
-                .frame(width: 0, height: 0)
-                .opacity(0)
-                .accessibilityHidden(true)
-
-            if search.isActive {
-                searchBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if !model.isChromeHidden {
-                bottomBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if showsPageIndicator {
-                pageIndicator
-                    .transition(.opacity)
-            }
-        }
-        // The search bar's width, known before search starts: the bar picks
-        // one row or two from it as it appears, so the field it focuses
-        // isn't made again a moment later (on an iPad, without the keyboard).
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { searchBarWidth = $0 }
-        .toolbar { toolbar }
-        .focusedSceneValue(\.readerActions, actions)
-        // (`.statusBarHidden` has no effect under DocumentGroup's navigation controller.)
-        .persistentSystemOverlays(model.isChromeHidden ? .hidden : .automatic)
-        // With the bars hidden, show the page number for a moment as it changes.
-        .task(id: model.currentPageIndex) {
-            guard model.isChromeHidden else { return }
-            withAnimation(.easeOut(duration: 0.2)) { showsPageIndicator = true }
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeIn(duration: 0.4)) { showsPageIndicator = false }
-        }
-        .sheet(isPresented: $showingContents) {
-            ContentsView(model: model)
-        }
-        .sheet(isPresented: $showingResults) {
-            SearchResultsView(search: search)
-        }
-        .sheet(isPresented: $showingKnockSettings) {
-            KnockSettingsView(knocks: model.knocks, isRegularWidth: sizeClass == .regular)
-        }
-        // The settings listen too, so the meter works before knocking is turned on.
-        // In the background, or in a window that isn't showing, nothing listens.
-        .onChange(of: [model.knocks.isEnabled, showingKnockSettings, model.isSceneActive], initial: true) {
-            model.listenForKnocks(model.isSceneActive && (model.knocks.isEnabled || showingKnockSettings))
-        }
-        .onDisappear {
-            model.close()
-        }
-        .goToPageAlert(isPresented: $showingGoToPage, model: model)
-    }
-
-    /// For the menu bar, on iPad with a hardware keyboard.
-    private var actions: ReaderActions {
-        let canStep = search.isActive && search.count > 0
-        return ReaderActions(
-            find: { startSearch() },
-            findNext: canStep ? { search.next() } : nil,
-            findPrevious: canStep ? { search.previous() } : nil,
-            goToPage: { showingGoToPage = true },
-            zoomIn: { model.zoomIn() },
-            zoomOut: { model.zoomOut() },
-            actualSize: { model.zoomToActualSize() },
-            zoomToFit: { model.zoomToFit() },
-            goBack: model.returnStack.isEmpty ? nil : { withAnimation { model.returnToPrevious() } }
-        )
-    }
-
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        if let destination = model.returnStack.last {
-            ToolbarItem(placement: .topBarTrailing) {
-                ReturnButton(model: model, destination: destination)
-            }
-        }
-
-        ToolbarItem(placement: .topBarTrailing) {
-            moreMenu
-                .accessibilityIdentifier("reader.more")
-        }
-    }
-
-    private func endSearch() {
-        guard search.isActive else { return }
-        searchFieldFocused = false
-        withAnimation(.snappy) { search.end() }
-    }
-
-    private func startSearch() {
-        withAnimation(.snappy) {
-            model.isChromeHidden = false
-            search.begin()
-        }
-        searchFieldFocused = true
-    }
-
-    /// The floating bars' type size grows up to here; the buttons show the
-    /// large content viewer past it (a long press with a large text size).
-    private static let largestTypeSize = DynamicTypeSize.accessibility1
-
-    /// `value` scaled like body text in the bars, whose type stops growing
-    /// at `largestTypeSize`.
-    private func scaled(_ value: CGFloat) -> CGFloat {
-        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(min(typeSize, Self.largestTypeSize)))
-        return UIFontMetrics(forTextStyle: .body).scaledValue(for: value, compatibleWith: traits)
-    }
-
-    /// The side of a round bar button: room for the glyph plus a margin, so
-    /// the buttons grow more slowly than the text.
-    private var buttonSide: CGFloat {
-        scaled(28) + 20
-    }
-
-    /// The query's least room in the search field.
-    private var fieldMinimumWidth: CGFloat {
-        scaled(96)
-    }
-
-    /// The search bar is one row from this width; it is narrower in two.
-    private var searchBarOneRowWidth: CGFloat {
-        scaled(560)
-    }
-
-    /// The previous and next buttons, a little narrower than round ones.
-    private var stepButtonWidth: CGFloat {
-        max(44, buttonSide - 8)
-    }
-
-    /// What the shown bar covers above the safe area, for revealing matches clear of it.
-    private var barsHeight: CGFloat {
-        search.isActive ? searchBarHeight : model.isChromeHidden ? 0 : bottomBarHeight
-    }
-
-    /// The page number while the bars are hidden. VoiceOver users can show
-    /// the bars instead.
-    private var pageIndicator: some View {
-        Text("\(model.currentPageIndex + 1) / \(model.pageCount)")
-            .font(.subheadline.monospacedDigit())
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.bottom, 8)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .dynamicTypeSize(...Self.largestTypeSize)
-    }
-
-    /// Floating glass controls. DocumentGroup's viewer doesn't show `.bottomBar` items.
-    /// Plain buttons only hit-test their drawn content, so each label sets a
-    /// content shape; otherwise taps beside the glyph fall through to the page.
-    private var bottomBar: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                Button {
-                    Signposts.begin("Show Contents")
-                    showingContents = true
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .frame(width: buttonSide, height: buttonSide)
-                        .contentShape(.circle)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Contents")
-                .accessibilityIdentifier("reader.contents")
-                .accessibilityShowsLargeContentViewer()
-
-                Spacer(minLength: 0)
-
-                Button {
-                    showingGoToPage = true
-                } label: {
-                    Text("\(model.currentPageIndex + 1) of \(model.pageCount)")
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: buttonSide)
-                        .contentShape(.capsule)
-                }
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .accessibilityLabel("Page \(model.currentPageIndex + 1) of \(model.pageCount)")
-                .accessibilityHint("Go to a page")
-                .accessibilityIdentifier("reader.page")
-
-                Spacer(minLength: 0)
-
-                Button(action: startSearch) {
-                    Image(systemName: "magnifyingglass")
-                        .frame(width: buttonSide, height: buttonSide)
-                        .contentShape(.circle)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Search")
-                .accessibilityIdentifier("reader.search")
-                .accessibilityShowsLargeContentViewer()
-            }
-        }
-        .buttonStyle(.plain)
-        .font(.body.weight(.medium))
-        .imageScale(.large)
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
-        .dynamicTypeSize(...Self.largestTypeSize)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 + 4 }
-    }
-
-    /// Replaces the bottom bar while searching. Return searches and puts the
-    /// keyboard away so the matches can be read; tap the field to refine.
-    /// In one row where there's room for the field beside the buttons, as on
-    /// iPad; otherwise the field gets a row of its own above them, so the
-    /// query and the match count always fit.
-    private var searchBar: some View {
-        GlassEffectContainer(spacing: 10) {
-            if searchBarWidth >= searchBarOneRowWidth {
-                HStack(spacing: 10) {
-                    doneButton
-                    searchField
-                    stepButtons
-                    resultsButton
-                }
-            } else {
-                VStack(spacing: 10) {
-                    searchField
-                    HStack(spacing: 10) {
-                        doneButton
-                        Spacer(minLength: 0)
-                        stepButtons
-                        Spacer(minLength: 0)
-                        resultsButton
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .font(.body.weight(.medium))
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
-        .dynamicTypeSize(...Self.largestTypeSize)
-        // Once, as search starts: the field is made again when the bar goes
-        // from two rows to one, which mustn't bring the keyboard back.
-        .onAppear { searchFieldFocused = true }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { searchBarHeight = $0 + 4 }
-    }
-
-    private var doneButton: some View {
-        Button(action: endSearch) {
-            Image(systemName: "checkmark")
-                .frame(width: buttonSide, height: buttonSide)
-                .contentShape(.circle)
-        }
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel("Done")
-        .accessibilityIdentifier("search.done")
-        .accessibilityShowsLargeContentViewer()
-        .keyboardShortcut(.cancelAction)
-    }
-
-    private var stepButtons: some View {
-        HStack(spacing: 0) {
-            Button(action: search.previous) {
-                Image(systemName: "chevron.up")
-                    .frame(width: stepButtonWidth, height: buttonSide)
-                    .contentShape(.rect)
-            }
-            .accessibilityLabel("Previous Match")
-            .accessibilityIdentifier("search.previous")
-            .accessibilityShowsLargeContentViewer()
-            .keyboardShortcut("g", modifiers: [.command, .shift])
-            .disabled(!search.canStepBack)
-
-            Button(action: search.next) {
-                Image(systemName: "chevron.down")
-                    .frame(width: stepButtonWidth, height: buttonSide)
-                    .contentShape(.rect)
-            }
-            .accessibilityLabel("Next Match")
-            .accessibilityIdentifier("search.next")
-            .accessibilityShowsLargeContentViewer()
-            .keyboardShortcut("g")
-            .disabled(!search.canStepForward)
-        }
-        .padding(.horizontal, 2)
-        .glassEffect(.regular.interactive(), in: .capsule)
-    }
-
-    private var resultsButton: some View {
-        Button {
-            searchFieldFocused = false
-            showingResults = true
-        } label: {
-            Image(systemName: "list.bullet")
-                .frame(width: buttonSide, height: buttonSide)
-                .contentShape(.circle)
-        }
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel("All Results")
-        .accessibilityIdentifier("search.results")
-        .accessibilityShowsLargeContentViewer()
-        .disabled(search.count == 0)
-    }
-
-    /// The query, then the match count once searched, and a clear button
-    /// whenever there's a query. The field never gets narrower than
-    /// `fieldMinimumWidth`; a long count wraps instead.
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            TextField("Search", text: $search.query)
-                .accessibilityIdentifier("search.field")
-                .focused($searchFieldFocused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .onSubmit {
-                    search.submit()
-                    searchFieldFocused = false
-                }
-                .frame(minWidth: fieldMinimumWidth, minHeight: buttonSide)
-            if !searchFieldFocused {
-                searchStatus
-                    .layoutPriority(1)
-            }
-            // Shown while the field isn't being edited too: a tap that ends
-            // the editing first must still find the button there.
-            if !search.query.isEmpty {
-                Button {
-                    search.clearQuery()
-                    searchFieldFocused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: buttonSide)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel("Clear Search")
-                .accessibilityIdentifier("search.clear")
-            }
-        }
-        .font(.body)
-        .padding(.leading, 16)
-        .padding(.trailing, search.query.isEmpty ? 16 : 2)
-        // Tinted with the background: through clear glass, the page's text
-        // shows behind the query and the count and takes their contrast.
-        .glassEffect(.regular.tint(Color(.systemBackground).opacity(0.6)).interactive(), in: .capsule)
-    }
-
-    @ViewBuilder
-    private var searchStatus: some View {
-        let isCurrent = search.isQueryCurrent
-        if isCurrent && search.isFinding && search.count == 0 {
-            ProgressView()
-        } else if isCurrent && !search.searchedQuery.isEmpty {
+        if search.isQueryCurrent && !search.searchedQuery.isEmpty {
             Group {
-                // The label is the text shown, which the field before it
-                // explains: one that says more reads as clipped text.
                 if let status = search.statusText {
                     Text(status)
-                } else if !search.isFinding {
+                } else if search.isFinding {
+                    ProgressView()
+                } else {
                     Text("No matches")
                 }
             }
-            .font(.subheadline.monospacedDigit())
-            .foregroundStyle(.primary)
-            // Wraps after "of" rather than squeeze the query.
-            .lineLimit(2)
-            .multilineTextAlignment(.trailing)
-            .fixedSize(horizontal: false, vertical: true)
+            .monospacedDigit()
             .accessibilityIdentifier("search.status")
         }
     }
-
-    private var moreMenu: some View {
-        Menu("More", systemImage: "ellipsis") {
-            Button("Go to Page…", systemImage: "number") {
-                showingGoToPage = true
-            }
-
-            Section {
-                DisplaySettingsPickers(layout: $layout, appearance: $appearance)
-
-                Button {
-                    showingKnockSettings = true
-                } label: {
-                    Label("Knock to Scroll…", systemImage: "hand.tap")
-                    Text(model.knocks.isEnabled ? "On" : "Off")
-                }
-            }
-
-            Section {
-                if let url = model.fileURL {
-                    ShareLink(item: url)
-                }
-            }
-        }
-    }
 }
-#endif

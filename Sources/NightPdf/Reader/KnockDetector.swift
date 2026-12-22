@@ -52,7 +52,7 @@ final class KnockDetector {
     }
 
     /// Recent jolt strength in g, held briefly so a meter can show it. Only
-    /// updated while a meter is showing (see `meterAppeared()`).
+    /// updated while a meter is showing (`meterViewers`).
     private(set) var level = 0.0
     private(set) var lastEvent: KnockEvent?
     private(set) var isListening = false
@@ -88,8 +88,13 @@ final class KnockDetector {
     @ObservationIgnored private let sampler = KnockSampler()
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var listeners: [Listener] = []
-    @ObservationIgnored private var meterViewers = 0 {
-        didSet { sampler.setPublishesLevel(meterViewers > 0) }
+    /// The settings sheets with their meter on screen: the motion queue wakes
+    /// the main thread for the meter only then.
+    @ObservationIgnored var meterViewers = 0 {
+        didSet {
+            sampler.setPublishesLevel(meterViewers > 0)
+            if meterViewers == 0 { level = 0 }
+        }
     }
     @ObservationIgnored private var screenLockRelease: Task<Void, Never>?
 
@@ -168,17 +173,6 @@ final class KnockDetector {
         sampler.touchChanged(isDown: isDown)
     }
 
-    /// The settings sheet calls these while its meter is on screen, so the
-    /// motion queue only wakes the main thread for the meter then.
-    func meterAppeared() {
-        meterViewers += 1
-    }
-
-    func meterDisappeared() {
-        meterViewers = max(meterViewers - 1, 0)
-        if meterViewers == 0 { level = 0 }
-    }
-
     /// Acts as if a knock was felt, for trying out what knocks do.
     func simulate(_ knock: Knock) {
         deliver(knock, jolts: knock == .double ? 2 : 3, strength: 0, ignoringEnabled: true)
@@ -209,7 +203,12 @@ final class KnockDetector {
     /// Reading hands-free means nobody touches the screen, so while any window
     /// listens for knocks, keep it from locking until a while after the last one.
     private func updateScreenLock() {
-        if isListening && isEnabled { keepScreenAwake() } else { allowScreenLock() }
+        if isListening && isEnabled {
+            keepScreenAwake()
+        } else {
+            screenLockRelease?.cancel()
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
     }
 
     private func keepScreenAwake() {
@@ -220,12 +219,6 @@ final class KnockDetector {
             guard !Task.isCancelled else { return }
             UIApplication.shared.isIdleTimerDisabled = false
         }
-    }
-
-    private func allowScreenLock() {
-        screenLockRelease?.cancel()
-        screenLockRelease = nil
-        UIApplication.shared.isIdleTimerDisabled = false
     }
 }
 #endif

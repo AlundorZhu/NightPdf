@@ -3,7 +3,13 @@
 //  NightPdf
 //
 
-import Foundation
+import SwiftUI
+
+/// How pages are shown, kept in the defaults: every window and the menu bar follow it.
+struct DisplaySettings: DynamicProperty {
+    @AppStorage("pageAppearance") var appearance = PageAppearance.automatic
+    @AppStorage("pageLayout") var layout = PageLayout.continuous
+}
 
 enum PageAppearance: String, CaseIterable, Identifiable {
     case automatic, light, dark
@@ -16,6 +22,14 @@ enum PageAppearance: String, CaseIterable, Identifiable {
         case .light: "Light"
         case .dark: "Dark"
         }
+    }
+
+    func invertsPages(in colorScheme: ColorScheme) -> Bool {
+        self == .dark || self == .automatic && colorScheme == .dark
+    }
+
+    static var options: some View {
+        ForEach(allCases) { Text($0.title).tag($0) }
     }
 }
 
@@ -36,5 +50,9 @@ enum PageLayout: String, CaseIterable, Identifiable {
         case .continuous: "arrow.up.and.down.text.horizontal"
         case .horizontal: "arrow.left.and.right.text.vertical"
         }
+    }
+
+    static var options: some View {
+        ForEach(allCases) { Label($0.title, systemImage: $0.systemImage).tag($0) }
     }
 }

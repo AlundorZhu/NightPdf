@@ -12,7 +12,7 @@ fn render_pages(pages: &[(&str, &str)], flags: u32) -> Vec<Vec<u8>> {
     let specs: Vec<PageSpec> = pages.iter().map(|(content, annots)| PageSpec::new(&format!("/Annots [{annots}]"), content)).collect();
     let doc = open(simple(&specs)).unwrap();
     let w = doc.worker();
-    (0..specs.len() as u32).map(|p| w.render_page(&doc, p, 1.0, flags).2).collect()
+    (0..specs.len()).map(|p| w.render_page(&doc, p, 1.0, flags).2).collect()
 }
 
 fn render(content: &str, annots: &str) -> Vec<u8> {

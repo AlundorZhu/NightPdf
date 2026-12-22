@@ -1,14 +1,15 @@
 //! An open document: the bytes, the current parse (swapped by trim) and what is computed at open.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock};
 
+use hayro::hayro_interpret::util::{RectExt, TransformExt};
 use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::page::Rotation;
-use hayro::hayro_syntax::{LoadPdfError, Pdf, PdfData};
+use hayro::hayro_syntax::{Pdf, PdfData};
+use parking_lot::Mutex;
 
-use crate::types::{ERR_INVALID_PDF, ERR_NO_PAGES, PageInfo};
+use crate::api::{CoreError, PageBox, Size};
 use crate::nav::NameTarget;
 
 /// Decoded page content a parse may hold before the document re-parses. hayro keeps every page's
@@ -20,96 +21,93 @@ pub const DECODED_BUDGET: usize = 8 << 20;
 
 pub struct Document {
     bytes: PdfData,
-    pdf: RwLock<Arc<Pdf>>,
-    generation: AtomicU64,
-    /// Decoded content held by the current parse (pages counted once each).
-    decoded: Mutex<Decoded>,
-    pub infos: Vec<PageInfo>,
+    parse: Mutex<Parse>,
+    pub pages: Vec<PageBox>,
     /// Page object → index; object ids are the same in every parse of the same bytes.
-    pub page_by_obj: HashMap<ObjectIdentifier, u32>,
+    pub page_by_obj: HashMap<ObjectIdentifier, usize>,
     /// The `/Names /Dests` tree, flattened on first use; values are resolved on lookup.
     pub names: OnceLock<HashMap<Vec<u8>, NameTarget>>,
 }
 
-fn parse(bytes: &PdfData) -> Result<Pdf, LoadPdfError> {
-    Pdf::new(bytes.clone())
+/// The current parse, and the decoded content it holds (pages counted once each).
+struct Parse {
+    pdf: Arc<Pdf>,
+    pages_read: HashSet<usize>,
+    decoded_bytes: usize,
+}
+
+impl Parse {
+    fn new(bytes: &PdfData) -> Result<Self, CoreError> {
+        let pdf = Arc::new(Pdf::new(bytes.clone()).map_err(|_| CoreError::Invalid)?);
+        Ok(Self { pdf, pages_read: HashSet::new(), decoded_bytes: 0 })
+    }
 }
 
 impl Document {
-    pub fn open(bytes: PdfData) -> Result<Self, i32> {
+    pub fn open(bytes: PdfData) -> Result<Self, CoreError> {
         let data: &[u8] = bytes.as_ref();
         let tail = data.len().saturating_sub(1024);
-        let eof = data[tail..].windows(5).rposition(|w| w == b"%%EOF").map(|i| tail + i).ok_or(ERR_INVALID_PDF)?;
+        let eof = data[tail..].windows(5).rposition(|w| w == b"%%EOF").map(|i| tail + i).ok_or(CoreError::Invalid)?;
         let xref = data[..eof]
             .windows(9)
             .rposition(|w| w == b"startxref")
             .and_then(|at| std::str::from_utf8(&data[at + 9..eof]).ok()?.trim().parse::<usize>().ok());
         if !matches!(xref, Some(offset) if offset > 0 && offset < data.len()) {
-            return Err(ERR_INVALID_PDF);
+            return Err(CoreError::Invalid);
         }
-        let pdf = parse(&bytes).map_err(|_| ERR_INVALID_PDF)?;
-        let pages = pdf.pages();
+        let parse = Parse::new(&bytes)?;
+        let pages = parse.pdf.pages();
         if pages.is_empty() {
-            return Err(ERR_NO_PAGES);
+            return Err(CoreError::NoPages);
         }
-        let mut infos = Vec::with_capacity(pages.len());
+        let boxes = pages
+            .iter()
+            .map(|page| {
+                let (width, height) = page.render_dimensions();
+                PageBox {
+                    crop: page.intersected_crop_box().to_kurbo(),
+                    rotation: match page.rotation() {
+                        Rotation::None => 0,
+                        Rotation::Horizontal => 90,
+                        Rotation::Flipped => 180,
+                        Rotation::FlippedHorizontal => 270,
+                    },
+                    size: Size::new(width as f64, height as f64),
+                    to_display: page.initial_transform(true).to_kurbo(),
+                }
+            })
+            .collect();
         let mut page_by_obj = HashMap::with_capacity(pages.len());
         for (i, page) in pages.iter().enumerate() {
-            infos.push(page_info(page));
             if let Some(id) = page.raw().obj_id() {
-                page_by_obj.entry(id).or_insert(i as u32);
+                page_by_obj.entry(id).or_insert(i);
             }
         }
-        Ok(Self {
-            bytes,
-            pdf: RwLock::new(Arc::new(pdf)),
-            generation: AtomicU64::new(0),
-            decoded: Mutex::new(Decoded::default()),
-            infos,
-            page_by_obj,
-            names: OnceLock::new(),
-        })
-    }
-
-    pub fn page_count(&self) -> u32 {
-        self.infos.len() as u32
+        Ok(Self { bytes, parse: Mutex::new(parse), pages: boxes, page_by_obj, names: OnceLock::new() })
     }
 
     pub fn pdf(&self) -> Arc<Pdf> {
-        self.pdf.read().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// The current parse and its generation, read together.
-    pub fn current(&self) -> (Arc<Pdf>, u64) {
-        let pdf = self.pdf.read().unwrap_or_else(PoisonError::into_inner);
-        (pdf.clone(), self.generation.load(Ordering::Acquire))
-    }
-
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+        self.parse.lock().pdf.clone()
     }
 
     /// Re-parses from the same bytes, which drops the decoded page content the old parse holds
     /// once every worker has let go of it.
     pub fn trim(&self) {
-        let Ok(fresh) = parse(&self.bytes) else { return };
-        let mut pdf = self.pdf.write().unwrap_or_else(PoisonError::into_inner);
-        *pdf = Arc::new(fresh);
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        *self.decoded.lock().unwrap_or_else(PoisonError::into_inner) = Decoded { generation, ..Decoded::default() };
+        if let Ok(fresh) = Parse::new(&self.bytes) {
+            *self.parse.lock() = fresh;
+        }
     }
 
-    /// A worker read `page` (`bytes` of decoded content) from the parse of `generation`. Past
-    /// `DECODED_BUDGET` the document re-parses.
-    pub fn note_decoded(&self, generation: u64, page: u32, bytes: usize) {
-        let over = {
-            let mut decoded = self.decoded.lock().unwrap_or_else(PoisonError::into_inner);
-            if decoded.generation != generation || !decoded.pages.insert(page) {
-                return;
-            }
-            decoded.bytes += bytes;
-            decoded.bytes > DECODED_BUDGET
-        };
+    /// A worker read `page` (`bytes` of decoded content) from `pdf`. Past `DECODED_BUDGET` the
+    /// document re-parses.
+    pub fn note_decoded(&self, pdf: &Arc<Pdf>, page: usize, bytes: usize) {
+        let mut parse = self.parse.lock();
+        if !Arc::ptr_eq(&parse.pdf, pdf) || !parse.pages_read.insert(page) {
+            return;
+        }
+        parse.decoded_bytes += bytes;
+        let over = parse.decoded_bytes > DECODED_BUDGET;
+        drop(parse);
         if over {
             self.trim();
         }
@@ -117,33 +115,6 @@ impl Document {
 
     /// Decoded content the current parse holds, in bytes (for tests).
     pub fn decoded_bytes(&self) -> usize {
-        self.decoded.lock().unwrap_or_else(PoisonError::into_inner).bytes
-    }
-}
-
-#[derive(Default)]
-struct Decoded {
-    generation: u64,
-    bytes: usize,
-    pages: HashSet<u32>,
-}
-
-fn page_info(page: &hayro::hayro_syntax::page::Page<'_>) -> PageInfo {
-    let crop = page.intersected_crop_box();
-    let (width, height) = page.render_dimensions();
-    PageInfo {
-        crop_x0: crop.x0,
-        crop_y0: crop.y0,
-        crop_x1: crop.x1,
-        crop_y1: crop.y1,
-        width: width as f64,
-        height: height as f64,
-        transform: page.initial_transform(true).as_coeffs(),
-        rotation: match page.rotation() {
-            Rotation::None => 0,
-            Rotation::Horizontal => 90,
-            Rotation::Flipped => 180,
-            Rotation::FlippedHorizontal => 270,
-        },
+        self.parse.lock().decoded_bytes
     }
 }

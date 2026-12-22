@@ -23,6 +23,23 @@ struct ReaderActions {
     var zoomToFit: () -> Void
     /// Nil when there's no jump to go back from.
     var goBack: (() -> Void)?
+
+    /// The menu bar keeps the last window's actions after it closes, so they
+    /// hold the reader and its search weakly. `find` and `goToPage` set the
+    /// view's state, and on the Mac must not hold the view.
+    @MainActor init(model: ReaderModel, search: DocumentSearch, find: @escaping () -> Void,
+                    goToPage: @escaping () -> Void) {
+        let canStep = search.isActive && search.count > 0
+        self.find = find
+        findNext = canStep ? { [weak search] in search?.next() } : nil
+        findPrevious = canStep ? { [weak search] in search?.previous() } : nil
+        self.goToPage = goToPage
+        zoomIn = { [weak model] in model?.view?.zoomIn() }
+        zoomOut = { [weak model] in model?.view?.zoomOut() }
+        actualSize = { [weak model] in model?.view?.zoomToActualSize() }
+        zoomToFit = { [weak model] in model?.view?.zoomToFit() }
+        goBack = model.returnStack.isEmpty ? nil : { [weak model] in withAnimation { model?.returnToPrevious() } }
+    }
 }
 
 extension FocusedValues {
@@ -33,8 +50,6 @@ extension FocusedValues {
 /// settings. They show on iPad with a hardware keyboard too.
 struct ReaderCommands: Commands {
     @FocusedValue(\.readerActions) private var actions
-    @AppStorage("pageAppearance") private var appearance = PageAppearance.automatic
-    @AppStorage("pageLayout") private var layout = PageLayout.continuous
 
     var body: some Commands {
         #if os(macOS)
@@ -68,18 +83,15 @@ struct ReaderCommands: Commands {
             Section {
                 Button("Zoom In") { actions?.zoomIn() }
                     .keyboardShortcut("+")
-                    .disabled(actions == nil)
                 Button("Zoom Out") { actions?.zoomOut() }
                     .keyboardShortcut("-")
-                    .disabled(actions == nil)
                 Button("Actual Size") { actions?.actualSize() }
                     .keyboardShortcut("0")
-                    .disabled(actions == nil)
                 Button("Zoom to Fit") { actions?.zoomToFit() }
                     .keyboardShortcut("9")
-                    .disabled(actions == nil)
             }
-            DisplaySettingsPickers(layout: $layout, appearance: $appearance)
+            .disabled(actions == nil)
+            DisplaySettingsPickers()
         }
 
         CommandMenu("Go") {
@@ -108,37 +120,22 @@ private extension View {
 /// The layout and page color choices, for the reader's More menu and the
 /// View menu.
 struct DisplaySettingsPickers: View {
-    @Binding var layout: PageLayout
-    @Binding var appearance: PageAppearance
+    private var display = DisplaySettings()
 
     var body: some View {
-        Picker(selection: $layout) {
-            ForEach(PageLayout.allCases) { option in
-                Label(option.title, systemImage: option.systemImage).tag(option)
+        Group {
+            Picker(selection: display.$layout) {
+                PageLayout.options
+            } label: {
+                Label("Layout", systemImage: display.layout.systemImage)
             }
-        } label: {
-            Label("Layout", systemImage: layout.systemImage)
+            Picker(selection: display.$appearance) {
+                PageAppearance.options
+            } label: {
+                Label("Page Color", systemImage: "circle.lefthalf.filled")
+            }
         }
         .pickerStyle(.menu)
-
-        Picker(selection: $appearance) {
-            ForEach(PageAppearance.allCases) { option in
-                Text(option.title).tag(option)
-            }
-        } label: {
-            Label("Page Color", systemImage: "circle.lefthalf.filled")
-        }
-        .pickerStyle(.menu)
-    }
-}
-
-extension PageAppearance {
-    func invertsPages(in colorScheme: ColorScheme) -> Bool {
-        switch self {
-        case .automatic: colorScheme == .dark
-        case .light: false
-        case .dark: true
-        }
     }
 }
 
@@ -153,6 +150,23 @@ extension View {
         #else
         modifier(GoToPageAlert(model: model, isPresented: isPresented))
         #endif
+    }
+
+    /// Keeps a number field's text to digits, as there may be no number pad
+    /// to limit what's typed. Put back into the state, so the field shows
+    /// the change.
+    fileprivate func digitsOnly(_ text: Binding<String>) -> some View {
+        onChange(of: text.wrappedValue) { _, typed in
+            let digits = typed.filter { $0.isASCII && $0.isNumber }
+            if digits != typed { text.wrappedValue = digits }
+        }
+    }
+}
+
+private extension ReaderModel {
+    /// The page whose number was typed, if the document has it.
+    func pageIndex(entered text: String) -> Int? {
+        Int(text).flatMap { (0..<pageCount).contains($0 - 1) ? $0 - 1 : nil }
     }
 }
 
@@ -179,7 +193,7 @@ private struct GoToPageSheet: View {
                 Spacer()
                 Button("Go", action: goToEnteredPage)
                     .buttonStyle(.borderedProminent)
-                    .disabled(enteredPage == nil)
+                    .disabled(model.pageIndex(entered: pageText) == nil)
                     .accessibilityIdentifier("goToPage.go")
             }
             .overlay {
@@ -206,28 +220,17 @@ private struct GoToPageSheet: View {
         .presentationDetents(onPad ? [.large] : [.medium])
         .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .onAppear { isFocused = true }
-        .onChange(of: pageText) { _, text in
-            let digits = String(text.filter { $0.isASCII && $0.isNumber })
-            if digits != text { pageText = digits }
-        }
+        .digitsOnly($pageText)
     }
 
     /// On the iPad the sheet is a form as tall as what it shows (a medium
     /// detent cuts it to half that) and there's no number pad.
     private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
-    /// The entered page number, if it's one the document has.
-    private var enteredPage: Int? {
-        guard let number = Int(pageText.trimmingCharacters(in: .whitespaces)),
-              (1...model.pageCount).contains(number)
-        else { return nil }
-        return number
-    }
-
     private func goToEnteredPage() {
-        guard let enteredPage else { return }
+        guard let index = model.pageIndex(entered: pageText) else { return }
         dismiss()
-        model.go(toPage: enteredPage - 1)
+        model.go(toPage: index)
     }
 }
 #else
@@ -241,35 +244,19 @@ private struct GoToPageAlert: ViewModifier {
         content
             .alert("Go to Page", isPresented: $isPresented) {
                 TextField("Page", text: $pageText)
-                Button("Go", action: goToEnteredPage)
-                    .disabled(enteredPage == nil)
+                Button("Go") {
+                    if let index = model.pageIndex(entered: pageText) { model.go(toPage: index) }
+                }
+                .disabled(model.pageIndex(entered: pageText) == nil)
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Enter a page number between 1 and \(model.pageCount).")
             }
-            // Only digits, as there's no number pad to limit what's typed. Put
-            // back into the state, so the field shows the change.
-            .onChange(of: pageText) { _, text in
-                let digits = String(text.filter { $0.isASCII && $0.isNumber })
-                if digits != text { pageText = digits }
-            }
+            .digitsOnly($pageText)
             // Cleared on the way out, so the field is empty the next time.
             .onChange(of: isPresented) { _, isPresented in
                 if !isPresented { pageText = "" }
             }
-    }
-
-    /// The entered page number, if it's one the document has.
-    private var enteredPage: Int? {
-        guard let number = Int(pageText.trimmingCharacters(in: .whitespaces)),
-              (1...model.pageCount).contains(number)
-        else { return nil }
-        return number
-    }
-
-    private func goToEnteredPage() {
-        guard let enteredPage else { return }
-        model.go(toPage: enteredPage - 1)
     }
 }
 #endif

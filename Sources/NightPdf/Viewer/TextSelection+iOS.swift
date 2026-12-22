@@ -17,7 +17,7 @@ final class PageTextPosition: UITextPosition {
     }
 
     convenience init(page: Int, offset: Int) {
-        self.init(TextPosition(page: UInt32(clamping: page), offset: UInt32(clamping: offset)))
+        self.init(TextPosition(page: page, offset: offset))
     }
 
     var page: Int { Int(position.page) }
@@ -134,7 +134,7 @@ final class TextSelectionView: UIView {
     /// only whitespace.
     var selectedText: String? {
         guard let selection, !selection.isEmpty, let document else { return nil }
-        return Self.nonBlank(document.text(of: selection.span, loading: false))
+        return document.core.spanText(span: selection.span, load: false).nonBlank
     }
 
     /// Selects a range (nil: nothing), telling the system so it redraws.
@@ -149,11 +149,8 @@ final class TextSelectionView: UIView {
     /// `PageLayer.nightSelectionColor`).
     func refreshPageLayers() {
         guard let owner, let document else { return }
-        let pages = owner.livePageLayers.keys
-        var quads: [Int: [Quad]] = [:]
-        if let selection, !selection.isEmpty, let first = pages.min(), let last = pages.max() {
-            quads = document.quads(of: selection.span, onPages: first...last)
-        }
+        let span = selection.flatMap { $0.isEmpty ? nil : $0.span }
+        let quads = span.map { document.core.spanQuads(span: $0, pages: Array(owner.livePageLayers.keys)) } ?? [:]
         for layer in owner.livePageLayers.values {
             layer.setSelection(quads[layer.pageIndex] ?? [])
         }
@@ -219,7 +216,7 @@ final class TextSelectionView: UIView {
     private static let exportingActions: Set<String> = ["share:", "_share:", "_translate:", "addShortcut:"]
 
     override func copy(_ sender: Any?) {
-        guard let selection, let document, let text = Self.nonBlank(document.text(of: selection.span, loading: true))
+        guard let selection, let document, let text = document.core.spanText(span: selection.span, load: true).nonBlank
         else { return }
         pasteboard.string = text
         #if DEBUG
@@ -266,7 +263,7 @@ final class TextSelectionView: UIView {
 
     private func share() {
         guard let selection, canCopy, let document,
-              let text = Self.nonBlank(document.text(of: selection.span, loading: true)) else { return }
+              let text = document.core.spanText(span: selection.span, load: true).nonBlank else { return }
         present(UIActivityViewController(activityItems: [text], applicationActivities: nil), from: selection)
     }
 
@@ -284,42 +281,25 @@ final class TextSelectionView: UIView {
 
     private var document: HayroDocument? { owner?.document }
 
-    private static func nonBlank(_ text: String) -> String? {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
-    }
-
     // MARK: - Geometry
 
     /// A point of this view on the page nearest to it, in that page's user space.
-    private func pagePoint(at point: CGPoint) -> (page: Int, point: CGPoint)? {
-        guard let owner, let content, let viewport = owner.platformViewport(), viewport.isUsable,
-              point.x.isFinite, point.y.isFinite else { return nil }
-        return viewport.userPoint(convert(point, to: content))
+    private func pagePoint(at point: CGPoint) -> PagePoint? {
+        content.flatMap { owner?.platformViewport()?.pagePoint(document: convert(point, to: $0)) }
     }
 
     /// A quad of a page (user space) in this view: its bounding box, and
     /// whether its baseline runs up or down the screen.
     private func viewRect(_ quad: Quad, page: Int) -> (rect: CGRect, vertical: Bool)? {
-        guard let owner, let content, let document, owner.layout.frames.indices.contains(page) else { return nil }
-        let geometry = document.pages[page]
-        let frame = owner.layout.frames[page]
-        let corners = [quad.p0, quad.p1, quad.p2, quad.p3].map {
-            let p = $0.applying(geometry.toDisplay)
-            return CGPoint(x: p.x + frame.minX, y: p.y + frame.minY)
-        }
-        guard corners.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
-        let xs = corners.map(\.x), ys = corners.map(\.y)
-        let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-        let baseline = CGPoint(x: corners[1].x - corners[0].x, y: corners[1].y - corners[0].y)
-        return (content.convert(box, to: self), abs(baseline.y) > abs(baseline.x))
+        guard let owner, let content, let document, owner.frames.indices.contains(page) else { return nil }
+        let shown = document.pages[page].shown(quad: quad), origin = owner.frames[page].origin
+        return (content.convert(shown.bounds().offsetBy(dx: origin.x, dy: origin.y), to: self), shown.isVertical())
     }
 
     /// The word under a point, or the one nearest to it.
     private func word(at point: CGPoint) -> PageTextRange? {
-        guard let document, let (page, user) = pagePoint(at: point),
-              let word = document.span(at: user, onPage: page, unit: .word, nearest: true, loading: true)
-        else { return nil }
-        return PageTextRange(word)
+        guard let document, let spot = pagePoint(at: point) else { return nil }
+        return document.core.spanAt(spot: spot, unit: .word, nearest: true, load: true).map { PageTextRange($0) }
     }
 }
 
@@ -363,12 +343,12 @@ extension TextSelectionView: UITextInput {
 
     var endOfDocument: UITextPosition {
         guard let document else { return PageTextPosition(page: 0, offset: 0) }
-        return PageTextPosition(document.endOfPage(max(document.pageCount - 1, 0)))
+        return PageTextPosition(document.core.endOfPage(page: document.pageCount - 1))
     }
 
     func text(in range: UITextRange) -> String? {
         guard let range = range as? PageTextRange else { return nil }
-        return document?.text(of: range.span, loading: false) ?? ""
+        return document?.core.spanText(span: range.span, load: false) ?? ""
     }
 
     func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
@@ -378,7 +358,7 @@ extension TextSelectionView: UITextInput {
 
     func position(from position: UITextPosition, offset: Int) -> UITextPosition? {
         guard let position = position as? PageTextPosition else { return nil }
-        return document?.position(position.position, movedBy: offset).map { PageTextPosition($0) }
+        return document?.core.movePosition(position: position.position, by: offset).map { PageTextPosition($0) }
     }
 
     func position(from position: UITextPosition, in direction: UITextLayoutDirection, offset: Int) -> UITextPosition? {
@@ -407,7 +387,7 @@ extension TextSelectionView: UITextInput {
 
     func offset(from: UITextPosition, to toPosition: UITextPosition) -> Int {
         guard let a = from as? PageTextPosition, let b = toPosition as? PageTextPosition else { return 0 }
-        return document?.offset(from: a.position, to: b.position) ?? 0
+        return document?.core.offsetBetween(from: a.position, to: b.position) ?? 0
     }
 
     func position(within range: UITextRange, farthestIn direction: UITextLayoutDirection) -> UITextPosition? {
@@ -439,20 +419,15 @@ extension TextSelectionView: UITextInput {
     /// A thin rectangle at the edge of the character after the position (or
     /// the trailing edge of the one before it, at the end of a line).
     func caretRect(for position: UITextPosition) -> CGRect {
-        guard let position = position as? PageTextPosition, let line = document?.caret(at: position.position),
+        guard let position = position as? PageTextPosition, let line = document?.core.caret(position: position.position),
               let (rect, _) = viewRect(line, page: position.page) else { return .zero }
         return rect.width < rect.height ? rect.insetBy(dx: -1, dy: 0) : rect.insetBy(dx: 0, dy: -1)
     }
 
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        guard let range = range as? PageTextRange, let owner, let document else { return [] }
-        var rects: [(rect: CGRect, vertical: Bool)] = []
-        let last = owner.layout.frames.count - 1
-        guard last >= 0 else { return [] }
-        let quads = document.quads(of: range.span, onPages: 0...last)
-        for page in quads.keys.sorted() {
-            rects += quads[page, default: []].compactMap { viewRect($0, page: page) }
-        }
+        guard let range = range as? PageTextRange, let document else { return [] }
+        let quads = document.core.spanQuads(span: range.span, pages: Array(document.pages.indices))
+        let rects = quads.sorted { $0.key < $1.key }.flatMap { page, quads in quads.compactMap { viewRect($0, page: page) } }
         return rects.enumerated().map { index, item in
             PageSelectionRect(rect: item.rect, containsStart: index == 0, containsEnd: index == rects.count - 1,
                               isVertical: item.vertical)
@@ -460,9 +435,9 @@ extension TextSelectionView: UITextInput {
     }
 
     func closestPosition(to point: CGPoint) -> UITextPosition? {
-        guard let document, let (page, user) = pagePoint(at: point) else { return nil }
-        let caret = document.span(at: user, onPage: page, unit: .character, nearest: true, loading: true)
-        return caret.map { PageTextPosition($0.start) } ?? PageTextPosition(page: page, offset: 0)
+        guard let document, let spot = pagePoint(at: point) else { return nil }
+        let caret = document.core.spanAt(spot: spot, unit: .character, nearest: true, load: true)
+        return caret.map { PageTextPosition($0.start) } ?? PageTextPosition(page: spot.page, offset: 0)
     }
 
     func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
@@ -486,23 +461,20 @@ extension DocumentView: UIPointerInteractionDelegate {
     /// id `line.…`, or `column.…` for text running down the screen), in this
     /// view's coordinates. Uses loaded text only.
     func pointerTarget(at point: CGPoint) -> (rect: CGRect, id: String)? {
-        guard let document, let (page, user) = pagePoint(at: point), let layer = livePageLayers[page],
+        guard let document, let spot = pagePoint(at: point), let layer = livePageLayers[spot.page],
               layer.superlayer != nil else { return nil }
-        let geometry = document.pages[page]
-        let onScreen = { (rect: CGRect) in layer.convert(rect.applying(geometry.toDisplay), to: self.layer) }
-        let links = document.links(onPage: page)
-        if let index = links.firstIndex(where: { $0.contains(user, slop: Self.linkSlop) }) {
-            return (onScreen(links[index].rect), "link.\(page).\(index)")
+        let page = document.pages[spot.page]
+        let links = document.core.links(page: spot.page)
+        if let index = links.firstIndex(where: { $0.contains(point: spot.point) }) {
+            return (layer.convert(links[index].rect.applying(page.toDisplay), to: self.layer), "link.\(spot.page).\(index)")
         }
-        guard let text = document.textIfLoaded(onPage: page), let offset = text.offset(at: user, nearest: false)
+        guard let text = document.core.textIfLoaded(page: spot.page), let offset = text.hit(point: spot.point, nearest: false)
         else { return nil }
-        let line = text.lineRange(at: offset)
-        guard let quad = text.quads(for: line).first(where: { $0.contains(user) }) ?? text.quads(for: line).first
-        else { return nil }
-        let baseline = CGPoint(x: quad.p1.x - quad.p0.x, y: quad.p1.y - quad.p0.y).applying(geometry.toDisplay)
-        let origin = CGPoint.zero.applying(geometry.toDisplay)
-        let vertical = abs(baseline.y - origin.y) > abs(baseline.x - origin.x)
-        return (onScreen(quad.bounds), "\(vertical ? "column" : "line").\(page).\(line.location)")
+        let line = text.line(offset: offset), quads = text.quads(range: line)
+        guard let quad = quads.first(where: { $0.contains(point: spot.point) }) ?? quads.first else { return nil }
+        let shown = page.shown(quad: quad)
+        return (layer.convert(shown.bounds(), to: self.layer),
+                "\(shown.isVertical() ? "column" : "line").\(spot.page).\(line.location)")
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest,

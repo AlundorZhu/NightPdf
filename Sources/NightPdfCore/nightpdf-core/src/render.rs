@@ -7,10 +7,8 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{PixmapMut, RasterizerSettings, TargetInit};
 use hayro::{Embolden, RenderSettings, render_into};
 
-use crate::types::{
-    ERR_ARGUMENT, ERR_PAGE_RANGE, OK, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS,
-    TileRequest,
-};
+use crate::api::CoreError;
+use crate::types::{RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS, TileRequest};
 use crate::{annots, night};
 use crate::worker::Worker;
 
@@ -33,12 +31,15 @@ pub fn checked_len(tile: &TileRequest) -> Option<usize> {
     (sides_ok && pixels <= MAX_PIXELS && scale_ok && origin_ok).then_some(pixels as usize * 4)
 }
 
-/// Opaque white, or night paper (25) when the tile asked for night: what the buffer holds on error.
-pub fn fill_paper(out: &mut [u8], flags: u32) {
-    let v = if flags & RENDER_NIGHT != 0 { night::gray_lut()[255] } else { 255 };
-    for p in out.chunks_mut(4) {
-        for (i, c) in p.iter_mut().enumerate() {
-            *c = if i == 3 { 255 } else { v };
+/// Copies a tile's opaque RGBA pixels, `width` a row, to BGRA rows `bytes_per_row` apart.
+///
+/// # Safety
+/// `target` must be valid for writes of that many rows, and nothing else may use them meanwhile.
+pub unsafe fn copy_bgra(pixels: &[u8], width: usize, target: *mut u8, bytes_per_row: usize) {
+    for (row, line) in pixels.chunks_exact(width * 4).enumerate() {
+        let out = unsafe { std::slice::from_raw_parts_mut(target.add(row * bytes_per_row), line.len()) };
+        for (to, from) in out.chunks_exact_mut(4).zip(line.chunks_exact(4)) {
+            to.copy_from_slice(&[from[2], from[1], from[0], 255]);
         }
     }
 }
@@ -49,9 +50,9 @@ pub fn decoded_len(page: &hayro::hayro_syntax::page::Page<'_>) -> usize {
 }
 
 /// `out` is exactly the tile's `checked_len` bytes.
-pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
-    if tile.page >= worker.doc.page_count() {
-        return ERR_PAGE_RANGE;
+pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> Result<(), CoreError> {
+    if tile.page >= worker.doc.pages.len() {
+        return Err(CoreError::PageRange);
     }
     let (w, h) = (tile.width as u16, tile.height as u16);
     let (cell, ctx, resources) = worker.prepare(Some(tile.scale));
@@ -68,7 +69,7 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
     // `RenderSettings::image_coverage`), and the night transform leaves those pixels alone.
     render_settings.image_coverage = tile.flags & RENDER_NIGHT != 0;
     let drawn = cell.with_dependent(|pdf, caches| {
-        let Some(page) = pdf.pages().get(tile.page as usize) else { return None };
+        let Some(page) = pdf.pages().get(tile.page) else { return None };
         ctx.reset_and_resize(w, h);
         let transform = Affine::translate((-tile.origin_x, -tile.origin_y))
             * Affine::scale(tile.scale)
@@ -86,9 +87,7 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
         );
         Some((decoded_len(page), cover))
     });
-    let Some((decoded, cover)) = drawn else {
-        return ERR_ARGUMENT;
-    };
+    let (decoded, cover) = drawn.ok_or(CoreError::PageRange)?;
     worker.note_decoded(tile.page, decoded);
     if tile.flags & RENDER_NIGHT != 0 {
         match cover {
@@ -96,5 +95,5 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
             None => night::apply_hybrid(out),
         }
     }
-    OK
+    Ok(())
 }

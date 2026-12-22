@@ -9,7 +9,14 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hayro = "=0.10.0"
+libc = "0.2"
+lru = "0.18"
+objc2 = "0.6"
+parking_lot = "0.12"
+rayon = "1"
 self_cell = "1"
 unicode-normalization = "0.1"
 uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }

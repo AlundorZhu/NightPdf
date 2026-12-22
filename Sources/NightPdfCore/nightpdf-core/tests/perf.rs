@@ -4,7 +4,6 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use nightpdf_core::api::Action;
 use support::pdf::PdfBuilder;
 use support::*;
 
@@ -97,22 +96,16 @@ fn open_and_outline_of_a_book_with_20000_named_destinations() {
         let copy = bytes.clone();
         let start = Instant::now();
         let doc = open(copy).unwrap();
-        let outline = doc.0.outline().unwrap();
+        let outline = doc.0.outline();
         times.push(start.elapsed());
         // 100 chapters of 1 + 19 items, in pre-order.
-        assert_eq!(outline.len(), OUTLINE / 20);
-        let items = outline.iter().flat_map(|chapter| std::iter::once(chapter).chain(&chapter.children));
-        let mut count = 0;
-        for (i, item) in items.enumerate() {
-            assert_eq!(item.title.as_deref(), Some(format!("Item {i}").as_str()));
-            assert_eq!(item.children.len(), if i % 20 == 0 { 19 } else { 0 });
+        assert_eq!(outline.len(), OUTLINE);
+        for (i, entry) in outline.iter().enumerate() {
+            assert_eq!((entry.title.as_str(), entry.has_children), (format!("Item {i}").as_str(), i % 20 == 0));
             let n = i * NAMES / OUTLINE;
-            let Action::GoTo { destination } = &item.action else { panic!("item {i}: {:?}", item.action) };
-            assert_eq!(destination.page, (n % PAGES) as u32);
-            assert_eq!(destination.top, Some((700 - n % 500) as f64));
-            count += 1;
+            let destination = entry.destination.unwrap();
+            assert_eq!((destination.page, destination.top), (n % PAGES, Some((700 - n % 500) as f64)));
         }
-        assert_eq!(count, OUTLINE);
     }
     let m = median(times);
     eprintln!("open + outline, {} KB, 20 000 names, 2 000 items: median {m:?}", bytes.len() >> 10);

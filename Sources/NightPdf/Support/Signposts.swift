@@ -5,14 +5,10 @@
 
 import os
 
-/// Intervals for Instruments and the performance tests (Tests/NightPdfUITests/PerformanceTests).
+/// Intervals for Instruments.
 ///
-/// - "Open Document": from reading the file until the first tile or thumbnail
-///   is rendered. Within it, "Load Document" (parsing, with the outline and its
-///   pages) and "Build Outline" (the reader's copy of it).
-/// - "Show Contents": from tapping Contents until the sheet appears.
-/// - "Render Thumbnail": one page in the Pages grid, from asking for it
-///   until its image is ready (waiting for a thread of the core included).
+/// - "Open Document": from reading the file until the first tile is rendered.
+///   Within it, "Load Document" (parsing, with the outline and its pages).
 /// - "Search": from submitting a search until every page has been searched.
 ///
 /// `begin`/`end` are for intervals that start and finish in different places;

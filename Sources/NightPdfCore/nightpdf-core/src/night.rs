@@ -7,75 +7,29 @@ use std::sync::OnceLock;
 /// CoreGraphics quantises the 0.9 gray to 230.
 pub const INK: f32 = 230.0 / 255.0;
 
-#[inline]
-fn lum(c: [f32; 3]) -> f32 {
-    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
-}
-
-#[inline]
-fn clip_color(mut c: [f32; 3]) -> [f32; 3] {
-    let l = lum(c);
-    let n = c[0].min(c[1]).min(c[2]);
-    let x = c[0].max(c[1]).max(c[2]);
+/// One pixel by the formula above.
+pub fn night_pixel(r: u8, g: u8, b: u8) -> [u8; 3] {
+    let min = |c: [f32; 3]| c[0].min(c[1]).min(c[2]);
+    let max = |c: [f32; 3]| c[0].max(c[1]).max(c[2]);
+    let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let source = [r, g, b].map(|v| v as f32 / 255.0);
+    let backdrop = source.map(|v| (v - INK).abs());
+    // SetSat
+    let (low, high) = (min(source), max(source));
+    let stretch = if high > low { (max(backdrop) - min(backdrop)) / (high - low) } else { 0.0 };
+    let saturated = source.map(|v| (v - low) * stretch);
+    // SetLum
+    let shift = lum(backdrop) - lum(saturated);
+    let mut c = saturated.map(|v| v + shift);
+    // ClipColor
+    let (l, n, x) = (lum(c), min(c), max(c));
     if n < 0.0 {
-        for v in &mut c {
-            *v = l + (*v - l) * l / (l - n);
-        }
+        c = c.map(|v| l + (v - l) * l / (l - n));
     }
     if x > 1.0 {
-        for v in &mut c {
-            *v = l + (*v - l) * (1.0 - l) / (x - l);
-        }
+        c = c.map(|v| l + (v - l) * (1.0 - l) / (x - l));
     }
-    c
-}
-
-#[inline]
-fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] {
-    let d = l - lum(c);
-    clip_color([c[0] + d, c[1] + d, c[2] + d])
-}
-
-#[inline]
-fn set_sat(c: [f32; 3], s: f32) -> [f32; 3] {
-    let mut idx = [0usize, 1, 2];
-    idx.sort_by(|&a, &b| c[a].total_cmp(&c[b]));
-    let (mn, md, mx) = (idx[0], idx[1], idx[2]);
-    let mut out = [0.0f32; 3];
-    if c[mx] > c[mn] {
-        out[md] = (c[md] - c[mn]) * s / (c[mx] - c[mn]);
-        out[mx] = s;
-    }
-    out
-}
-
-#[inline]
-fn sat(c: [f32; 3]) -> f32 {
-    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
-}
-
-/// The reference formula for one pixel.
-pub fn night_pixel(r: u8, g: u8, b: u8) -> [u8; 3] {
-    let p = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
-    let cb = [(p[0] - INK).abs(), (p[1] - INK).abs(), (p[2] - INK).abs()];
-    let o = set_lum(set_sat(p, sat(cb)), lum(cb));
-    [(o[0] * 255.0 + 0.5) as u8, (o[1] * 255.0 + 0.5) as u8, (o[2] * 255.0 + 0.5) as u8]
-}
-
-/// Same maths without the sort, for the remainder pixels of `apply_hybrid`.
-#[inline]
-fn night_pixel_fast(r: u8, g: u8, b: u8) -> [u8; 3] {
-    let k = 1.0 / 255.0;
-    let p = [r as f32 * k, g as f32 * k, b as f32 * k];
-    let cb = [(p[0] - INK).abs(), (p[1] - INK).abs(), (p[2] - INK).abs()];
-    let s = cb[0].max(cb[1]).max(cb[2]) - cb[0].min(cb[1]).min(cb[2]);
-    let mx = p[0].max(p[1]).max(p[2]);
-    let mn = p[0].min(p[1]).min(p[2]);
-    let f = if mx > mn { s / (mx - mn) } else { 0.0 };
-    let c = [(p[0] - mn) * f, (p[1] - mn) * f, (p[2] - mn) * f];
-    let d = lum(cb) - lum(c);
-    let o = clip_color([c[0] + d, c[1] + d, c[2] + d]);
-    [(o[0] * 255.0 + 0.5) as u8, (o[1] * 255.0 + 0.5) as u8, (o[2] * 255.0 + 0.5) as u8]
+    c.map(|v| (v * 255.0 + 0.5) as u8)
 }
 
 /// Gray in → gray out: |v − 230|.
@@ -160,7 +114,7 @@ pub fn apply_hybrid(px: &mut [u8]) {
         }
     }
     for p in chunks.into_remainder().chunks_exact_mut(4) {
-        let o = night_pixel_fast(p[0], p[1], p[2]);
+        let o = night_pixel(p[0], p[1], p[2]);
         p[..3].copy_from_slice(&o);
     }
 }
@@ -199,7 +153,7 @@ pub fn apply_hybrid_masked(px: &mut [u8], cover: &[u8]) {
     }
     for (p, c) in px[whole..].chunks_exact_mut(4).zip(cover[whole..].chunks_exact(4)) {
         let a = c[3] as u32;
-        let o = night_pixel_fast(p[0], p[1], p[2]);
+        let o = night_pixel(p[0], p[1], p[2]);
         for i in 0..3 {
             p[i] = ((p[i] as u32 * a + o[i] as u32 * (255 - a) + 127) / 255) as u8;
         }
