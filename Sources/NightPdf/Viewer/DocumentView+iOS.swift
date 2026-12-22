@@ -238,7 +238,7 @@ extension DocumentView {
     private func updateOffCentre() {
         guard let viewport = platformViewport(), viewport.isUsable else { return }
         let centred = layout.column(viewport.clamped(viewport.origin, centred: true)).x
-        let isOffCentre = !ios.scrollView.centresAcross && abs(centred - viewport.column.origin.x) * viewport.zoom > 1
+        let isOffCentre = !ios.scrollView.centresAcross && abs(centred - viewport.column.origin.x) * viewport.zoom > 24
         guard isOffCentre != ios.isOffCentre else { return }
         ios.isOffCentre = isOffCentre
         onOffCentreChange?(isOffCentre)

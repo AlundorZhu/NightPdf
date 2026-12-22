@@ -238,8 +238,10 @@ struct DocumentReader: View {
                 .accessibilityHidden(true)
 
             VStack(spacing: 8) {
-                if model.isCentreLocked ? !model.isChromeHidden && !search.isActive : model.isOffCentre {
+                if !model.isChromeHidden && !search.isActive && (model.isCentreLocked || model.isOffCentre) {
                     recentreButton
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.trailing, 16)
                         .transition(.opacity)
                 }
                 if search.isActive {
@@ -620,6 +622,14 @@ struct DocumentReader: View {
                 }
             }
         }
+    }
+}
+
+#Preview {
+    let pdf = URL(filePath: #filePath).appending(path: "../../../../Tests/Assets/tracemonkey.pdf").standardizedFileURL
+    let model = ReaderModel(data: (try? Data(contentsOf: pdf)) ?? Data(), fileURL: nil)
+    if let search = model.search {
+        DocumentReader(model: model, search: search)
     }
 }
 #endif
