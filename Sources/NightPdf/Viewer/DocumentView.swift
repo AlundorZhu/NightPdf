@@ -106,10 +106,11 @@ final class DocumentView: PlatformView {
 
     /// The current page changed (not called for the first page).
     var onPageChange: ((Int) -> Void)?
-    var onScroll: (() -> Void)?
+    /// What is shown may have moved: after any scroll, zoom or layout.
+    var onMove: (() -> Void)?
     /// A jump that belongs in the history is about to happen, from the
     /// reading position to `to`.
-    var onJump: ((_ from: PageDestination, _ to: PageDestination, _ across: CGFloat) -> Void)?
+    var onJump: ((_ from: PageDestination, _ to: PageDestination) -> Void)?
     /// The window's scene became active (true) or stopped being active.
     var onSceneActivity: ((Bool) -> Void)?
 
@@ -119,22 +120,13 @@ final class DocumentView: PlatformView {
     /// can scroll clear of the bars.
     var bottomObscuredHeight: CGFloat = 0 {
         didSet {
-            guard bottomObscuredHeight != oldValue else { return }
-            platformBottomInsetChanged()
-        }
-    }
-    /// Width of the sidebar over the leading edge of the view.
-    var leadingObscuredWidth: CGFloat = 0 {
-        didSet {
-            guard leadingObscuredWidth != oldValue else { return }
-            platformBottomInsetChanged()
+            if bottomObscuredHeight != oldValue { setNeedsLayout() }
         }
     }
     /// A finger went down anywhere in the window (true), or the last one lifted.
     var onTouch: ((Bool) -> Void)?
     /// A single tap that wasn't on a link and didn't clear a selection.
     var onBackgroundTap: (() -> Void)?
-    var onOffCentreChange: ((Bool) -> Void)?
     /// All iOS stored state; the class is in DocumentView+iOS.swift.
     let ios = IOSState()
     #else
@@ -237,16 +229,17 @@ final class DocumentView: PlatformView {
 
     /// Moves to a destination's spot on the reading line. With
     /// `addsToHistory`, `onJump` hears about it first.
-    func go(to destination: PageDestination, addsToHistory: Bool, animated: Bool = false, across: CGFloat? = nil) {
+    func go(to destination: PageDestination, addsToHistory: Bool, animated: Bool = false) {
         guard let document, document.pageCount > 0 else { return }
         var destination = destination
         destination.pageIndex = min(max(destination.pageIndex, 0), document.pageCount - 1)
-        if addsToHistory, let from = readingDestination {
-            onJump?(from, destination, acrossShift)
+        if addsToHistory, var from = readingDestination {
+            from.across = acrossShift
+            onJump?(from, destination)
         }
         revealTask?.cancel()
         anchor = animated ? nil : destination
-        if !move(to: destination, animated: animated, across: across) {
+        if !move(to: destination, animated: animated) {
             var pending = pendingJump ?? PendingJump()
             pending.destination = destination
             pendingJump = pending
@@ -433,7 +426,6 @@ final class DocumentView: PlatformView {
     func didScroll() {
         refreshPages()
         scheduleTextPrefetch(after: 0.15)
-        onScroll?()
     }
 
     /// When a user zoom (pinch, magnify) begins: the zoom is the reader's
@@ -667,10 +659,10 @@ final class DocumentView: PlatformView {
 
     /// Scrolls to a destination now; false when the view can't scroll yet.
     @discardableResult
-    private func move(to destination: PageDestination, animated: Bool, across: CGFloat? = nil) -> Bool {
+    private func move(to destination: PageDestination, animated: Bool) -> Bool {
         guard hasLaidOut, let viewport = platformViewport(), viewport.isUsable else { return false }
         guard var origin = viewport.origin(for: destination) else { return true }   // non-finite: dropped
-        if let across {
+        if let across = destination.across {
             let column = viewport.column
             let area = column.size.width - column.insets.left - column.insets.right
             var point = layout.column(origin)
@@ -738,6 +730,7 @@ final class DocumentView: PlatformView {
             layout.frames.indices.contains(page) && layout.frames[page].intersects(viewport.visible) ? page : nil
         }
         let page = jumped ?? viewport.currentPage(scrolledToEnd: viewport.isScrolledToEnd)
+        defer { onMove?() }
         guard page != currentPageIndex else { return }
         currentPageIndex = page
         onPageChange?(page)

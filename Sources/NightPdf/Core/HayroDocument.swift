@@ -15,19 +15,20 @@ import AppKit
 import UIKit
 #endif
 
-/// An entry of a document's contents. Ids count up from 1 in reading order;
-/// `children` is nil for a leaf.
-struct OutlineNode: Identifiable, Sendable, Equatable {
+/// An entry of a document's contents. Ids count up from 1 in reading order.
+struct OutlineEntry: Identifiable, Sendable, Equatable {
     let id: Int
     let title: String
     let destination: PageDestination?
-    let children: [OutlineNode]?
+    /// The entries it is under, outermost first.
+    let parents: [Int]
+    let hasChildren: Bool
 }
 
 /// An open PDF, parsed by the Rust core (hayro). The bytes are shared with
-/// Rust without a copy. Everything that interprets page content (tiles,
-/// thumbnails, text) runs on the core's own threads, where each thread keeps
-/// its own worker for this document; the rest is cheap and safe on any thread.
+/// Rust without a copy. Everything that interprets page content (tiles, text)
+/// runs on the core's own threads, where each thread keeps its own worker for
+/// this document; the rest is cheap and safe on any thread.
 final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
     enum OpenError: Error, Equatable {
         /// Not a PDF, damaged beyond repair, password protected, or an encryption hayro can't read.
@@ -62,9 +63,8 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
     let id: UInt64
     let pageCount: Int
     let pages: [PageGeometry]
-    let outline: [OutlineNode]
-    /// Each outline entry's page, by entry id, for entries that have one.
-    let outlinePageIndices: [OutlineNode.ID: Int]
+    /// The contents in reading order, each entry before those under it.
+    let outline: [OutlineEntry]
 
     private let core: NightPdfCore.Document
 
@@ -92,7 +92,7 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
                                 toDisplay: CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty))
         }
         id = Self.nextID.add(1, ordering: .relaxed).newValue
-        (outline, outlinePageIndices) = Self.outline(of: core, pageCount: pageCount)
+        outline = Self.outline(of: core, pageCount: pageCount)
         MemoryPressure.shared.register(self)
         TileBuffers.documentOpened()
     }
@@ -285,46 +285,6 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
 
     // MARK: - Rendering
 
-    /// The page fitted into `size` points, at `scale` pixels per point, in
-    /// dark colors when `inverted`. Nil if the task is cancelled before its
-    /// turn or the page can't be rendered.
-    func thumbnail(page: Int, fitting size: CGSize, scale: CGFloat, inverted: Bool) async -> PlatformImage? {
-        guard page >= 0, page < pages.count, !Task.isCancelled else { return nil }
-        let pageSize = pages[page].size
-        let fit = min(size.width / pageSize.width, size.height / pageSize.height)
-        guard fit.isFinite, fit > 0, scale.isFinite, scale > 0 else { return nil }
-        let imageSize = CGSize(width: pageSize.width * fit, height: pageSize.height * fit)
-        let tile = Tile(pageIndex: page, scale: fit * scale, origin: .zero,
-                        width: Int((imageSize.width * scale).rounded(.up)),
-                        height: Int((imageSize.height * scale).rounded(.up)), night: inverted)
-        guard let request = Self.request(tile) else { return nil }
-        let core = core
-        let token = NightPdfCore.CancelToken()
-        // Waiting for a thread included: the time the Pages grid shows.
-        let interval = Signposts.signposter.beginInterval("Render Thumbnail")
-        let pixels: Data
-        do {
-            pixels = try await withTaskCancellationHandler {
-                try await core.thumbnail(tile: request, cancel: token)
-            } onCancel: {
-                token.cancel()
-            }
-        } catch {
-            Signposts.signposter.endInterval("Render Thumbnail", interval)
-            Self.log(error, tile)
-            return nil
-        }
-        let image = Self.image(rgba: pixels, width: tile.width, height: tile.height).flatMap(Self.displayable)
-        Signposts.signposter.endInterval("Render Thumbnail", interval)
-        guard let image else { return nil }
-        Signposts.end("Open Document")
-        #if os(macOS)
-        return NSImage(cgImage: image, size: imageSize)
-        #else
-        return UIImage(cgImage: image, scale: scale, orientation: .up)
-        #endif
-    }
-
     /// Renders a tile, blocking until it's done. For the tiled page layers'
     /// drawing threads; never on one of the core's threads.
     func renderTile(_ tile: Tile) -> CGImage? {
@@ -447,33 +407,20 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
         DebugLog.hayro(level: 1, "render page \(tile.pageIndex) failed: \(error)")
     }
 
-    /// Ids are given in reading order, each before its children's.
-    private static func outline(of core: NightPdfCore.Document,
-                                pageCount: Int) -> ([OutlineNode], [OutlineNode.ID: Int]) {
-        guard let items = try? core.outline() else { return ([], [:]) }
-        var nextID = 0
-        var pages: [OutlineNode.ID: Int] = [:]
-
-        func build(_ items: [NightPdfCore.OutlineItem]) -> [OutlineNode] {
-            items.map { item in
-                nextID += 1
-                let id = nextID
+    private static func outline(of core: NightPdfCore.Document, pageCount: Int) -> [OutlineEntry] {
+        var entries: [OutlineEntry] = []
+        func add(_ items: [NightPdfCore.OutlineItem], under parents: [Int]) {
+            for item in items {
                 var destination: PageDestination?
-                if case .goTo(let target) = item.action {
-                    let resolved = PageDestination(target)
-                    if resolved.pageIndex < pageCount {
-                        destination = resolved
-                        pages[id] = resolved.pageIndex
-                    }
-                }
-                let children = build(item.children)
-                return OutlineNode(id: id, title: item.title ?? "Untitled", destination: destination,
-                                   children: children.isEmpty ? nil : children)
+                if case .goTo(let target) = item.action, target.page < pageCount { destination = PageDestination(target) }
+                let entry = OutlineEntry(id: entries.count + 1, title: item.title ?? "Untitled", destination: destination,
+                                         parents: parents, hasChildren: !item.children.isEmpty)
+                entries.append(entry)
+                add(item.children, under: parents + [entry.id])
             }
         }
-
-        let nodes = build(items)
-        return (nodes, pages)
+        add((try? core.outline()) ?? [], under: [])
+        return entries
     }
 
     /// Rust's messages go to the unified log; installed with the first document.
@@ -481,29 +428,6 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
         NightPdfCore.setLogSink(sink: CoreLog())
         return true
     }()
-
-    private static func image(rgba pixels: Data, width: Int, height: Int) -> CGImage? {
-        guard pixels.count == width * height * 4, let provider = CGDataProvider(data: pixels as CFData) else {
-            return nil
-        }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: width * 4, space: sRGB,
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue
-                                                | CGBitmapInfo.byteOrder32Big.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-    }
-
-    /// The image in the pixel format Core Animation shows as it is (BGRA,
-    /// little-endian): in hayro's RGBA, every view showing a thumbnail would
-    /// hold a converted copy of it.
-    private static func displayable(_ image: CGImage) -> CGImage? {
-        let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                                bytesPerRow: 0, space: image.colorSpace ?? sRGB,
-                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-                                    | CGBitmapInfo.byteOrder32Little.rawValue)
-        context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return context?.makeImage()
-    }
 
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 }
@@ -540,8 +464,8 @@ private final class CoreLog: NightPdfCore.LogSink, Sendable {
 /// into the tile's bitmap (or, for an image, once the image is freed): a
 /// fresh one per tile would fault in new pages for every tile, and the
 /// allocator would keep the freed ones, which count in the footprint, to
-/// hand out again anyway. Smaller and larger ones (edges, thumbnails) are
-/// allocated as usual.
+/// hand out again anyway. Smaller and larger ones (edges) are allocated
+/// as usual.
 enum TileBuffers {
     static let size = Int(TiledPageLayer.tileSide * TiledPageLayer.tileSide) * 4
     /// One per thread of the core, and a couple for images being drawn.

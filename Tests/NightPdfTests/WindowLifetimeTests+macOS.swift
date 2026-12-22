@@ -132,7 +132,7 @@ struct WindowLifetimeTests {
             weakModel = model
             weakSearch = search
             model.didJump(from: PageDestination(pageIndex: 0), to: PageDestination(pageIndex: 3))
-            actions = DocumentReader.actions(model: model, search: search, find: {}, goToPage: {})
+            actions = ReaderActions(model: model, search: search, find: {}, goToPage: {})
             model.close()
         }
         #expect(actions?.goBack != nil)

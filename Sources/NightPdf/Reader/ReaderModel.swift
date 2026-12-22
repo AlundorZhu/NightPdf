@@ -16,7 +16,6 @@ final class ReaderModel {
     #if os(iOS)
     let knocks = KnockDetector.shared
     #endif
-    private var data: Data
 
     @ObservationIgnored private(set) weak var view: DocumentView?
     /// Where on the restored page to scroll to when the view attaches.
@@ -28,31 +27,26 @@ final class ReaderModel {
     /// mustn't be saved over the position being restored.
     @ObservationIgnored private(set) var isRestoring = false
     @ObservationIgnored private var positionSave: Task<Void, Never>?
-    /// Rendered page thumbnails, by page and size. Costs are pixel counts.
-    @ObservationIgnored private let thumbnails: NSCache<NSString, PlatformImage> = {
-        let cache = NSCache<NSString, PlatformImage>()
-        // 4 M pixels (16 MB): more than a screenful of the page grid on the
-        // largest iPad, so scrolling back a little shows them at once.
-        cache.totalCostLimit = 4_000_000
-        return cache
-    }()
-
-    private(set) var pageCount = 0
     private(set) var currentPageIndex = 0
     /// Where jumps left from, most recent last.
     private(set) var returnStack: [PageDestination] = []
-    private var returnAcross: [CGFloat] = []
-    private(set) var outline: [OutlineNode] = []
-    /// Each outline entry's page, by entry id, for entries that have one.
-    private(set) var outlinePageIndices: [OutlineNode.ID: Int] = [:]
-    private(set) var currentOutlineID: OutlineNode.ID?
-    private(set) var invertsPages = false
+    /// The contents entry marked in the sidebar: the one last chosen there,
+    /// until the reader moves on to another section.
+    private(set) var currentEntry: OutlineEntry?
+    /// The section on the reading line, which can't reach every entry (near
+    /// the document's end).
+    @ObservationIgnored private var entryOnReadingLine: OutlineEntry?
     #if os(iOS)
-    /// Hidden by tapping the page. The Mac's toolbar and sidebar don't hide.
-    var isChromeHidden = false
+    /// Toggled by tapping the page. The Mac's toolbar and sidebar don't hide.
+    var hidesBars = false
+    /// See `DocumentView`.
+    var isCentreLocked = false {
+        didSet {
+            view?.isCentreLocked = isCentreLocked
+            didMove()
+        }
+    }
     private(set) var isOffCentre = false
-    private(set) var isCentreLocked = false
-    @ObservationIgnored var backAction: UIAction?
     /// Whether the reader's window is in the foreground and active. Decides
     /// whether to listen for knocks.
     private(set) var isSceneActive = true
@@ -60,25 +54,22 @@ final class ReaderModel {
 
     static let returnStackLimit = 50
 
-    /// `document` is `data` opened (off the main actor), nil if it doesn't
-    /// open. `zoom` is a scale the reader chose in an earlier reader of the
-    /// same file, nil for fit to width.
-    init(data: Data, document: HayroDocument?, fileURL: URL?, zoom: CGFloat? = nil) {
-        self.data = data
+    var pageCount: Int { document?.pageCount ?? 0 }
+    var outline: [OutlineEntry] { document?.outline ?? [] }
+
+    /// `document` is nil if the file doesn't open. `zoom` is a scale the
+    /// reader chose in an earlier reader of the same file, nil for fit to
+    /// width.
+    init(document: HayroDocument?, fileURL: URL?, zoom: CGFloat? = nil) {
         self.fileURL = fileURL
         restoreZoom = zoom
         self.document = document
         search = document.map { DocumentSearch(document: $0) }
-        guard let document else { return }
+        guard document != nil else { return }
         search?.reveal = { [weak self] result in
             self?.view?.reveal(page: result.pageIndex, range: result.range)
         }
         search?.startPage = { [weak self] in self?.currentPageIndex ?? 0 }
-        pageCount = document.pageCount
-        Signposts.signposter.withIntervalSignpost("Build Outline") {
-            outline = document.outline
-            outlinePageIndices = document.outlinePageIndices
-        }
         if let position = ReadingPositions.position(for: positionKey) {
             currentPageIndex = min(max(position.pageIndex, 0), pageCount - 1)
             restorePoint = position.pageIndex == currentPageIndex ? position.point : nil
@@ -87,7 +78,7 @@ final class ReaderModel {
 
     /// Opens `data` on the caller's thread (tests).
     convenience init(data: Data, fileURL: URL?, zoom: CGFloat? = nil) {
-        self.init(data: data, document: try? HayroDocument(data: data), fileURL: fileURL, zoom: zoom)
+        self.init(document: try? HayroDocument(data: data), fileURL: fileURL, zoom: zoom)
     }
 
     /// Hands the document to a new view and reopens it where the reader left
@@ -96,21 +87,16 @@ final class ReaderModel {
         self.view = view
         view.document = document
         view.layoutMode = layout
-        view.invertsPages = invertsPages
         view.onPageChange = { [weak self] page in self?.pageDidChange(page) }
-        view.onScroll = { [weak self] in
-            guard let self, !outline.isEmpty else { return }
-            let id = currentOutlinePath().last?.id
-            if id != currentOutlineID { currentOutlineID = id }
-        }
-        view.onJump = { [weak self] from, to, across in self?.didJump(from: from, to: to, across: across) }
+        view.onMove = { [weak self] in self?.didMove() }
+        view.onJump = { [weak self] from, to in self?.didJump(from: from, to: to) }
         view.onSceneActivity = { [weak self] isActive in self?.sceneActivityChanged(isActive) }
         #if os(macOS)
         view.onClose = { [weak self] in self?.close() }
         #endif
         #if os(iOS)
+        view.isCentreLocked = isCentreLocked
         view.onTouch = { [weak self] isDown in self?.knocks.touchChanged(isDown: isDown) }
-        view.onOffCentreChange = { [weak self] isOffCentre in self?.isOffCentre = isOffCentre }
         #endif
 
         let point = restorePoint
@@ -135,18 +121,11 @@ final class ReaderModel {
         return view.zoom
     }
 
-    // MARK: - Display settings
-
-    func apply(invertsPages inverts: Bool) {
-        guard document != nil, inverts != invertsPages else { return }
-        invertsPages = inverts
-        thumbnails.removeAllObjects()
-    }
-
     // MARK: - Navigation
 
     func pageDidChange(_ page: Int) {
         currentPageIndex = page
+        didMove()
         // Pages change many times a second in a fast scroll; save once it settles.
         positionSave?.cancel()
         positionSave = Task {
@@ -154,6 +133,27 @@ final class ReaderModel {
             guard !Task.isCancelled else { return }
             savePosition()
         }
+    }
+
+    /// Marks the section the reader is in: the last entry, in reading order,
+    /// that starts at or before the reading line (on or before the current
+    /// page, before there is a view).
+    private func didMove() {
+        #if os(iOS)
+        let isOffCentre = view?.isOffCentre ?? false
+        if isOffCentre != self.isOffCentre { self.isOffCentre = isOffCentre }
+        #endif
+        let viewport = view?.platformViewport()
+        let entry = outline.prefix { entry in
+            guard let destination = entry.destination else { return true }
+            guard let viewport, let origin = viewport.origin(for: destination) else {
+                return destination.pageIndex <= currentPageIndex
+            }
+            return viewport.layout.column(origin).y <= viewport.column.origin.y + 1
+        }.last { $0.destination != nil }
+        guard entry != entryOnReadingLine else { return }
+        entryOnReadingLine = entry
+        currentEntry = entry
     }
 
     func sceneActivityChanged(_ isActive: Bool) {
@@ -188,9 +188,9 @@ final class ReaderModel {
 
     /// The reader is going away, closed or replaced by a reload: saves the
     /// position, stops what still runs for it, and lets go of the document
-    /// (the core's parse and caches, the file's bytes), the search's page
-    /// texts and the thumbnails at once, whatever still holds the reader (a
-    /// closed window's views can outlive it). Closing again does nothing.
+    /// (the core's parse and caches, the file's bytes) and the search's page
+    /// texts at once, whatever still holds the reader (a closed window's views
+    /// can outlive it). Closing again does nothing.
     func close() {
         #if os(iOS)
         listenForKnocks(false)
@@ -198,31 +198,23 @@ final class ReaderModel {
         savePosition()
         search?.close()
         document = nil
-        data = Data()
-        thumbnails.removeAllObjects()
-        outline = []
-        outlinePageIndices = [:]
     }
 
     /// A reader for the file's new contents, opening where this one is, at
     /// the same zoom. This one is closed.
-    func reopened(with data: Data, document: HayroDocument?, fileURL: URL?) -> ReaderModel {
+    func reopened(with document: HayroDocument?, fileURL: URL?) -> ReaderModel {
         close()
-        return ReaderModel(data: data, document: document, fileURL: fileURL, zoom: chosenZoom)
+        return ReaderModel(document: document, fileURL: fileURL, zoom: chosenZoom)
     }
 
     /// The view is about to make a jump that belongs in the history: keep
     /// where it leaves from, if it leaves the page.
-    func didJump(from: PageDestination, to: PageDestination, across: CGFloat = 0) {
+    func didJump(from: PageDestination, to: PageDestination) {
         guard from.pageIndex != to.pageIndex else { return }
         returnStack.append(from)
-        returnAcross.append(across)
-        if returnStack.count > Self.returnStackLimit {
-            returnStack.removeFirst()
-            returnAcross.removeFirst()
-        }
+        if returnStack.count > Self.returnStackLimit { returnStack.removeFirst() }
         #if os(iOS)
-        isChromeHidden = false   // so the way back shows
+        hidesBars = false   // so the way back shows
         #endif
     }
 
@@ -230,18 +222,19 @@ final class ReaderModel {
         view?.go(toPage: index, addsToHistory: true)
     }
 
-    func go(to destination: PageDestination) {
+    func go(to entry: OutlineEntry) {
+        guard let destination = entry.destination else { return }
         view?.go(to: destination, addsToHistory: true)
+        currentEntry = entry
     }
 
     func returnToPrevious() {
         guard let destination = returnStack.popLast() else { return }
-        view?.go(to: destination, addsToHistory: false, across: returnAcross.popLast())
+        view?.go(to: destination, addsToHistory: false)
     }
 
     func clearReturnStack() {
         returnStack.removeAll()
-        returnAcross.removeAll()
     }
 
     #if os(iOS)
@@ -250,11 +243,6 @@ final class ReaderModel {
     func step(forward: Bool) {
         if view == nil { DebugLog.scroll("step skipped: no document view") }
         view?.step(forward: forward)
-    }
-
-    func lockCentre(_ locks: Bool) {
-        isCentreLocked = locks
-        view?.lockCentre(locks)
     }
     #endif
 
@@ -281,55 +269,6 @@ final class ReaderModel {
         }
     }
     #endif
-
-    // MARK: - Helpers
-
-    /// Kept, so reopening the page grid or scrolling back doesn't render again.
-    /// `scale` is the display's pixels per point.
-    func thumbnail(forPage index: Int, fitting size: CGSize, scale: CGFloat) async -> PlatformImage? {
-        let key = "\(index) \(Int(size.width))x\(Int(size.height))@\(scale)" as NSString
-        if let image = thumbnails.object(forKey: key) { return image }
-        guard let document else { return nil }
-        let inverts = invertsPages
-        guard let image = await document.thumbnail(page: index, fitting: size, scale: scale, inverted: inverts)
-        else { return nil }
-        // Don't keep one drawn in the old colors.
-        if inverts == invertsPages {
-            thumbnails.setObject(image, forKey: key, cost: image.pixelCount)
-        }
-        return image
-    }
-
-    func pageIndex(of node: OutlineNode) -> Int? {
-        outlinePageIndices[node.id]
-    }
-
-    /// The section the reader is in: the last entry, in reading order, that
-    /// starts at or before the reading line (the current page, before there
-    /// is a view), with the entries above it.
-    func currentOutlinePath() -> [OutlineNode] {
-        var path: [OutlineNode] = []
-        var found: [OutlineNode] = []
-        let viewport = view?.platformViewport()
-        func visit(_ nodes: [OutlineNode]) -> Bool {
-            for node in nodes {
-                if let index = pageIndex(of: node) {
-                    if let viewport, viewport.isUsable, let destination = node.destination, let origin = viewport.origin(for: destination) {
-                        if viewport.layout.column(origin).y > viewport.column.origin.y + 1 { return false }
-                    } else if index > currentPageIndex {
-                        return false
-                    }
-                    found = path + [node]
-                }
-                path.append(node)
-                defer { path.removeLast() }
-                if !visit(node.children ?? []) { return false }
-            }
-            return true
-        }
-        _ = visit(outline)
-        return found
-    }
 
     /// The file's path with symbolic links resolved, so that one file has
     /// one key however it was reached (`/tmp` is `/private/tmp`).

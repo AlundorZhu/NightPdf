@@ -42,20 +42,17 @@ struct HayroDocumentTests {
         #expect(!HayroDocument.isOpenable(data.prefix(1024)))
     }
 
-    @Test func nestedOutlineHasPreorderIdsTitlesAndPages() throws {
+    @Test func outlineHasIdsTitlesPagesAndParentsInReadingOrder() throws {
         let document = try HayroDocument(data: TestPDF.outlined())
-        func flat(_ nodes: [OutlineNode]) -> [OutlineNode] {
-            nodes.flatMap { [$0] + flat($0.children ?? []) }
-        }
-        let nodes = flat(document.outline)
-        #expect(document.outline.map(\.title) == ["1", "2", "Untitled"])
-        #expect(nodes.map(\.title) == ["1", "1.1", "1.2", "2", "2.1", "Untitled"])
-        #expect(nodes.map(\.id) == [1, 2, 3, 4, 5, 6])
-        #expect(nodes.map { document.outlinePageIndices[$0.id] } == [0, 0, 1, 2, 3, nil])
-        #expect(nodes.map { $0.children?.count } == [2, nil, nil, 1, nil, nil])
-        #expect(nodes[2].destination == PageDestination(pageIndex: 1, left: 72, top: 700))
-        #expect(nodes[0].destination == PageDestination(pageIndex: 0))
-        #expect(nodes[5].destination == nil)
+        let entries = document.outline
+        #expect(entries.map(\.title) == ["1", "1.1", "1.2", "2", "2.1", "Untitled"])
+        #expect(entries.map(\.id) == [1, 2, 3, 4, 5, 6])
+        #expect(entries.map { $0.destination?.pageIndex } == [0, 0, 1, 2, 3, nil])
+        #expect(entries.map(\.parents) == [[], [1], [1], [], [4], []])
+        #expect(entries.map(\.hasChildren) == [true, false, false, true, false, false])
+        #expect(entries[2].destination == PageDestination(pageIndex: 1, left: 72, top: 700))
+        #expect(entries[0].destination == PageDestination(pageIndex: 0))
+        #expect(entries[5].destination == nil)
     }
 
     @Test func basicapiFirstPageLinks() throws {
@@ -88,7 +85,6 @@ struct HayroDocumentTests {
             firstID = first.id
             closed = first
             _ = try await first.text(onPage: 1)
-            #expect(await first.thumbnail(page: 0, fitting: CGSize(width: 60, height: 80), scale: 2, inverted: false) != nil)
         }
         let deadline = ContinuousClock.now + .seconds(30)
         while closed != nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -100,30 +96,6 @@ struct HayroDocumentTests {
         #expect(text.string == "Second file")
         #expect(second.renderTile(HayroDocument.Tile(pageIndex: 0, scale: 1, origin: .zero, width: 64, height: 64,
                                                       night: false)) != nil)
-    }
-
-    @Test func cancelledThumbnailIsNil() async throws {
-        let document = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
-        let task = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            return await document.thumbnail(page: 0, fitting: CGSize(width: 100, height: 100), scale: 2, inverted: false)
-        }
-        #expect(await task.value == nil)
-    }
-
-    @Test func thumbnailFitsThePage() async throws {
-        let document = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
-        let image = try #require(await document.thumbnail(page: 0, fitting: CGSize(width: 100, height: 100),
-                                                         scale: 2, inverted: false))
-        // 612 x 792 fitted into 100 x 100 points: 77.27 x 100, at 2 pixels per point.
-        let cg = try #require(TestPDF.cgImage(image))
-        #expect(cg.width == 155 && cg.height == 200)
-        #if os(macOS)
-        #expect(abs(image.size.width - 77.27) < 0.01 && abs(image.size.height - 100) < 0.01)
-        #else
-        // UIImage sizes come from whole pixels.
-        #expect(image.size == CGSize(width: 77.5, height: 100) && image.scale == 2)
-        #endif
     }
 }
 
@@ -251,13 +223,5 @@ enum TestPDF {
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
         return pixels
-    }
-
-    static func cgImage(_ image: PlatformImage) -> CGImage? {
-        #if os(macOS)
-        image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        #else
-        image.cgImage
-        #endif
     }
 }

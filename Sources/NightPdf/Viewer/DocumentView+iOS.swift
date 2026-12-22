@@ -33,9 +33,9 @@ final class IOSState {
     /// Where the scroll the last arrow key started ends; nil once it has.
     var keyScrollTarget: CGPoint?
     let accessibility = PageAccessibility()
+    let sidebarTouches = SidebarTouches()
     /// The text selection, over the scroll view's zoomed content.
     var selectionView: TextSelectionView?
-    var isOffCentre = false
 }
 
 // MARK: - Hooks for DocumentView.swift
@@ -200,10 +200,6 @@ extension DocumentView {
     var platformContainerLayer: CALayer? {
         ios.scrollView.contentView.layer
     }
-
-    func platformBottomInsetChanged() {
-        setNeedsLayout()
-    }
 }
 
 // MARK: - Layout
@@ -224,25 +220,25 @@ extension DocumentView {
         didLayout()
         ios.settledDestination = readingDestination
         placeSelectionView()
-        updateOffCentre()
     }
 
-    func lockCentre(_ locks: Bool) {
-        let scrollView = ios.scrollView
-        scrollView.centresAcross = locks
-        withoutScrollCallbacks { scrollView.updateInsets() }
-        updateOffCentre()
-        guard locks else { return }
-        scrollView.setContentOffset(scrollView.clampedOffset(scrollView.contentOffset), animated: true)
+    /// Keeps the pages in the middle across, where dragging moves them otherwise.
+    var isCentreLocked: Bool {
+        get { ios.scrollView.centresAcross }
+        set {
+            let scrollView = ios.scrollView
+            guard newValue != scrollView.centresAcross else { return }
+            scrollView.centresAcross = newValue
+            withoutScrollCallbacks { scrollView.updateInsets() }
+            if newValue { scrollView.setContentOffset(scrollView.clampedOffset(scrollView.contentOffset), animated: true) }
+        }
     }
 
-    private func updateOffCentre() {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
+    /// Whether the pages were dragged clearly away from the middle.
+    var isOffCentre: Bool {
+        guard !isCentreLocked, let viewport = platformViewport(), viewport.isUsable else { return false }
         let centred = layout.column(viewport.clamped(viewport.origin, centred: true)).x
-        let isOffCentre = !ios.scrollView.centresAcross && abs(centred - viewport.column.origin.x) * viewport.zoom > 24
-        guard isOffCentre != ios.isOffCentre else { return }
-        ios.isOffCentre = isOffCentre
-        onOffCentreChange?(isOffCentre)
+        return abs(centred - viewport.column.origin.x) * viewport.zoom > 24
     }
 
     override func safeAreaInsetsDidChange() {
@@ -255,7 +251,7 @@ extension DocumentView {
         withoutScrollCallbacks {
             if scrollView.frame != bounds { scrollView.frame = bounds }
             scrollView.isHorizontal = layout.mode == .horizontal
-            scrollView.obscured = UIEdgeInsets(top: safe.top, left: max(safe.left, leadingObscuredWidth),
+            scrollView.obscured = UIEdgeInsets(top: safe.top, left: safe.left,
                                                bottom: safe.bottom + bottomObscuredHeight, right: safe.right)
             scrollView.setDocumentSize(layout.size)
             if let fit = platformViewport()?.fit {
@@ -290,7 +286,6 @@ extension DocumentView {
         didScroll()
         ios.settledDestination = readingDestination
         placeSelectionView()
-        updateOffCentre()
     }
 
     /// Puts the selection over the scroll view's zoomed content, its frame
@@ -561,6 +556,7 @@ extension DocumentView {
         super.didMoveToWindow()
         ios.windowObservers.forEach(NotificationCenter.default.removeObserver)
         ios.windowObservers = []
+        if window == nil { ios.sidebarTouches.removeFromSuperview() }
         takeKeyboardIfFree()
         guard let scene = window?.windowScene else { return }
         onSceneActivity?(scene.activationState == .foregroundActive)
@@ -675,6 +671,17 @@ class ZoomingScrollView: UIScrollView {
 }
 
 // MARK: - Touches
+
+/// Lies over the part of the navigation bar the sidebar shows through, and
+/// hands its touches on to the reader: the bar would keep them.
+final class SidebarTouches: UIView {
+    weak var reader: UIView?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard bounds.contains(point), let reader else { return nil }
+        return reader.hitTest(convert(point, to: reader), with: event)
+    }
+}
 
 /// Reports touches without taking part in gesture handling.
 final class TouchObserver: UIGestureRecognizer {

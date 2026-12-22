@@ -12,6 +12,9 @@ struct PageDestination: Equatable, Hashable, Sendable {
     var pageIndex: Int
     var left: CGFloat?
     var top: CGFloat?
+    /// For a way back: how far the pages' middle was from the view's, as a
+    /// fraction of its width. nil: the pages stay where they are across.
+    var across: CGFloat?
 
     init(pageIndex: Int, left: CGFloat? = nil, top: CGFloat? = nil) {
         self.pageIndex = pageIndex

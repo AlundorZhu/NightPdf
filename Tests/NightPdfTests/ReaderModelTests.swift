@@ -8,7 +8,7 @@ import Testing
 @testable import NightPdf
 
 /// The reader's state around the document view: history, restoring and
-/// saving the position, the current section, thumbnails. Every test reads and
+/// saving the position, the current section. Every test reads and
 /// writes positions in a defaults suite of its own.
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
@@ -27,12 +27,12 @@ struct ReaderModelTests {
             #expect(model.returnStack.isEmpty, "a jump within the page leaves no way back")
 
             #if os(iOS)
-            model.isChromeHidden = true
+            model.hidesBars = true
             #endif
             model.didJump(from: top, to: PageDestination(pageIndex: 4))
             #expect(model.returnStack == [top])
             #if os(iOS)
-            #expect(!model.isChromeHidden, "the bars show, with the way back")
+            #expect(!model.hidesBars, "the bars show, with the way back")
             #endif
 
             model.returnToPrevious()
@@ -191,7 +191,7 @@ struct ReaderModelTests {
             oldSearch.query = "the"
             oldSearch.submit()
             #expect(oldSearch.isFinding)
-            let reloaded = old.reopened(with: try TestPDF.fetched("tracemonkey"), document: try HayroDocument(data: TestPDF.fetched("tracemonkey")), fileURL: Self.fileURL)
+            let reloaded = old.reopened(with: try HayroDocument(data: TestPDF.fetched("tracemonkey")), fileURL: Self.fileURL)
             #expect(!oldSearch.isFinding && old.document == nil)
             #expect(reloaded.currentPageIndex == 3)
             reloaded.close()
@@ -219,7 +219,7 @@ struct ReaderModelTests {
             #expect(spot.pageIndex == 4)
 
             // Nothing saved yet but the 1 s debounce: the reload saves first.
-            let second = first.reopened(with: data, document: try HayroDocument(data: data), fileURL: Self.fileURL)
+            let second = first.reopened(with: try HayroDocument(data: data), fileURL: Self.fileURL)
             let secondHarness = try Harness(data) { second.attach($0, layout: .continuous) }
             let secondView = secondHarness.view
             #expect(!second.isRestoring, "restored on the first layout")
@@ -230,7 +230,7 @@ struct ReaderModelTests {
 
             second.zoomToFit()
             #expect(second.chosenZoom == nil)
-            let third = second.reopened(with: data, document: try HayroDocument(data: data), fileURL: Self.fileURL)
+            let third = second.reopened(with: try HayroDocument(data: data), fileURL: Self.fileURL)
             let thirdHarness = try Harness(data) { third.attach($0, layout: .continuous) }
             let thirdFit = try thirdHarness.fit()
             #expect(thirdHarness.view.autoScales && abs(thirdHarness.view.zoom - thirdFit) < 1e-6)
@@ -256,32 +256,11 @@ struct ReaderModelTests {
     @Test func currentSectionFollowsThePage() async throws {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model(TestPDF.outlined())
-            @MainActor func path(_ page: Int) -> [String] {
+            for (page, title) in ["1.1", "1.2", "2", "2.1"].enumerated() {
                 model.pageDidChange(page)
-                return model.currentOutlinePath().map(\.title)
+                #expect(model.currentEntry?.title == title)
             }
-            #expect(path(0) == ["1", "1.1"])
-            #expect(path(1) == ["1", "1.2"])
-            #expect(path(2) == ["2"])
-            #expect(path(3) == ["2", "2.1"])
             model.savePosition()
-        }
-    }
-
-    /// A thumbnail that finishes after the page colors changed is shown, but
-    /// not kept: the next request draws it again in the new colors.
-    @Test func thumbnailFromBeforeAColorChangeIsNotKept() async throws {
-        try await ReadingPositionsTests.withTestDefaults {
-            let model = try Self.model()
-            let size = CGSize(width: 100, height: 130)
-            let light = Task { await model.thumbnail(forPage: 0, fitting: size, scale: 2) }
-            await Task.yield()   // it's waiting for the core now
-            model.apply(invertsPages: true)
-            let stale = try #require(await light.value)
-            let dark = try #require(await model.thumbnail(forPage: 0, fitting: size, scale: 2))
-            #expect(dark !== stale)
-            let again = await model.thumbnail(forPage: 0, fitting: size, scale: 2)
-            #expect(again === dark, "drawn in the current colors, it's kept")
         }
     }
 }

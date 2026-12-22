@@ -417,7 +417,7 @@ struct MacDocumentViewTests {
         let point = try harness.windowPoint(page: 0, CGPoint(x: link.rect.midX, y: link.rect.midY))
         #expect(view.link(at: view.viewPoint(forWindowPoint: point)) == link)
         var jumps: [(PageDestination, PageDestination)] = []
-        view.onJump = { from, to, _ in jumps.append((from, to)) }
+        view.onJump = { from, to in jumps.append((from, to)) }
         try harness.click(point)
         #expect(jumps.count == 1 && jumps.first?.1.pageIndex == target.pageIndex)
         #expect(view.currentPageIndex == target.pageIndex)
@@ -432,7 +432,7 @@ struct MacDocumentViewTests {
         let view = harness.view
         let page = 2
         var jumps: [(from: PageDestination, to: PageDestination)] = []
-        view.onJump = { from, to, _ in jumps.append((from, to)) }
+        view.onJump = { from, to in jumps.append((from, to)) }
         view.go(toPage: page, addsToHistory: true)
         harness.layOut()
         #expect(view.currentPageIndex == page, "the indicator names the page jumped to")

@@ -6,10 +6,10 @@
 #if os(macOS)
 import SwiftUI
 
-/// The reader on the Mac: contents and pages in a sidebar, search and the
-/// display settings in the toolbar, the page number under the window title,
-/// and nothing floating over the pages. The
-/// iPhone and iPad's is in ReaderView.swift.
+/// The reader on the Mac: the contents in a sidebar, search and the display
+/// settings in the toolbar, the page number under the window title, and
+/// nothing floating over the pages. The iPhone and iPad's is in
+/// ReaderView+iOS.swift.
 struct DocumentReader: View {
     let model: ReaderModel
     @Bindable var search: DocumentSearch
@@ -23,7 +23,6 @@ struct DocumentReader: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var sidebarVisibility: NavigationSplitViewVisibility
-    @State private var sidebarTab: SidebarTab?
     @State private var showingGoToPage = false
     @State private var showingResults = false
     @FocusState private var searchFieldFocused: Bool
@@ -39,7 +38,7 @@ struct DocumentReader: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $sidebarVisibility) {
-            sidebar
+            SidebarView(model: model)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 420)
         } detail: {
             ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
@@ -73,73 +72,17 @@ struct DocumentReader: View {
         .onChange(of: searchFieldFocused) { _, isFocused in
             if !isFocused && search.query.isEmpty && search.isActive { search.end() }
         }
-        .focusedSceneValue(\.readerActions, actions)
+        .focusedSceneValue(\.readerActions, ReaderActions(
+            model: model, search: search,
+            find: { [weak search, focus = $searchFieldFocused] in
+                search?.begin()
+                focus.wrappedValue = true
+            },
+            goToPage: { [showing = $showingGoToPage] in showing.wrappedValue = true }))
         .onDisappear {
             model.close()
         }
         .goToPageAlert(isPresented: $showingGoToPage, model: model)
-    }
-
-    /// For the menu bar.
-    private var actions: ReaderActions {
-        let showsGoToPage = $showingGoToPage, focusesSearch = $searchFieldFocused
-        return Self.actions(model: model, search: search,
-                            find: { [weak search] in
-                                search?.begin()
-                                focusesSearch.wrappedValue = true
-                            },
-                            goToPage: { showsGoToPage.wrappedValue = true })
-    }
-
-    /// The menu bar keeps the last window's actions after it closes, so they
-    /// hold the reader and its search weakly, and no view. `find` and
-    /// `goToPage` set the view's state.
-    static func actions(model: ReaderModel, search: DocumentSearch, find: @escaping () -> Void,
-                        goToPage: @escaping () -> Void) -> ReaderActions {
-        let canStep = search.isActive && search.count > 0
-        return ReaderActions(
-            find: find,
-            findNext: canStep ? { [weak search] in search?.next() } : nil,
-            findPrevious: canStep ? { [weak search] in search?.previous() } : nil,
-            goToPage: goToPage,
-            zoomIn: { [weak model] in model?.zoomIn() },
-            zoomOut: { [weak model] in model?.zoomOut() },
-            actualSize: { [weak model] in model?.zoomToActualSize() },
-            zoomToFit: { [weak model] in model?.zoomToFit() },
-            goBack: model.returnStack.isEmpty ? nil : { [weak model] in model?.returnToPrevious() }
-        )
-    }
-
-    // MARK: - Sidebar
-
-    private var selectedTab: Binding<SidebarTab> {
-        Binding(
-            get: { sidebarTab ?? .initial(for: model) },
-            set: { sidebarTab = $0 }
-        )
-    }
-
-    /// Choosing an entry or a page goes there and leaves the sidebar open; the
-    /// current one stays marked as the reader scrolls.
-    private var sidebar: some View {
-        VStack(spacing: 0) {
-            Picker("View", selection: selectedTab) {
-                ForEach(SidebarTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityIdentifier("contents.tab")
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-
-            switch selectedTab.wrappedValue {
-            case .outline:
-                OutlineList(model: model) { destination in model.go(to: destination) }
-            case .pages:
-                PagesGrid(model: model) { index in model.go(toPage: index) }
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: - Toolbar
@@ -158,7 +101,10 @@ struct DocumentReader: View {
         if search.isActive {
             // Plain text, not a control, so no bubble behind it.
             ToolbarItem(placement: .primaryAction) {
-                searchStatus
+                SearchStatus(search: search)
+                    .controlSize(.small)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
             .sharedBackgroundVisibility(.hidden)
 
@@ -221,30 +167,6 @@ struct DocumentReader: View {
                 ShareLink(item: url)
                     .help("Share")
             }
-        }
-    }
-
-    @ViewBuilder
-    private var searchStatus: some View {
-        let isCurrent = search.isQueryCurrent
-        if isCurrent && search.isFinding && search.count == 0 {
-            ProgressView()
-                .controlSize(.small)
-        } else if isCurrent && !search.searchedQuery.isEmpty {
-            Group {
-                if let status = search.statusText {
-                    Text(status)
-                        .accessibilityLabel("Match \(status)")
-                } else if !search.isFinding {
-                    Text("None")
-                        .accessibilityLabel("No matches")
-                }
-            }
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .fixedSize()
-            .accessibilityIdentifier("search.status")
         }
     }
 }
