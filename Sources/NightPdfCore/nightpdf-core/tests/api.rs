@@ -320,7 +320,6 @@ fn tiles_must_fit_the_limits_and_the_buffer() {
     ] {
         let mut pixels = vec![0u8; (bad.width as usize * bad.height as usize * 4).min(1 << 20)];
         assert!(failed(render_tile(doc.clone(), bad, &mut pixels)), "{bad:?}");
-        assert!(matches!(block_on(doc.thumbnail(bad, None)), Err(CoreError::Failed { .. })), "{bad:?}");
     }
     // The top scale the viewer asks for still renders.
     assert!(render(&doc, tile(0, 256.0, 100.0 * 256.0, 100.0 * 256.0, 16, 16)).is_ok());
@@ -329,20 +328,16 @@ fn tiles_must_fit_the_limits_and_the_buffer() {
     let mut pixels = vec![7u8; 4 * 4 * 4];
     assert_eq!(render_tile(doc.clone(), tile(14, 1.0, 0.0, 0.0, 4, 4), &mut pixels), Err(CoreError::PageRange));
     assert!(pixels.iter().all(|&v| v == 255));
-    let mut night = Tile { night: true, ..tile(14, 1.0, 0.0, 0.0, 4, 4) };
+    let night = Tile { night: true, ..tile(14, 1.0, 0.0, 0.0, 4, 4) };
     assert_eq!(render_tile(doc.clone(), night, &mut pixels), Err(CoreError::PageRange));
     assert_eq!(&pixels[..4], &[25, 25, 25, 255]);
-    night.page = 0;
-    assert_eq!(block_on(doc.thumbnail(Tile { page: 14, ..night }, None)), Err(CoreError::PageRange));
 }
 
 #[test]
-fn thumbnails_and_tiles_render_the_same_pixels() {
+fn tiles_are_opaque_and_drawn_on_paper() {
     let doc = open(fetched("tracemonkey")).unwrap();
     for t in [tile(0, 0.5, 0.0, 0.0, 306, 396), Tile { night: true, ..tile(1, 2.0, 100.5, 200.25, 256, 128) }] {
         let drawn = render(&doc, t).unwrap();
-        let thumbnail = block_on(doc.thumbnail(t, Some(CancelToken::new()))).unwrap();
-        assert_eq!(drawn, thumbnail);
         assert!(drawn.chunks_exact(4).all(|p| p[3] == 255), "opaque");
         let paper = if t.night { 25 } else { 255 };
         assert_eq!(&drawn[..4], &[paper, paper, paper, 255], "the corner is paper");
@@ -379,7 +374,7 @@ fn the_bytes_live_as_long_as_the_document_and_its_workers() {
     let (doc, released) = open_tracked(fetched("tracemonkey"));
     let doc = doc.unwrap();
     render(&doc, tile(0, 1.0, 0.0, 0.0, 64, 64)).unwrap();
-    block_on(doc.thumbnail(tile(1, 0.25, 0.0, 0.0, 64, 64), None)).unwrap();
+    block_on(doc.text(1, Lane::Search, None)).unwrap();
     let text = doc.text_blocking(2).unwrap();
     assert!(testing::make_workers(&doc) >= 1);
     std::thread::sleep(Duration::from_millis(50));

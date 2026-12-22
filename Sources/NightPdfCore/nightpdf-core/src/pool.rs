@@ -1,10 +1,10 @@
-//! The threads that run hayro. Every call that interprets page content (tiles, thumbnails,
-//! text) runs here, so each thread keeps one `Worker` (hayro's single-threaded caches) per
+//! The threads that run hayro. Every call that interprets page content (tiles, text)
+//! runs here, so each thread keeps one `Worker` (hayro's single-threaded caches) per
 //! document, and visible tiles never wait behind search.
 //!
 //! Jobs run in strict lane priority, first in first out within a lane: `Interactive` (text a
 //! user's press or drag is waiting for, one page at a time) before `Visible` (tiles, which
-//! Core Animation keeps queueing while it scrolls), then `Thumbnail`, then `Search`. Thread 0
+//! Core Animation keeps queueing while it scrolls), then `Search`. Thread 0
 //! takes only `Interactive` and `Visible` jobs, so a search flood can never hold up a tile.
 //! Threads start on demand (one more while the queued jobs a thread could take outnumber the
 //! idle threads that could take them), with 4 MiB stacks at user-initiated QoS. A job
@@ -33,11 +33,10 @@ pub enum Lane {
     Visible,
     /// Text a user is waiting for: a press, a drag, a copy, the pages on screen.
     Interactive,
-    Thumbnail,
     Search,
 }
 
-const LANES: usize = 4;
+const LANES: usize = 3;
 const STACK_SIZE: usize = 4 << 20;
 
 /// What one pool thread owns: its workers, by document id. Touched by that thread only.
@@ -218,15 +217,18 @@ impl Pool {
     }
 
     /// Runs `control` once on every started thread, after what each is doing now and before
-    /// its next job. Threads that never started hold no workers, so they get nothing.
-    pub fn broadcast(&self, control: impl Fn(&mut ThreadState) + Send + Sync + 'static) {
+    /// its next job; returns how many that is. Threads that never started hold no workers, so
+    /// they get nothing.
+    pub fn broadcast(&self, control: impl Fn(&mut ThreadState) + Send + Sync + 'static) -> usize {
         let control: Control = Arc::new(control);
         let mut state = self.shared.lock();
         for thread in &mut state.threads {
             thread.control.push_back(control.clone());
         }
+        let count = state.threads.len();
         drop(state);
         self.shared.wake.notify_all();
+        count
     }
 
     /// Drops the document's workers, each on its own thread. Never blocks.
@@ -246,11 +248,7 @@ impl Pool {
     /// Lets every thread give back what all its workers hold, without re-parsing any
     /// document (for tests that settle memory with a document open).
     pub fn trim_all(&self) {
-        self.broadcast(|ts| {
-            for worker in ts.workers.values_mut() {
-                worker.trim();
-            }
-        });
+        self.broadcast(|ts| ts.workers.values_mut().for_each(Worker::trim));
     }
 
     /// Runs `probe` on every started thread and collects the answers, blocking (for tests and
@@ -264,18 +262,10 @@ impl Pool {
         }
         let (sender, answers) = mpsc::channel();
         let sender = Mutex::new(sender);
-        let control: Control = Arc::new(move |ts| {
+        let count = self.broadcast(move |ts| {
             let answer = probe(ts);
             let _ = sender.lock().unwrap_or_else(PoisonError::into_inner).send(answer);
         });
-        let mut state = self.shared.lock();
-        let count = state.threads.len();
-        for thread in &mut state.threads {
-            thread.control.push_back(control.clone());
-        }
-        drop(state);
-        drop(control);
-        self.shared.wake.notify_all();
         Ok(answers.iter().take(count).collect())
     }
 
@@ -288,7 +278,7 @@ impl Pool {
         self.start_threads_if_needed(&mut state);
         let runnable = match lane {
             Lane::Visible | Lane::Interactive => !state.threads.is_empty(),
-            Lane::Thumbnail | Lane::Search => state.threads.len() > 1,
+            Lane::Search => state.threads.len() > 1,
         };
         if !runnable {
             let job = state.queues[lane as usize].pop_back();
@@ -305,7 +295,7 @@ impl Pool {
         while state.threads.len() < self.shared.limit {
             let queued = |lane: Lane| state.queues[lane as usize].len();
             let high = queued(Lane::Visible) + queued(Lane::Interactive);
-            let low = queued(Lane::Thumbnail) + queued(Lane::Search);
+            let low = queued(Lane::Search);
             let idle_first = state.threads.first().is_some_and(|t| t.idle) as usize;
             let idle_others = state.threads.iter().skip(1).filter(|t| t.idle).count();
             if !(state.threads.is_empty() || low > idle_others || high + low > idle_first + idle_others) {
@@ -335,6 +325,11 @@ fn run(shared: Arc<Shared>, index: usize) {
     ON_POOL.with(|c| c.set(true));
     qos::set_user_initiated();
     let mut ts = ThreadState { index, workers: HashMap::new() };
+    let lanes: &[Lane] = if index == 0 {
+        &[Lane::Interactive, Lane::Visible]
+    } else {
+        &[Lane::Interactive, Lane::Visible, Lane::Search]
+    };
     let mut state = shared.lock();
     loop {
         if let Some(control) = state.threads[index].control.pop_front() {
@@ -345,7 +340,7 @@ fn run(shared: Arc<Shared>, index: usize) {
             });
             drop(control);
             state = shared.lock();
-        } else if let Some(job) = next_job(&mut state, index) {
+        } else if let Some(job) = lanes.iter().find_map(|&lane| state.queues[lane as usize].pop_front()) {
             state.threads[index].idle = false;
             drop(state);
             objc::autoreleased(|| (job.run)(&mut ts));
@@ -355,15 +350,6 @@ fn run(shared: Arc<Shared>, index: usize) {
             state = shared.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }
-}
-
-fn next_job(state: &mut State, index: usize) -> Option<Job> {
-    let lanes: &[Lane] = if index == 0 {
-        &[Lane::Interactive, Lane::Visible]
-    } else {
-        &[Lane::Interactive, Lane::Visible, Lane::Thumbnail, Lane::Search]
-    };
-    lanes.iter().find_map(|&lane| state.queues[lane as usize].pop_front())
 }
 
 /// A panic in a job comes back as `Failed`; hayro's or vello's state may be half-built, so

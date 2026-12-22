@@ -69,11 +69,6 @@ pub fn searchable(utf16: &[u16]) -> Arc<[u16]> {
     utf16.iter().map(|&u| if u == u16::from(b'\n') { u16::from(b' ') } else { u }).collect()
 }
 
-/// Trimmed, with each run of whitespace one space, as page text has it.
-pub fn normalized(query: &str) -> String {
-    query.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 pub fn fold(c: char, out: &mut impl FnMut(char)) {
     if c.is_ascii() {
         out(c.to_ascii_lowercase());
@@ -103,9 +98,10 @@ fn is_diacritic(c: char) -> bool {
     !matches!(canonical_combining_class(c), 0 | 1 | 7 | 8 | 9) && !('\u{653}'..='\u{655}').contains(&c)
 }
 
+/// Folded, trimmed, and with each run of whitespace one space, as page text has it.
 pub fn fold_query(query: &str) -> Vec<char> {
     let mut folded = Vec::new();
-    for c in normalized(query).chars() {
+    for c in query.split_whitespace().collect::<Vec<_>>().join(" ").chars() {
         fold(c, &mut |f| folded.push(f));
     }
     folded
@@ -393,13 +389,22 @@ impl Run {
             waker.wake();
         }
     }
+}
 
-    fn abandon(&self) {
-        if self.cancelled.load(Ordering::Acquire) {
+/// A step on the pool. One dropped before it reported (no thread could run it) ends the search.
+struct PageJob {
+    run: Arc<Run>,
+    step: u32,
+    reported: bool,
+}
+
+impl Drop for PageJob {
+    fn drop(&mut self) {
+        if self.reported || self.run.cancelled.load(Ordering::Acquire) {
             return;
         }
         let waker = {
-            let mut state = self.lock();
+            let mut state = self.run.lock();
             if state.finished {
                 return;
             }
@@ -410,20 +415,6 @@ impl Run {
         };
         if let Some(waker) = waker {
             waker.wake();
-        }
-    }
-}
-
-struct PageJob {
-    run: Arc<Run>,
-    step: u32,
-    reported: bool,
-}
-
-impl Drop for PageJob {
-    fn drop(&mut self) {
-        if !self.reported {
-            self.run.abandon();
         }
     }
 }
@@ -449,19 +440,4 @@ impl Future for Next {
             done: state.finished,
         }))
     }
-}
-
-pub fn extracted_snippet(
-    ts: &mut ThreadState,
-    id: u64,
-    doc: &Arc<doc::Document>,
-    page: u32,
-    range: TextRange,
-) -> Result<Snippet, CoreError> {
-    let text = ts
-        .worker(id, doc)
-        .guarded(|worker| worker.text(page))
-        .map_err(|message| CoreError::Failed { message })?
-        .ok_or(CoreError::PageRange)?;
-    Ok(snippet(&searchable(&text.utf16), range))
 }

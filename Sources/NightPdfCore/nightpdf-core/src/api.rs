@@ -412,20 +412,6 @@ impl Document {
         query(None, || selection::caret(self, position))
     }
 
-    /// The tile as tightly packed RGBA rows (opaque), on the `Thumbnail` lane.
-    pub async fn thumbnail(&self, tile: Tile, cancel: Option<Arc<CancelToken>>) -> Result<Vec<u8>, CoreError> {
-        let (request, len) = checked(&tile)?;
-        self.check(tile.page)?;
-        let (id, inner) = (self.id, self.inner.clone());
-        pool()
-            .run_async(Lane::Thumbnail, cancel, move |ts| {
-                let mut pixels = vec![0; len];
-                rendered(render::render(ts.worker(id, &inner), &request, &mut pixels))?;
-                Ok(pixels)
-            })
-            .await
-    }
-
     /// Searches the pages for `query` (whitespace collapsed) from `start` on, round to the page
     /// before it, on the `Search` lane; pull the matches with `Search::next_update`.
     pub fn search(&self, query: String, start: u32) -> Result<Arc<Search>, CoreError> {
@@ -450,7 +436,10 @@ impl Document {
         }
         let (id, inner) = (self.id, self.inner.clone());
         pool()
-            .run_async(Lane::Interactive, cancel, move |ts| search::extracted_snippet(ts, id, &inner, page, range))
+            .run_async(Lane::Interactive, cancel, move |ts| {
+                let text = extract(ts, id, &inner, page)?;
+                Ok(search::snippet(&search::searchable(&text.inner.utf16), range))
+            })
             .await
     }
 
@@ -515,7 +504,33 @@ impl Drop for Search {
 /// own protocol.
 #[uniffi::export]
 pub fn render_tile(document: Arc<Document>, tile: Tile, pixels: &mut [u8]) -> Result<(), CoreError> {
-    let (request, len) = checked(&tile)?;
+    let mut flags = 0;
+    if tile.night {
+        flags |= RENDER_NIGHT;
+    }
+    if cfg!(target_os = "macos") {
+        flags |= RENDER_EMBOLDEN;
+    }
+    let request = TileRequest {
+        page: tile.page,
+        flags,
+        scale: tile.scale,
+        origin_x: tile.origin_x,
+        origin_y: tile.origin_y,
+        width: tile.width,
+        height: tile.height,
+    };
+    let len = render::checked_len(&request).ok_or_else(|| CoreError::Failed {
+        message: format!(
+            "tile {}×{} at scale {} is past the limits ({} px a side, {} px, scale {})",
+            tile.width,
+            tile.height,
+            tile.scale,
+            render::MAX_SIDE,
+            render::MAX_PIXELS,
+            render::MAX_SCALE
+        ),
+    })?;
     if pixels.len() != len {
         return Err(CoreError::Failed { message: format!("tile buffer of {} bytes, {len} needed", pixels.len()) });
     }
@@ -527,11 +542,15 @@ pub fn render_tile(document: Arc<Document>, tile: Tile, pixels: &mut [u8]) -> Re
             // SAFETY: the caller blocks until this job has finished or was dropped unrun, and
             // holds `pixels` (len bytes) borrowed for that long.
             let pixels = unsafe { std::slice::from_raw_parts_mut(out.0, len) };
-            rendered(render::render(ts.worker(id, &inner), &request, pixels))
+            match render::render(ts.worker(id, &inner), &request, pixels) {
+                OK => Ok(()),
+                ERR_PAGE_RANGE => Err(CoreError::PageRange),
+                other => Err(CoreError::Failed { message: format!("render error {other}") }),
+            }
         })
     });
     if result.is_err() {
-        query((), || render::fill_paper(pixels, request.flags));
+        query((), || render::fill_paper(pixels, flags));
     }
     result
 }
@@ -653,46 +672,6 @@ fn extract(ts: &mut ThreadState, id: u64, inner: &Arc<doc::Document>, page: u32)
     Ok(Arc::new(PageText { page, inner: text }))
 }
 
-/// The internal request for a tile, and its byte count, if the tile is within the limits.
-fn checked(tile: &Tile) -> Result<(TileRequest, usize), CoreError> {
-    let mut flags = 0;
-    if tile.night {
-        flags |= RENDER_NIGHT;
-    }
-    if cfg!(target_os = "macos") {
-        flags |= RENDER_EMBOLDEN;
-    }
-    let request = TileRequest {
-        page: tile.page,
-        flags,
-        scale: tile.scale,
-        origin_x: tile.origin_x,
-        origin_y: tile.origin_y,
-        width: tile.width,
-        height: tile.height,
-    };
-    let len = render::checked_len(&request).ok_or_else(|| CoreError::Failed {
-        message: format!(
-            "tile {}×{} at scale {} is past the limits ({} px a side, {} px, scale {})",
-            tile.width,
-            tile.height,
-            tile.scale,
-            render::MAX_SIDE,
-            render::MAX_PIXELS,
-            render::MAX_SCALE
-        ),
-    })?;
-    Ok((request, len))
-}
-
-fn rendered(code: i32) -> Result<(), CoreError> {
-    match code {
-        OK => Ok(()),
-        ERR_PAGE_RANGE => Err(CoreError::PageRange),
-        other => Err(CoreError::Failed { message: format!("render error {other}") }),
-    }
-}
-
 fn range((start, end): (u32, u32)) -> TextRange {
     TextRange { start, end }
 }
@@ -701,7 +680,7 @@ fn rect(r: RectF) -> Rect {
     Rect { x0: r.x0 as f64, y0: r.y0 as f64, x1: r.x1 as f64, y1: r.y1 as f64 }
 }
 
-fn quad(q: QuadF) -> Quad {
+pub(crate) fn quad(q: QuadF) -> Quad {
     Quad {
         x0: q.x0 as f64,
         y0: q.y0 as f64,

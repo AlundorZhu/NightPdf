@@ -52,10 +52,30 @@ impl Document {
         if pages.is_empty() {
             return Err(ERR_NO_PAGES);
         }
-        let mut infos = Vec::with_capacity(pages.len());
+        let infos = pages
+            .iter()
+            .map(|page| {
+                let crop = page.intersected_crop_box();
+                let (width, height) = page.render_dimensions();
+                PageInfo {
+                    crop_x0: crop.x0,
+                    crop_y0: crop.y0,
+                    crop_x1: crop.x1,
+                    crop_y1: crop.y1,
+                    width: width as f64,
+                    height: height as f64,
+                    transform: page.initial_transform(true).as_coeffs(),
+                    rotation: match page.rotation() {
+                        Rotation::None => 0,
+                        Rotation::Horizontal => 90,
+                        Rotation::Flipped => 180,
+                        Rotation::FlippedHorizontal => 270,
+                    },
+                }
+            })
+            .collect();
         let mut page_by_obj = HashMap::with_capacity(pages.len());
         for (i, page) in pages.iter().enumerate() {
-            infos.push(page_info(page));
             if let Some(id) = page.raw().obj_id() {
                 page_by_obj.entry(id).or_insert(i as u32);
             }
@@ -126,24 +146,4 @@ struct Decoded {
     generation: u64,
     bytes: usize,
     pages: HashSet<u32>,
-}
-
-fn page_info(page: &hayro::hayro_syntax::page::Page<'_>) -> PageInfo {
-    let crop = page.intersected_crop_box();
-    let (width, height) = page.render_dimensions();
-    PageInfo {
-        crop_x0: crop.x0,
-        crop_y0: crop.y0,
-        crop_x1: crop.x1,
-        crop_y1: crop.y1,
-        width: width as f64,
-        height: height as f64,
-        transform: page.initial_transform(true).as_coeffs(),
-        rotation: match page.rotation() {
-            Rotation::None => 0,
-            Rotation::Horizontal => 90,
-            Rotation::Flipped => 180,
-            Rotation::FlippedHorizontal => 270,
-        },
-    }
 }

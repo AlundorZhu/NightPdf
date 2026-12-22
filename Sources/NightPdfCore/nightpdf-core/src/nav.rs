@@ -36,14 +36,15 @@ const PDFDOC_80_A0: [char; 33] = [
 
 /// A PDF "text string": UTF-16BE (BOM FE FF), UTF-16LE (FF FE, seen in the wild), UTF-8 (BOM
 /// EF BB BF, PDF 2.0) or PDFDocEncoding.
-pub fn decode_text_string(b: &[u8]) -> String {
+fn decode_text_string(b: &[u8]) -> String {
+    let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
+        String::from_utf16_lossy(&bytes.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect::<Vec<_>>())
+    };
     if let Some(rest) = b.strip_prefix(&[0xFE, 0xFF]) {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        return String::from_utf16_lossy(&units);
+        return utf16(rest, u16::from_be_bytes);
     }
     if let Some(rest) = b.strip_prefix(&[0xFF, 0xFE]) {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        return String::from_utf16_lossy(&units);
+        return utf16(rest, u16::from_le_bytes);
     }
     if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8_lossy(rest).into_owned();
@@ -315,7 +316,16 @@ impl<'a> Nav<'a> {
             let quad_first = quads.len() as u32;
             if let Some(q) = a.get::<Array<'a>>(b"QuadPoints") {
                 let v: Vec<f32> = q.iter::<f32>().filter(|v| v.is_finite()).collect();
-                quads.extend(v.chunks_exact(8).map(quad_from_points));
+                // Producers disagree on the corner order: sort the corners counter-clockwise around
+                // their centre, from the bottom left one, to get bl, br, tr, tl.
+                quads.extend(v.chunks_exact(8).map(|v| {
+                    let mut p: Vec<(f32, f32)> = v.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+                    let (cx, cy) = (p.iter().map(|q| q.0).sum::<f32>() / 4.0, p.iter().map(|q| q.1).sum::<f32>() / 4.0);
+                    p.sort_by(|a, b| (a.1 - cy).atan2(a.0 - cx).total_cmp(&(b.1 - cy).atan2(b.0 - cx)));
+                    let start = (0..4).min_by(|&a, &b| (p[a].0 + p[a].1).total_cmp(&(p[b].0 + p[b].1))).unwrap_or(0);
+                    p.rotate_left(start);
+                    QuadF { x0: p[0].0, y0: p[0].1, x1: p[1].0, y1: p[1].1, x2: p[2].0, y2: p[2].1, x3: p[3].0, y3: p[3].1 }
+                }));
             }
             let action = self.dest_or_action(&a, &mut strings);
             links.push(RawLink { rect, quad_first, quad_count: quads.len() as u32 - quad_first, action });
@@ -375,15 +385,4 @@ impl<'a> Nav<'a> {
             current = item.get::<Dict<'a>>(b"Next");
         }
     }
-}
-
-/// `/QuadPoints` come in producer-dependent corner orders; sort them counter-clockwise around
-/// their centre, starting at the bottom-left corner, to get bl, br, tr, tl.
-fn quad_from_points(v: &[f32]) -> QuadF {
-    let mut p: Vec<(f32, f32)> = v.chunks_exact(2).map(|c| (c[0], c[1])).collect();
-    let (cx, cy) = (p.iter().map(|q| q.0).sum::<f32>() / 4.0, p.iter().map(|q| q.1).sum::<f32>() / 4.0);
-    p.sort_by(|a, b| (a.1 - cy).atan2(a.0 - cx).total_cmp(&(b.1 - cy).atan2(b.0 - cx)));
-    let start = (0..4).min_by(|&a, &b| (p[a].0 + p[a].1).total_cmp(&(p[b].0 + p[b].1))).unwrap_or(0);
-    p.rotate_left(start);
-    QuadF { x0: p[0].0, y0: p[0].1, x1: p[1].0, y1: p[1].1, x2: p[2].0, y2: p[2].1, x3: p[3].0, y3: p[3].1 }
 }

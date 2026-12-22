@@ -16,10 +16,6 @@ static HOOK: Once = Once::new();
 
 pub fn set_sink(sink: Arc<dyn LogSink>) {
     *SINK.write().unwrap_or_else(PoisonError::into_inner) = Some(sink);
-    install_hook();
-}
-
-fn install_hook() {
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {

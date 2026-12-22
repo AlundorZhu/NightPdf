@@ -69,12 +69,11 @@ fn lanes_run_in_strict_priority_then_first_in_first_out() {
     let pool = Pool::new(2);
     let (first, second) = (Gate::new(), Gate::new());
     let (a, on_a) = hold(&pool, Lane::Visible, &first);
-    let (b, on_b) = hold(&pool, Lane::Thumbnail, &second);
+    let (b, on_b) = hold(&pool, Lane::Search, &second);
     assert_eq!((on_a, on_b), (0, 1));
     let order = Log::new();
     let jobs: Vec<_> = [
         (Lane::Search, "s1"),
-        (Lane::Thumbnail, "t1"),
         (Lane::Interactive, "i1"),
         (Lane::Visible, "v1"),
         (Lane::Search, "s2"),
@@ -96,7 +95,7 @@ fn lanes_run_in_strict_priority_then_first_in_first_out() {
         block_on(job).unwrap();
     }
     let names: Vec<&str> = order.all().iter().map(|(name, _)| *name).collect();
-    assert_eq!(names, ["i1", "i2", "v1", "v2", "t1", "s1", "s2"]);
+    assert_eq!(names, ["i1", "i2", "v1", "v2", "s1", "s2"]);
     assert!(order.all().iter().all(|&(_, index)| index == 1), "thread 0 was held");
     first.open();
     assert_eq!((block_on(a), block_on(b)), (Ok(0), Ok(1)));
@@ -150,7 +149,7 @@ fn thread_zero_takes_only_visible_and_interactive_jobs() {
     // Thread 0 is idle, but must leave this one for thread 1.
     let ran = Arc::new(AtomicBool::new(false));
     let flag = ran.clone();
-    let waiting = pool.run_async(Lane::Thumbnail, None, move |ts| {
+    let waiting = pool.run_async(Lane::Search, None, move |ts| {
         flag.store(true, Ordering::SeqCst);
         Ok(ts.index())
     });
@@ -233,13 +232,13 @@ impl Drop for Held {
 fn cancelling_drops_a_queued_job_at_once() {
     let pool = Pool::new(2);
     let gate = Gate::new();
-    let (held, _) = hold(&pool, Lane::Thumbnail, &gate);
+    let (held, _) = hold(&pool, Lane::Search, &gate);
     let dropped = Arc::new(Mutex::new(None));
     let token = CancelToken::new();
     let held_value = Held(dropped.clone());
     let ran = Arc::new(AtomicBool::new(false));
     let flag = ran.clone();
-    let mut job = pool.run_async(Lane::Thumbnail, Some(token.clone()), move |_| {
+    let mut job = pool.run_async(Lane::Search, Some(token.clone()), move |_| {
         let _ = &held_value;
         flag.store(true, Ordering::SeqCst);
         Ok(())
@@ -307,10 +306,10 @@ fn no_thread_means_failed_not_a_hang() {
     assert_eq!(none.started_threads(), 0);
     assert_eq!(none.queued_jobs(), 0);
 
-    // One thread is the reserved one: it never takes thumbnails or search.
+    // One thread is the reserved one: it never takes search.
     let one = Pool::new(1);
     assert_eq!(one.run_blocking(Lane::Interactive, |ts| Ok(ts.index())), Ok(0));
-    let mut job = one.run_async(Lane::Thumbnail, None, |_| Ok(()));
+    let mut job = one.run_async(Lane::Search, None, |_| Ok(()));
     assert!(matches!(ready_now(&mut job), Some(Err(CoreError::Failed { .. }))));
     assert_eq!(one.queued_jobs(), 0);
 }
@@ -369,12 +368,12 @@ fn threads_are_named_user_initiated_with_4_mib_stacks() {
 
 // ---------------------------------------------------------------- the app's pool, with documents
 
-/// Fills every thread that takes thumbnails with a job that waits for the gate.
+/// Fills every thread that searches with a job that waits for the gate.
 fn busy_low_lanes(gate: &Arc<Gate>) -> Vec<Receiver<usize>> {
     let pool = pool();
     let mut held = Vec::new();
     for _ in 1..pool.thread_count() {
-        let (job, index) = hold(pool, Lane::Thumbnail, gate);
+        let (job, index) = hold(pool, Lane::Search, gate);
         assert_ne!(index, 0);
         held.push(job);
     }
@@ -391,18 +390,18 @@ fn start_every_thread() {
 }
 
 #[test]
-fn a_cancelled_thumbnail_frees_its_document_while_the_lane_is_busy() {
+fn a_cancelled_call_frees_its_document_while_the_lane_is_busy() {
     let _global = global();
     let gate = Gate::new();
     let held = busy_low_lanes(&gate);
     let (doc, released) = open_tracked(fetched("tracemonkey"));
     let doc = doc.unwrap();
     let token = CancelToken::new();
-    let mut thumbnail = Box::pin(doc.thumbnail(tile(0, 0.5, 0.0, 0.0, 306, 396), Some(token.clone())));
-    assert!(ready_now(&mut thumbnail).is_none());
+    let mut text = Box::pin(doc.text(0, Lane::Search, Some(token.clone())));
+    assert!(ready_now(&mut text).is_none());
     token.cancel();
-    assert_eq!(ready_now(&mut thumbnail), Some(Err(CoreError::Cancelled)));
-    drop(thumbnail);
+    assert!(matches!(ready_now(&mut text), Some(Err(CoreError::Cancelled))));
+    drop(text);
     let dropped = Instant::now();
     drop(doc);
     let freed = within(Duration::from_millis(500), || released.load(Ordering::SeqCst));
@@ -415,24 +414,26 @@ fn a_cancelled_thumbnail_frees_its_document_while_the_lane_is_busy() {
 }
 
 #[test]
-fn queued_thumbnails_cancel_at_once_and_tiles_still_render() {
+fn queued_calls_cancel_at_once_and_tiles_still_render() {
     let _global = global();
     let gate = Gate::new();
     let held = busy_low_lanes(&gate);
     let doc = open(fetched("tracemonkey")).unwrap();
     let token = CancelToken::new();
-    let mut thumbnails: Vec<_> = (0..300)
-        .map(|i| Box::pin(doc.thumbnail(tile(i % 7, 0.25, 0.0, 0.0, 153, 198), Some(token.clone()))))
-        .collect();
+    let mut texts: Vec<_> =
+        (0..300).map(|i| Box::pin(doc.text(i % 7, Lane::Search, Some(token.clone())))).collect();
+    for text in &mut texts {
+        assert!(ready_now(text).is_none());
+    }
     let started = Instant::now();
     let pixels = render(&doc, tile(0, 2.0, 0.0, 0.0, 512, 512));
     let tile_time = started.elapsed();
     assert!(pixels.is_ok());
-    assert!(tile_time < Duration::from_secs(1), "a tile waited {tile_time:?} behind thumbnails");
+    assert!(tile_time < Duration::from_secs(1), "a tile waited {tile_time:?} behind the queue");
     let started = Instant::now();
     token.cancel();
-    for thumbnail in &mut thumbnails {
-        assert_eq!(ready_now(thumbnail), Some(Err(CoreError::Cancelled)));
+    for text in &mut texts {
+        assert!(matches!(ready_now(text), Some(Err(CoreError::Cancelled))));
     }
     let cancel_time = started.elapsed();
     assert!(cancel_time < Duration::from_millis(50), "{cancel_time:?}");
@@ -457,7 +458,6 @@ fn closing_a_document_drops_its_workers_on_every_thread() {
             });
         }
     });
-    block_on(doc.thumbnail(tile(0, 0.25, 0.0, 0.0, 64, 64), None)).unwrap();
     let threads = testing::make_workers(&doc);
     let holding = pool().on_every_thread(move |ts| ts.worker_ids().contains(&id)).unwrap();
     assert_eq!(holding.iter().filter(|&&h| h).count(), threads);
@@ -503,13 +503,6 @@ fn trim_reaches_every_thread() {
             s.spawn(move || render(doc, tile(page, 3.0, 0.0, 0.0, 512, 512)).unwrap());
         }
     });
-    let mut thumbnails = Vec::new();
-    for page in 0..doc.page_count() {
-        thumbnails.push(doc.thumbnail(tile(page, 0.5, 0.0, 0.0, 306, 396), None));
-    }
-    for thumbnail in thumbnails {
-        block_on(thumbnail).unwrap();
-    }
     assert!(testing::glyph_cache_bytes(&doc).iter().filter(|&&b| b > 0).count() >= 2);
     doc.trim();
     let bytes = testing::glyph_cache_bytes(&doc);

@@ -5,7 +5,7 @@
 use hayro::hayro_interpret::util::RectExt;
 use hayro::hayro_syntax::object::{Array, Dict, Name, Object, Rect as PdfRect, Stream};
 use hayro::hayro_syntax::page::Page;
-use hayro::kurbo::{Affine, BezPath, Cap, Circle, Ellipse, Join, Point, Rect, Shape, Stroke, Vec2};
+use hayro::kurbo::{Affine, BezPath, Cap, Circle, Ellipse, Insets, Join, PathEl, Point, Rect, Shape, Stroke, Vec2};
 use hayro::vello_cpu::RenderContext;
 use hayro::vello_cpu::color::{AlphaColor, Srgb};
 use hayro::vello_cpu::peniko::{BlendMode, Compose, Fill, Mix};
@@ -75,7 +75,7 @@ fn paint(ctx: &mut RenderContext, a: &Dict<'_>, subtype: &[u8], transform: Affin
     if opacity <= 0.0 {
         return;
     }
-    let rect = a.get::<PdfRect>(b"Rect").map(|r| Rect::new(r.x0, r.y0, r.x1, r.y1).abs()).filter(finite_rect);
+    let rect = a.get::<PdfRect>(b"Rect").map(|r| Rect::new(r.x0, r.y0, r.x1, r.y1).abs()).filter(Rect::is_finite);
     match subtype {
         b"Highlight" => {
             let Some(color) = colour(a, b"C", Some(YELLOW)) else { return };
@@ -129,12 +129,7 @@ fn paint(ctx: &mut RenderContext, a: &Dict<'_>, subtype: &[u8], transform: Affin
                     [] => {}
                     // A single point is a dot (strokers drop zero-length segments).
                     [p] => centres.push(*p),
-                    [first, rest @ ..] => {
-                        path.move_to(*first);
-                        for p in rest {
-                            path.line_to(*p);
-                        }
-                    }
+                    points => path.extend(polyline(points.iter().copied())),
                 }
             }
             let stroke = device_stroke(stroke, transform, &path);
@@ -160,18 +155,21 @@ fn paint(ctx: &mut RenderContext, a: &Dict<'_>, subtype: &[u8], transform: Affin
             let Some(stroke) = border(a, 1.0) else { return };
             let Some(l) = a.get::<Array<'_>>(b"L") else { return };
             let points = points(&l, &mut 4);
-            if let [p0, p1] = points[..] {
-                let mut path = BezPath::new();
-                path.move_to(p0);
-                path.line_to(p1);
-                stroke_path(ctx, transform, opacity, color, stroke, &path);
+            if points.len() == 2 {
+                shape(ctx, transform, opacity, None, Some((color, stroke)), &polyline(points));
             }
         }
         b"Square" | b"Circle" => {
             let Some(rect) = rect else { return };
             let line = colour(a, b"C", Some(BLACK)).zip(border(a, 1.0));
             let width = line.as_ref().map_or(0.0, |(_, s)| s.width);
-            let inner = rect.inset(-rect_differences(a)).inset(-width / 2.0);
+            // `/RD`: insets of the drawn shape inside `/Rect` (left, top, right, bottom).
+            let insets: Vec<f64> = a.get::<Array<'_>>(b"RD").map(|d| d.iter().take(4).collect()).unwrap_or_default();
+            let insets = match insets[..] {
+                [l, t, r, b] if insets.iter().all(|x| x.is_finite() && *x >= 0.0) => Insets::new(l, b, r, t),
+                _ => Insets::ZERO,
+            };
+            let inner = rect.inset(-insets).inset(-width / 2.0);
             if inner.width() <= 0.0 || inner.height() <= 0.0 {
                 return;
             }
@@ -181,12 +179,10 @@ fn paint(ctx: &mut RenderContext, a: &Dict<'_>, subtype: &[u8], transform: Affin
         b"Polygon" | b"PolyLine" => {
             let Some(v) = a.get::<Array<'_>>(b"Vertices") else { return };
             let points = points(&v, &mut { MAX_NUMBERS });
-            let [first, rest @ ..] = points.as_slice() else { return };
-            let mut path = BezPath::new();
-            path.move_to(*first);
-            for p in rest {
-                path.line_to(*p);
+            if points.is_empty() {
+                return;
             }
+            let mut path = polyline(points);
             let closed = subtype == b"Polygon";
             if closed {
                 path.close_path();
@@ -201,7 +197,7 @@ fn paint(ctx: &mut RenderContext, a: &Dict<'_>, subtype: &[u8], transform: Affin
             let Some(stroke) = border(a, 0.0) else { return };
             let Some(color) = colour(a, b"C", Some(BLACK)) else { return };
             let path = rect.inset(-stroke.width / 2.0).to_path(0.1);
-            stroke_path(ctx, transform, opacity, color, stroke, &path);
+            shape(ctx, transform, opacity, None, Some((color, stroke)), &path);
         }
         _ => {}
     }
@@ -217,22 +213,16 @@ struct Quad {
 
 impl Quad {
     fn polygon(&self) -> BezPath {
-        let mut p = BezPath::new();
-        p.move_to(self.origin);
-        p.line_to(self.origin + self.along);
-        p.line_to(self.origin + self.along + self.up);
-        p.line_to(self.origin + self.up);
-        p.close_path();
-        p
+        let along = self.origin + self.along;
+        let mut path = polyline([self.origin, along, along + self.up, self.origin + self.up]);
+        path.close_path();
+        path
     }
 
     /// The bottom edge raised by `height`.
     fn line_at(&self, height: f64) -> BezPath {
         let lift = self.up * (height / self.up.hypot());
-        let mut p = BezPath::new();
-        p.move_to(self.origin + lift);
-        p.line_to(self.origin + self.along + lift);
-        p
+        polyline([self.origin + lift, self.origin + self.along + lift])
     }
 
     /// A zigzag along the bottom edge between it and `amplitude` above it.
@@ -241,12 +231,9 @@ impl Quad {
         let dir = self.along / length;
         let steps = ((length / amplitude).ceil() as usize).clamp(1, 10_000);
         let step = length / steps as f64;
-        let mut p = BezPath::new();
-        for i in 0..=steps {
-            let at = self.origin + dir * (step * i as f64) + up * if i % 2 == 1 { amplitude } else { 0.0 };
-            if i == 0 { p.move_to(at) } else { p.line_to(at) }
-        }
-        p
+        polyline((0..=steps).map(|i| {
+            self.origin + dir * (step * i as f64) + up * if i % 2 == 1 { amplitude } else { 0.0 }
+        }))
     }
 }
 
@@ -259,6 +246,11 @@ fn quads(a: &Dict<'_>, rect: Option<Rect>) -> Vec<Quad> {
         .get::<Array<'_>>(b"QuadPoints")
         .map(|q| q.iter::<f64>().take(MAX_NUMBERS).collect())
         .unwrap_or_default();
+    // Whether segments a–b and c–d cross.
+    let crosses = |a: Point, b: Point, c: Point, d: Point| {
+        let side = |p: Point, q: Point, r: Point| (q - p).cross(r - p);
+        side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+    };
     let mut out: Vec<Quad> = numbers
         .chunks_exact(8)
         .filter(|c| c.iter().all(|v| v.is_finite()))
@@ -280,10 +272,10 @@ fn quads(a: &Dict<'_>, rect: Option<Rect>) -> Vec<Quad> {
     out
 }
 
-/// Whether segments a–b and c–d cross.
-fn crosses(a: Point, b: Point, c: Point, d: Point) -> bool {
-    let side = |p: Point, q: Point, r: Point| (q - p).cross(r - p);
-    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+/// An open path through `points`.
+fn polyline(points: impl IntoIterator<Item = Point>) -> BezPath {
+    let element = |(i, p)| if i == 0 { PathEl::MoveTo(p) } else { PathEl::LineTo(p) };
+    points.into_iter().enumerate().map(element).collect()
 }
 
 /// Pairs of finite numbers, at most `budget` numbers (decremented by what was read).
@@ -359,21 +351,6 @@ fn numbers(array: &Array<'_>) -> Vec<f64> {
     array.iter::<f64>().take(16).collect()
 }
 
-/// `/RD`: insets of the drawn shape inside `/Rect` (left, top, right, bottom).
-fn rect_differences(a: &Dict<'_>) -> hayro::kurbo::Insets {
-    let v: Vec<f64> = a.get::<Array<'_>>(b"RD").map(|d| d.iter::<f64>().take(4).collect()).unwrap_or_default();
-    match v[..] {
-        [l, t, r, b] if [l, t, r, b].iter().all(|x| x.is_finite() && *x >= 0.0) => {
-            hayro::kurbo::Insets::new(l, b, r, t)
-        }
-        _ => hayro::kurbo::Insets::uniform(0.0),
-    }
-}
-
-fn finite_rect(r: &Rect) -> bool {
-    [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite())
-}
-
 /// Runs `draw` inside an opacity layer when the annotation is translucent, so overlapping
 /// parts of one annotation do not add up.
 fn layered(ctx: &mut RenderContext, opacity: f32, draw: impl FnOnce(&mut RenderContext)) {
@@ -386,18 +363,7 @@ fn layered(ctx: &mut RenderContext, opacity: f32, draw: impl FnOnce(&mut RenderC
     }
 }
 
-fn stroke_path(ctx: &mut RenderContext, transform: Affine, opacity: f32, color: [f32; 3], stroke: Stroke, path: &BezPath) {
-    if path.elements().is_empty() {
-        return;
-    }
-    layered(ctx, opacity, |ctx| {
-        ctx.set_transform(transform);
-        ctx.set_paint(paint_colour(color));
-        ctx.set_stroke(device_stroke(stroke, transform, path));
-        ctx.stroke_path(path);
-    });
-}
-
+/// Fills, then strokes, what of the two there is.
 fn shape(
     ctx: &mut RenderContext,
     transform: Affine,
@@ -406,7 +372,7 @@ fn shape(
     line: Option<([f32; 3], Stroke)>,
     path: &BezPath,
 ) {
-    if fill.is_none() && line.is_none() {
+    if path.elements().is_empty() || (fill.is_none() && line.is_none()) {
         return;
     }
     layered(ctx, opacity, |ctx| {

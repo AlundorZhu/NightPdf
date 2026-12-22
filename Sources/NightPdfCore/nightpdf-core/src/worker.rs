@@ -70,15 +70,11 @@ impl Worker {
         self.resources = Resources::default();
     }
 
-    /// After a caught panic: vello's state may be half-built, so start over.
-    pub fn reset_after_panic(&mut self) {
-        self.trim();
-    }
-
-    /// Runs `body`; a panic in it resets the worker and comes back as `Err` with its message.
+    /// Runs `body`; a panic in it, which may leave vello's state half-built, trims the worker and
+    /// comes back as `Err` with its message.
     pub fn guarded<T>(&mut self, body: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
         catch_unwind(AssertUnwindSafe(|| body(self))).map_err(|panic| {
-            let _ = catch_unwind(AssertUnwindSafe(|| self.reset_after_panic()));
+            let _ = catch_unwind(AssertUnwindSafe(|| self.trim()));
             panic_message(panic.as_ref())
         })
     }
