@@ -5,6 +5,7 @@
 
 import os
 import SwiftUI
+internal import NightPdfCore
 
 struct ReaderView: View {
     let data: Data
@@ -126,7 +127,7 @@ struct ContentsFingerprint: Equatable {
 /// Back to where the last jump left from; a long press clears the history.
 struct ReturnButton: View {
     let model: ReaderModel
-    let destination: PageDestination
+    let destination: Destination
 
     var body: some View {
         Button {
@@ -134,11 +135,11 @@ struct ReturnButton: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.uturn.backward")
-                Text("\(destination.pageIndex + 1)")
+                Text("\(destination.page + 1)")
                     .monospacedDigit()
             }
         }
-        .accessibilityLabel("Back to page \(destination.pageIndex + 1)")
+        .accessibilityLabel("Back to page \(destination.page + 1)")
         .accessibilityIdentifier("reader.back")
         .contextMenu {
             Button("Clear History", systemImage: "xmark", role: .destructive) {

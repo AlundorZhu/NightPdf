@@ -3,12 +3,13 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
+use hayro::hayro_interpret::util::{RectExt, TransformExt};
 use hayro::hayro_syntax::object::ObjectIdentifier;
 use hayro::hayro_syntax::page::Rotation;
 use hayro::hayro_syntax::{Pdf, PdfData};
 use parking_lot::Mutex;
 
-use crate::api::{CoreError, PageBox, Rect, Transform};
+use crate::api::{CoreError, PageBox, Size};
 use crate::nav::NameTarget;
 
 /// Decoded page content a parse may hold before the document re-parses. hayro keeps every page's
@@ -23,7 +24,7 @@ pub struct Document {
     parse: Mutex<Parse>,
     pub pages: Vec<PageBox>,
     /// Page object → index; object ids are the same in every parse of the same bytes.
-    pub page_by_obj: HashMap<ObjectIdentifier, u32>,
+    pub page_by_obj: HashMap<ObjectIdentifier, usize>,
     /// The `/Names /Dests` tree, flattened on first use; values are resolved on lookup.
     pub names: OnceLock<HashMap<Vec<u8>, NameTarget>>,
 }
@@ -31,7 +32,7 @@ pub struct Document {
 /// The current parse, and the decoded content it holds (pages counted once each).
 struct Parse {
     pdf: Arc<Pdf>,
-    pages_read: HashSet<u32>,
+    pages_read: HashSet<usize>,
     decoded_bytes: usize,
 }
 
@@ -62,34 +63,27 @@ impl Document {
         let boxes = pages
             .iter()
             .map(|page| {
-                let crop = page.intersected_crop_box();
                 let (width, height) = page.render_dimensions();
-                let [a, b, c, d, tx, ty] = page.initial_transform(true).as_coeffs();
                 PageBox {
-                    crop: Rect { x0: crop.x0, y0: crop.y0, x1: crop.x1, y1: crop.y1 },
+                    crop: page.intersected_crop_box().to_kurbo(),
                     rotation: match page.rotation() {
                         Rotation::None => 0,
                         Rotation::Horizontal => 90,
                         Rotation::Flipped => 180,
                         Rotation::FlippedHorizontal => 270,
                     },
-                    width: width as f64,
-                    height: height as f64,
-                    to_display: Transform { a, b, c, d, tx, ty },
+                    size: Size::new(width as f64, height as f64),
+                    to_display: page.initial_transform(true).to_kurbo(),
                 }
             })
             .collect();
         let mut page_by_obj = HashMap::with_capacity(pages.len());
         for (i, page) in pages.iter().enumerate() {
             if let Some(id) = page.raw().obj_id() {
-                page_by_obj.entry(id).or_insert(i as u32);
+                page_by_obj.entry(id).or_insert(i);
             }
         }
         Ok(Self { bytes, parse: Mutex::new(parse), pages: boxes, page_by_obj, names: OnceLock::new() })
-    }
-
-    pub fn page_count(&self) -> u32 {
-        self.pages.len() as u32
     }
 
     pub fn pdf(&self) -> Arc<Pdf> {
@@ -106,7 +100,7 @@ impl Document {
 
     /// A worker read `page` (`bytes` of decoded content) from `pdf`. Past `DECODED_BUDGET` the
     /// document re-parses.
-    pub fn note_decoded(&self, pdf: &Arc<Pdf>, page: u32, bytes: usize) {
+    pub fn note_decoded(&self, pdf: &Arc<Pdf>, page: usize, bytes: usize) {
         let mut parse = self.parse.lock();
         if !Arc::ptr_eq(&parse.pdf, pdf) || !parse.pages_read.insert(page) {
             return;

@@ -1,2 +1,43 @@
 [bindings.swift]
 module_name = "NightPdfCore"
+
+# The core's plain types are the system's in Swift (src/geometry.rs gives their parts).
+[bindings.swift.custom_types.usize]
+type_name = "Int"
+lift = "Int(clamping: {})"
+lower = "UInt64(bitPattern: Int64({}))"
+
+[bindings.swift.custom_types.isize]
+type_name = "Int"
+lift = "Int({})"
+lower = "Int64({})"
+
+[bindings.swift.custom_types.TextRange]
+type_name = "NSRange"
+imports = ["Foundation"]
+lift = "NSRange({}[0]..<{}[1])"
+lower = "[{}.lowerBound, {}.upperBound]"
+
+[bindings.swift.custom_types.Point]
+type_name = "CGPoint"
+imports = ["CoreGraphics"]
+lift = "CGPoint(x: {}[0], y: {}[1])"
+lower = "[Double({}.x), Double({}.y)]"
+
+[bindings.swift.custom_types.Size]
+type_name = "CGSize"
+imports = ["CoreGraphics"]
+lift = "CGSize(width: {}[0], height: {}[1])"
+lower = "[Double({}.width), Double({}.height)]"
+
+[bindings.swift.custom_types.Rect]
+type_name = "CGRect"
+imports = ["CoreGraphics"]
+lift = "CGRect(x: {}[0], y: {}[1], width: {}[2] - {}[0], height: {}[3] - {}[1])"
+lower = "[Double({}.minX), Double({}.minY), Double({}.maxX), Double({}.maxY)]"
+
+[bindings.swift.custom_types.Affine]
+type_name = "CGAffineTransform"
+imports = ["CoreGraphics"]
+lift = "CGAffineTransform(a: {}[0], b: {}[1], c: {}[2], d: {}[3], tx: {}[4], ty: {}[5])"
+lower = "[Double({}.a), Double({}.b), Double({}.c), Double({}.d), Double({}.tx), Double({}.ty)]"

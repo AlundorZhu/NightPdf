@@ -3,13 +3,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use hayro::hayro_interpret::util::RectExt;
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{
     Array, Dict, MaybeRef, Name, Object, ObjectIdentifier, Rect, String as PdfString,
 };
 
 use crate::doc::Document;
-use crate::api::{self, Action, Destination, Link, NamedAction, OutlineItem, Quad};
+use crate::api::{Action, Destination, Link, NamedAction, OutlineEntry, Point, Quad};
 
 /// Nesting limit for outline and name-tree walks.
 const MAX_DEPTH: u32 = 64;
@@ -103,11 +104,7 @@ impl<'a> Nav<'a> {
         let page = match it.next()? {
             MaybeRef::Ref(r) => *self.doc.page_by_obj.get(&ObjectIdentifier::from(r))?,
             MaybeRef::NotRef(Object::Number(n)) => {
-                let i = n.as_i64();
-                if i < 0 || i >= self.doc.page_count() as i64 {
-                    return None;
-                }
-                i as u32
+                usize::try_from(n.as_i64()).ok().filter(|&page| page < self.doc.pages.len())?
             }
             _ => return None,
         };
@@ -126,7 +123,7 @@ impl<'a> Nav<'a> {
             }
             _ => (None, None),
         };
-        Some(Destination { page, left, top })
+        Some(Destination { page, left, top, across: None })
     }
 
     /// A destination value: an array, or a dict with `/D` (as in `/Dests` and name trees).
@@ -260,8 +257,8 @@ impl<'a> Nav<'a> {
                 continue; // Hidden
             }
             let Some(r) = a.get::<Rect>(b"Rect") else { continue };
-            let rect = api::Rect { x0: r.x0.min(r.x1), y0: r.y0.min(r.y1), x1: r.x0.max(r.x1), y1: r.y0.max(r.y1) };
-            if ![rect.x0, rect.y0, rect.x1, rect.y1].iter().all(|v| v.is_finite()) {
+            let rect = r.to_kurbo().abs();
+            if !rect.is_finite() {
                 continue;
             }
             let mut quads = Vec::new();
@@ -270,12 +267,12 @@ impl<'a> Nav<'a> {
                 // Producers disagree on the corner order: sort the corners counter-clockwise around
                 // their centre, from the bottom left one, to get bl, br, tr, tl.
                 quads.extend(v.chunks_exact(8).map(|v| {
-                    let mut p: Vec<(f64, f64)> = v.chunks_exact(2).map(|c| (c[0], c[1])).collect();
-                    let (cx, cy) = (p.iter().map(|q| q.0).sum::<f64>() / 4.0, p.iter().map(|q| q.1).sum::<f64>() / 4.0);
-                    p.sort_by(|a, b| (a.1 - cy).atan2(a.0 - cx).total_cmp(&(b.1 - cy).atan2(b.0 - cx)));
-                    let start = (0..4).min_by(|&a, &b| (p[a].0 + p[a].1).total_cmp(&(p[b].0 + p[b].1))).unwrap_or(0);
+                    let mut p = [0, 2, 4, 6].map(|i| Point::new(v[i], v[i + 1]));
+                    let centre = p[0].midpoint(p[1]).midpoint(p[2].midpoint(p[3]));
+                    p.sort_by(|&a, &b| (a - centre).atan2().total_cmp(&(b - centre).atan2()));
+                    let start = (0..4).min_by(|&a, &b| (p[a].x + p[a].y).total_cmp(&(p[b].x + p[b].y))).unwrap_or(0);
                     p.rotate_left(start);
-                    Quad { x0: p[0].0, y0: p[0].1, x1: p[1].0, y1: p[1].1, x2: p[2].0, y2: p[2].1, x3: p[3].0, y3: p[3].1 }
+                    Quad { p0: p[0], p1: p[1], p2: p[2], p3: p[3] }
                 }));
             }
             links.push(Link { rect, quads, action: self.dest_or_action(&a) });
@@ -285,35 +282,44 @@ impl<'a> Nav<'a> {
 
     // ------------------------------------------------------------ outline
 
-    /// At most `MAX_DEPTH` levels and `MAX_OUTLINE_ITEMS` entries.
-    pub fn outline(&self) -> Vec<OutlineItem> {
-        let outlines = self.catalog.as_ref().and_then(|c| c.get::<Dict<'a>>(b"Outlines"));
-        let mut left = MAX_OUTLINE_ITEMS;
-        outlines.map_or_else(Vec::new, |outlines| self.outline_under(&outlines, 0, &mut HashSet::new(), &mut left))
+    /// In reading order; at most `MAX_DEPTH` levels and `MAX_OUTLINE_ITEMS` entries.
+    pub fn outline(&self) -> Vec<OutlineEntry> {
+        let mut entries = Vec::new();
+        if let Some(outlines) = self.catalog.as_ref().and_then(|c| c.get::<Dict<'a>>(b"Outlines")) {
+            self.outline_under(&outlines, &[], &mut HashSet::new(), &mut entries);
+        }
+        entries
     }
 
     fn outline_under(
         &self,
         parent: &Dict<'a>,
-        depth: u32,
+        parents: &[usize],
         seen: &mut HashSet<ObjectIdentifier>,
-        left: &mut usize,
-    ) -> Vec<OutlineItem> {
-        let mut items = Vec::new();
-        let mut current = parent.get::<Dict<'a>>(b"First").filter(|_| depth <= MAX_DEPTH);
+        entries: &mut Vec<OutlineEntry>,
+    ) {
+        let mut current = parent.get::<Dict<'a>>(b"First").filter(|_| parents.len() <= MAX_DEPTH as usize);
         while let Some(item) = current {
             // An entry seen before is a cycle.
-            if *left == 0 || item.obj_id().is_some_and(|id| !seen.insert(id)) {
-                break;
+            if entries.len() == MAX_OUTLINE_ITEMS || item.obj_id().is_some_and(|id| !seen.insert(id)) {
+                return;
             }
-            *left -= 1;
-            items.push(OutlineItem {
-                title: item.get::<PdfString<'_>>(b"Title").map(|title| decode_text_string(title.as_bytes())),
-                action: self.dest_or_action(&item),
-                children: self.outline_under(&item, depth + 1, seen, left),
+            let id = entries.len() + 1;
+            let title = item.get::<PdfString<'_>>(b"Title").map(|title| decode_text_string(title.as_bytes()));
+            let destination = match self.dest_or_action(&item) {
+                Action::GoTo { destination } => Some(destination),
+                _ => None,
+            };
+            entries.push(OutlineEntry {
+                id,
+                title: title.unwrap_or_else(|| "Untitled".into()),
+                destination,
+                parents: parents.to_vec(),
+                has_children: false,
             });
+            self.outline_under(&item, &[parents, &[id]].concat(), seen, entries);
+            entries[id - 1].has_children = entries.len() > id;
             current = item.get::<Dict<'a>>(b"Next");
         }
-        items
     }
 }

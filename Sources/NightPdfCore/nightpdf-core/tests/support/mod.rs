@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use nightpdf_core::api::{self, ByteSource, CoreError, PageText};
+use nightpdf_core::api::{self, ByteSource, CoreError, PageText, Point, Quad, TextRange};
 use nightpdf_core::testing;
 pub use nightpdf_core::testing::{
     ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, QuadF, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS, RectF,
@@ -57,7 +57,7 @@ pub fn open(bytes: Vec<u8>) -> Result<Doc, CoreError> {
 }
 
 impl Doc {
-    pub fn page_count(&self) -> u32 {
+    pub fn page_count(&self) -> usize {
         self.0.page_count()
     }
 
@@ -78,15 +78,15 @@ impl Worker {
     }
 
     /// The whole page at `scale`, one tile.
-    pub fn render_page(&self, doc: &Doc, page: u32, scale: f64, flags: u32) -> (u32, u32, Vec<u8>) {
-        let info = doc.0.pages()[page as usize];
-        let (w, h) = ((info.width * scale).ceil() as u32, (info.height * scale).ceil() as u32);
+    pub fn render_page(&self, doc: &Doc, page: usize, scale: f64, flags: u32) -> (u32, u32, Vec<u8>) {
+        let info = doc.0.pages()[page];
+        let (w, h) = ((info.size.width * scale).ceil() as u32, (info.size.height * scale).ceil() as u32);
         let (rc, buf) = self.render(tile(page, flags, scale, 0.0, 0.0, w, h));
         assert_eq!(rc, OK);
         (w, h, buf)
     }
 
-    pub fn text(&self, page: u32) -> Text {
+    pub fn text(&self, page: usize) -> Text {
         let text = self.0.borrow_mut().text(page).expect("text extraction panicked");
         Text(text.unwrap_or_else(|| panic!("text of page {page}")))
     }
@@ -100,7 +100,7 @@ impl Worker {
     }
 }
 
-pub fn tile(page: u32, flags: u32, scale: f64, x: f64, y: f64, w: u32, h: u32) -> TileRequest {
+pub fn tile(page: usize, flags: u32, scale: f64, x: f64, y: f64, w: u32, h: u32) -> TileRequest {
     TileRequest { page, flags, scale, origin_x: x, origin_y: y, width: w, height: h }
 }
 
@@ -127,27 +127,25 @@ impl Text {
 
     /// The caret offset at a point; `Err` when there is none.
     pub fn hit(&self, x: f32, y: f32, nearest: bool) -> Result<u32, ()> {
-        self.0.hit(x as f64, y as f64, nearest).ok_or(())
+        self.0.hit(Point::new(x as f64, y as f64), nearest).map(|offset| offset as u32).ok_or(())
     }
 
     pub fn word(&self, offset: u32) -> (u32, u32) {
-        let r = self.0.word(offset);
-        (r.start, r.end)
+        let r = self.0.word(offset as usize);
+        (r.start as u32, r.end as u32)
     }
 
     pub fn line_range(&self, offset: u32) -> (u32, u32) {
-        let r = self.0.line(offset);
-        (r.start, r.end)
+        let r = self.0.line(offset as usize);
+        (r.start as u32, r.end as u32)
     }
 
     /// One quad per line of the range; the API's `f64` quads are the internal `f32` ones.
     pub fn rects(&self, start: u32, end: u32) -> Vec<QuadF> {
-        let f = |v: f64| v as f32;
-        let quads = self.0.quads(start, end);
-        quads
-            .iter()
-            .map(|q| QuadF { x0: f(q.x0), y0: f(q.y0), x1: f(q.x1), y1: f(q.y1), x2: f(q.x2), y2: f(q.y2), x3: f(q.x3), y3: f(q.y3) })
-            .collect()
+        let quads = self.0.quads(TextRange { start: start as usize, end: end as usize });
+        let corners = |q: Quad| [q.p0.x, q.p0.y, q.p1.x, q.p1.y, q.p2.x, q.p2.y, q.p3.x, q.p3.y].map(|v| v as f32);
+        let quad = |[x0, y0, x1, y1, x2, y2, x3, y3]: [f32; 8]| QuadF { x0, y0, x1, y1, x2, y2, x3, y3 };
+        quads.into_iter().map(|q| quad(corners(q))).collect()
     }
 
     pub fn substring(&self, start: u32, end: u32) -> String {

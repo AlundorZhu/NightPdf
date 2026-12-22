@@ -7,6 +7,7 @@
 import AppKit
 import Testing
 @testable import NightPdf
+import NightPdfCore
 
 /// Document windows opened and closed through the app's DocumentGroup: a
 /// closed window gives back its document, pages and tiles at once, whatever
@@ -131,7 +132,7 @@ struct WindowLifetimeTests {
             let search = try #require(model.search)
             weakModel = model
             weakSearch = search
-            model.didJump(from: PageDestination(pageIndex: 0), to: PageDestination(pageIndex: 3))
+            model.didJump(from: Destination(page: 0), to: Destination(page: 3))
             actions = ReaderActions(model: model, search: search, find: {}, goToPage: {})
             model.close()
         }
@@ -161,7 +162,7 @@ struct WindowLifetimeMemoryTests {
 
         static func now() async -> Reading {
             await DocumentWindows.settle(0.5)
-            HayroDocument.trimAllWorkers()
+            trimAllWorkers()
             await DocumentWindows.settle(0.5)
             let footprint = Footprint.relieved
             var stats = malloc_statistics_t()

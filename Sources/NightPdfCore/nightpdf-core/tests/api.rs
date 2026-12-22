@@ -12,15 +12,6 @@ use nightpdf_core::api::*;
 use nightpdf_core::testing;
 use support::pdf::{PageSpec, PdfBuilder, simple, text_content};
 
-/// basicapi.pdf's links: page, rect, then (target page, left, top) or a URL.
-const BASICAPI_LINKS: [(u32, [f64; 4], Result<(u32, f64, f64), &str>); 5] = [
-    (0, [45.35, 710.87, 115.89, 724.84], Ok((1, 0.000, 841.890))),
-    (0, [117.92, 711.52, 549.92, 724.18], Ok((1, 0.000, 841.890))),
-    (0, [60.62, 697.08, 141.95, 709.88], Ok((2, 0.000, 841.890))),
-    (0, [146.72, 696.52, 549.92, 709.18], Ok((2, 0.000, 841.890))),
-    (2, [2.83, 1.00, 19.00, 2.16], Err("http://www.tcpdf.org")),
-];
-
 #[test]
 fn open_reports_each_failure() {
     assert_eq!(open(b"not a pdf at all".to_vec()).err(), Some(CoreError::Invalid));
@@ -53,120 +44,11 @@ fn pages_carry_the_crop_box_in_full_precision_and_the_rotation() {
     assert_eq!(
         doc.pages().iter().map(|b| (b.crop, b.rotation)).collect::<Vec<_>>(),
         [
-            (Rect { x0: 10.125, y0: 20.5, x1: 290.0625, y1: 380.25 }, 90),
-            (Rect { x0: 0.0, y0: 0.0, x1: 612.0, y1: 792.0 }, 270),
-            (Rect { x0: 0.0, y0: 0.0, x1: 200.0, y1: 100.0 }, 180),
+            (Rect::new(10.125, 20.5, 290.0625, 380.25), 90),
+            (Rect::new(0.0, 0.0, 612.0, 792.0), 270),
+            (Rect::new(0.0, 0.0, 200.0, 100.0), 180),
         ]
     );
-}
-
-#[test]
-fn links_arrive_resolved() {
-    let doc = open(fetched("basicapi")).unwrap();
-    let links: Vec<Link> = (0..doc.page_count()).flat_map(|page| doc.links(page).unwrap()).collect();
-    assert_eq!(links.len(), BASICAPI_LINKS.len());
-    for (link, (_, rect, target)) in links.iter().zip(BASICAPI_LINKS) {
-        let r = link.rect;
-        for (got, want) in [r.x0, r.y0, r.x1, r.y1].into_iter().zip(rect) {
-            assert!((got - want).abs() <= 0.1, "{link:?} vs {rect:?}");
-        }
-        assert!(link.quads.is_empty());
-        match (target, &link.action) {
-            (Ok((page, left, top)), Action::GoTo { destination }) => {
-                assert_eq!(destination.page, page);
-                assert!((destination.left.unwrap() - left).abs() < 0.01, "{destination:?}");
-                assert!((destination.top.unwrap() - top).abs() < 0.01, "{destination:?}");
-            }
-            (Err(uri), Action::Uri { uri: got }) => assert_eq!(got, uri),
-            (want, got) => panic!("{got:?}, expected {want:?}"),
-        }
-    }
-    assert!(doc.links(1).unwrap().is_empty());
-    assert_eq!(doc.links(doc.page_count()), Err(CoreError::PageRange));
-    assert_eq!(doc.links(u32::MAX), Err(CoreError::PageRange));
-}
-
-#[test]
-fn link_quads_named_actions_and_unsupported_actions() {
-    let annots = [
-        "/Rect [72 620 300 650] /QuadPoints [72 650 300 650 72 640 300 640] /A << /S /Named /N /PrevPage >>",
-        "/Rect [0 0 10 10] /A << /S /Named /N /FirstPage >>",
-        "/Rect [0 0 10 10] /A << /S /Named /N /Weird >>",
-        "/Rect [0 0 10 10] /A << /S /JavaScript /JS (app.alert(1)) >>",
-        "/Rect [0 0 10 10] /Dest [99 /Fit]",
-    ];
-    let mut b = PdfBuilder::new();
-    let catalog = b.reserve();
-    let tree = b.reserve();
-    let page = b.reserve();
-    let ids: Vec<String> =
-        annots.iter().map(|a| format!("{} 0 R", b.add(format!("<< /Type /Annot /Subtype /Link {a} >>")))).collect();
-    b.set(page, format!("<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] /Annots [{}] >>", ids.join(" ")));
-    b.set(tree, format!("<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>"));
-    b.set(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
-    let links = open(b.finish(catalog, "")).unwrap().links(0).unwrap();
-    let actions: Vec<Action> = links.iter().map(|l| l.action.clone()).collect();
-    assert_eq!(
-        actions,
-        [
-            Action::Named { action: NamedAction::Previous },
-            Action::Named { action: NamedAction::First },
-            Action::Unsupported,
-            Action::Unsupported,
-            Action::Unsupported,
-        ]
-    );
-    assert_eq!(links[0].quads.len(), 1);
-    let q = links[0].quads[0];
-    assert_eq!((q.x0, q.y0, q.x2, q.y2), (72.0, 640.0, 300.0, 650.0));
-}
-
-#[test]
-fn outline_is_a_tree() {
-    let doc = open(fetched("basicapi")).unwrap();
-    let outline = doc.outline().unwrap();
-    let shape: Vec<(&str, Vec<&str>)> = outline
-        .iter()
-        .map(|item| {
-            (item.title.as_deref().unwrap(), item.children.iter().map(|c| c.title.as_deref().unwrap()).collect())
-        })
-        .collect();
-    assert_eq!(shape, [("INDEX", vec![]), ("Chapter 1", vec!["Paragraph 1.1"])]);
-    let Action::GoTo { destination } = outline[1].children[0].action else { panic!() };
-    assert_eq!(destination.page, 2);
-    assert!((destination.top.unwrap() - 841.89).abs() < 0.01);
-    assert!(open(simple(&[PageSpec::new("", "")])).unwrap().outline().unwrap().is_empty());
-}
-
-#[test]
-fn outline_keeps_untitled_entries_and_nesting() {
-    // A with a child and a grandchild, an untitled entry, then B.
-    let mut b = PdfBuilder::new();
-    let catalog = b.reserve();
-    let tree = b.reserve();
-    let page = b.reserve();
-    let outlines = b.reserve();
-    let [a, mid, deep, untitled, last] = [(); 5].map(|_| b.reserve());
-    b.set(page, format!("<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] >>"));
-    b.set(tree, format!("<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>"));
-    b.set(a, format!("<< /Title (A) /Parent {outlines} 0 R /First {mid} 0 R /Next {untitled} 0 R /Dest [{page} 0 R /Fit] >>"));
-    b.set(mid, format!("<< /Title (A.1) /Parent {a} 0 R /First {deep} 0 R >>"));
-    b.set(deep, format!("<< /Title (A.1.a) /Parent {mid} 0 R /A << /S /URI /URI (https://example.org) >> >>"));
-    b.set(untitled, format!("<< /Parent {outlines} 0 R /Next {last} 0 R /A << /S /Named /N /LastPage >> >>"));
-    b.set(last, format!("<< /Title (B) /Parent {outlines} 0 R >>"));
-    b.set(outlines, format!("<< /Type /Outlines /First {a} 0 R /Last {last} 0 R >>"));
-    b.set(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R /Outlines {outlines} 0 R >>"));
-    let outline = open(b.finish(catalog, "")).unwrap().outline().unwrap();
-    assert_eq!(outline.len(), 3);
-    assert_eq!(outline[0].title.as_deref(), Some("A"));
-    assert!(matches!(outline[0].action, Action::GoTo { destination: Destination { page: 0, left: None, top: None } }));
-    let deep = &outline[0].children[0].children[0];
-    assert_eq!(deep.title.as_deref(), Some("A.1.a"));
-    assert_eq!(deep.action, Action::Uri { uri: "https://example.org".into() });
-    assert_eq!(outline[1].title, None);
-    assert_eq!(outline[1].action, Action::Named { action: NamedAction::Last });
-    assert_eq!(outline[2].title.as_deref(), Some("B"));
-    assert_eq!(outline[2].action, Action::Unsupported);
 }
 
 #[test]
@@ -176,15 +58,13 @@ fn text_async_and_blocking_agree() {
         let blocking = doc.text_blocking(page).unwrap();
         doc.trim();
         let awaited = block_on(doc.clone().text(page, CancelToken::new())).unwrap();
-        assert_eq!(blocking.page(), page);
-        assert_eq!(awaited.page(), page);
         assert_eq!(blocking.string(), awaited.string());
         let text = blocking.string();
-        assert_eq!(blocking.quads(0, text.encode_utf16().count() as u32), awaited.quads(0, u32::MAX));
+        assert_eq!(quads(&blocking, 0, units(&text)), quads(&awaited, 0, usize::MAX));
     }
     assert!(doc.text_blocking(0).unwrap().string().starts_with("Trace-based Just-in-Time Type Specialization"));
     assert_eq!(doc.text_blocking(doc.page_count()).err(), Some(CoreError::PageRange));
-    assert_eq!(block_on(doc.clone().text(u32::MAX, CancelToken::new())).err(), Some(CoreError::PageRange));
+    assert_eq!(block_on(doc.clone().text(usize::MAX, CancelToken::new())).err(), Some(CoreError::PageRange));
 }
 
 /// Two lines of Helvetica 20, then invisible text inside the first line's box.
@@ -199,8 +79,16 @@ fn two_lines() -> Arc<PageText> {
     doc.text_blocking(0).unwrap()
 }
 
-fn units(s: &str) -> u32 {
-    s.encode_utf16().count() as u32
+fn units(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+fn quads(text: &PageText, start: usize, end: usize) -> Vec<Quad> {
+    text.quads(TextRange { start, end })
+}
+
+fn bounds(text: &PageText, start: usize, end: usize) -> Rect {
+    quads(text, start, end)[0].bounds()
 }
 
 #[test]
@@ -211,17 +99,13 @@ fn text_queries_answer_in_utf16_offsets() {
     assert_eq!(text.word(7), TextRange { start: 6, end: 11 });
     assert_eq!(text.word(5), TextRange { start: 5, end: 6 });
     assert_eq!(text.line(14), TextRange { start: 12, end: 23 });
-    let quads = text.quads(6, 11);
-    assert_eq!(quads.len(), 1);
-    let rects = text.line_rects(0, 23);
-    assert_eq!(rects.len(), 2);
-    assert!(rects[0].y0 > rects[1].y1, "{rects:?}");
-    let q = quads[0];
-    let (cx, cy) = ((q.x0 + q.x2) / 2.0, (q.y0 + q.y2) / 2.0);
-    let hit = text.hit(cx, cy, false).unwrap();
+    let lines = quads(&text, 0, 23);
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].bounds().y0 > lines[1].bounds().y1, "{lines:?}");
+    let hit = text.hit(bounds(&text, 6, 11).center(), false).unwrap();
     assert!((6..=11).contains(&hit), "{hit}");
-    assert_eq!(text.hit(10.0, 10.0, false), None);
-    assert_eq!(text.hit(10.0, 10.0, true), Some(12), "nearest is the start of the lower line");
+    assert_eq!(text.hit(Point::new(10.0, 10.0), false), None);
+    assert_eq!(text.hit(Point::new(10.0, 10.0), true), Some(12), "nearest is the start of the lower line");
     assert!(units(&string) >= 23);
 }
 
@@ -229,59 +113,47 @@ fn text_queries_answer_in_utf16_offsets() {
 fn text_queries_clamp_hostile_input() {
     let text = two_lines();
     let len = units(&text.string());
-    assert_eq!(text.word(u32::MAX), text.word(len));
+    assert_eq!(text.word(usize::MAX), text.word(len));
     let last = text.word(len + 100);
     assert!(last.start < last.end && last.end == len, "the last word: {last:?}");
-    assert_eq!(text.line(u32::MAX), text.line(len));
-    assert!(text.quads(u32::MAX, 0).is_empty());
-    assert!(text.quads(9, 3).is_empty());
-    assert!(text.line_rects(9, 3).is_empty());
-    assert_eq!(text.quads(0, u32::MAX), text.quads(0, len));
-    assert_eq!(text.hit(f64::NAN, 0.0, true), None);
-    assert_eq!(text.hit(0.0, f64::INFINITY, true), None);
+    assert_eq!(text.line(usize::MAX), text.line(len));
+    assert!(quads(&text, usize::MAX, 0).is_empty());
+    assert!(quads(&text, 9, 3).is_empty());
+    assert_eq!(quads(&text, 0, usize::MAX), quads(&text, 0, len));
+    assert_eq!(text.hit(Point::new(f64::NAN, 0.0), true), None);
+    assert_eq!(text.hit(Point::new(0.0, f64::INFINITY), true), None);
     // Far but finite points still find the nearest character.
-    assert!(text.hit(1e300, -1e300, true).is_some());
-    assert!(text.hit(-1e300, 1e300, true).is_some());
-    assert_eq!(text.hit(1e300, 1e300, false), None);
+    assert!(text.hit(Point::new(1e300, -1e300), true).is_some());
+    assert!(text.hit(Point::new(-1e300, 1e300), true).is_some());
+    assert_eq!(text.hit(Point::new(1e300, 1e300), false), None);
     let empty = open(simple(&[PageSpec::new("", "")])).unwrap().text_blocking(0).unwrap();
     assert_eq!(empty.string(), "");
-    assert_eq!(empty.hit(1.0, 1.0, true), None);
+    assert_eq!(empty.hit(Point::new(1.0, 1.0), true), None);
     assert_eq!(empty.word(5), TextRange { start: 0, end: 0 });
     assert_eq!(empty.line(5), TextRange { start: 0, end: 0 });
-    assert!(empty.quads(0, 5).is_empty());
-    assert_eq!(empty.range_under(Rect { x0: 0.0, y0: 0.0, x1: 1e9, y1: 1e9 }, vec![]), None);
+    assert!(quads(&empty, 0, 5).is_empty());
+    assert_eq!(empty.range_under(Rect::new(0.0, 0.0, 1e9, 1e9), vec![]), None);
 }
 
 #[test]
 fn range_under_counts_visible_characters_centred_on_the_link() {
     let text = two_lines();
-    let world = text.line_rects(6, 11)[0];
-    let around = Rect { x0: world.x0 - 1.0, y0: world.y0 - 1.0, x1: world.x1 + 1.0, y1: world.y1 + 1.0 };
+    let around = bounds(&text, 6, 11).inflate(1.0, 1.0);
     assert_eq!(text.range_under(around, vec![]), Some(TextRange { start: 6, end: 11 }));
     // Corners in any order.
-    let flipped = Rect { x0: around.x1, y0: around.y1, x1: around.x0, y1: around.y0 };
+    let flipped = Rect::new(around.x1, around.y1, around.x0, around.y0);
     assert_eq!(text.range_under(flipped, vec![]), Some(TextRange { start: 6, end: 11 }));
 
     // The quads narrow the rectangle: only the first two letters of "world".
-    let wo = text.line_rects(6, 8)[0];
-    let quad = Quad {
-        x0: wo.x0,
-        y0: wo.y0 - 1.0,
-        x1: wo.x1,
-        y1: wo.y0 - 1.0,
-        x2: wo.x1,
-        y2: wo.y1 + 1.0,
-        x3: wo.x0,
-        y3: wo.y1 + 1.0,
-    };
-    assert_eq!(text.range_under(around, vec![quad]), Some(TextRange { start: 6, end: 8 }));
-    let elsewhere = Quad { x0: 0.0, y0: 0.0, x1: 1.0, y1: 0.0, x2: 1.0, y2: 1.0, x3: 0.0, y3: 1.0 };
+    let wo = quads(&text, 6, 8)[0];
+    assert_eq!(text.range_under(around, vec![wo]), Some(TextRange { start: 6, end: 8 }));
+    let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(Point::from);
+    let elsewhere = Quad { p0: corners[0], p1: corners[1], p2: corners[2], p3: corners[3] };
     assert_eq!(text.range_under(around, vec![elsewhere]), None);
 
     // Bottom and left edges count, top and right don't: a rectangle ending at the centre of
     // the "d" leaves it out; one starting there takes it in.
-    let d = text.line_rects(10, 11)[0];
-    let d_centre = (d.x0 + d.x1) / 2.0;
+    let d_centre = bounds(&text, 10, 11).center().x;
     let to_d = Rect { x1: d_centre, ..around };
     assert_eq!(text.range_under(to_d, vec![]), Some(TextRange { start: 6, end: 10 }));
     let from_d = Rect { x0: d_centre, ..around };
@@ -293,20 +165,15 @@ fn range_under_counts_visible_characters_centred_on_the_link() {
 
     // Invisible text never counts.
     let hidden = text.string().find("hidden").map(|i| units(&text.string()[..i])).unwrap();
-    let hidden_box = text.line_rects(hidden, hidden + 6)[0];
-    let over_hidden =
-        Rect { x0: hidden_box.x0 - 1.0, y0: hidden_box.y0 - 1.0, x1: hidden_box.x1 + 1.0, y1: hidden_box.y1 + 1.0 };
+    let over_hidden = bounds(&text, hidden, hidden + 6).inflate(1.0, 1.0);
     assert_eq!(text.range_under(over_hidden, vec![]), None);
 }
 
 #[test]
-fn tiles_must_fit_the_limits_and_the_buffer() {
+fn bad_tiles_fail_and_leave_the_bitmap_alone() {
     let doc = open(fetched("tracemonkey")).unwrap();
-    let failed = |r: Result<(), CoreError>| matches!(r, Err(CoreError::Failed { .. }));
-    let mut small = vec![0u8; 15];
-    assert!(failed(render_tile(doc.clone(), tile(0, 1.0, 0.0, 0.0, 2, 2), &mut small)));
-    let mut large = vec![0u8; 17];
-    assert!(failed(render_tile(doc.clone(), tile(0, 1.0, 0.0, 0.0, 2, 2), &mut large)));
+    let mut pixels = vec![7u8; 64];
+    let mut draw = |tile, bytes_per_row| doc.render_tile(tile, pixels.as_mut_ptr() as u64, bytes_per_row);
     for bad in [
         tile(0, 1.0, 0.0, 0.0, 0, 2),
         tile(0, 1.0, 0.0, 0.0, 8193, 1),
@@ -315,19 +182,23 @@ fn tiles_must_fit_the_limits_and_the_buffer() {
         tile(0, 256.5, 0.0, 0.0, 2, 2),
         tile(0, 1.0, f64::INFINITY, 0.0, 2, 2),
     ] {
-        let mut pixels = vec![0u8; (bad.width as usize * bad.height as usize * 4).min(1 << 20)];
-        assert!(failed(render_tile(doc.clone(), bad, &mut pixels)), "{bad:?}");
+        assert!(matches!(draw(bad, bad.width * 4), Err(CoreError::Failed { .. })), "{bad:?}");
     }
+    assert!(matches!(draw(tile(0, 1.0, 0.0, 0.0, 2, 2), 7), Err(CoreError::Failed { .. })), "rows shorter than the tile");
+    assert_eq!(draw(tile(14, 1.0, 0.0, 0.0, 4, 4), 16), Err(CoreError::PageRange));
+    assert!(pixels.iter().all(|&v| v == 7));
     // The top scale the viewer asks for still renders.
     assert!(render(&doc, tile(0, 256.0, 100.0 * 256.0, 100.0 * 256.0, 16, 16)).is_ok());
+}
 
-    // A page out of range is reported, and the buffer holds paper.
-    let mut pixels = vec![7u8; 4 * 4 * 4];
-    assert_eq!(render_tile(doc.clone(), tile(14, 1.0, 0.0, 0.0, 4, 4), &mut pixels), Err(CoreError::PageRange));
-    assert!(pixels.iter().all(|&v| v == 255));
-    let night = Tile { night: true, ..tile(14, 1.0, 0.0, 0.0, 4, 4) };
-    assert_eq!(render_tile(doc.clone(), night, &mut pixels), Err(CoreError::PageRange));
-    assert_eq!(&pixels[..4], &[25, 25, 25, 255]);
+/// Rows go where the caller's bitmap has them, blue first; the rest of it is left alone.
+#[test]
+fn tiles_are_drawn_into_part_of_a_bitmap() {
+    let doc = open(simple(&[PageSpec::new("/MediaBox [0 0 4 2]", "1 0 0 rg 0 0 4 1 re f")])).unwrap();
+    let mut bitmap = vec![7u8; 24 * 2];
+    doc.render_tile(tile(0, 1.0, 0.0, 0.0, 4, 2), bitmap.as_mut_ptr() as u64, 24).unwrap();
+    let row = |pixel: [u8; 4]| [pixel.repeat(4), vec![7; 8]].concat();
+    assert_eq!(bitmap, [row([255; 4]), row([0, 0, 255, 255])].concat());
 }
 
 #[test]
@@ -467,20 +338,6 @@ fn panics_are_logged_as_errors() {
 }
 
 #[test]
-fn text_from_the_pool_is_the_text_of_a_worker() {
-    for (name, bytes) in support::documents() {
-        let doc = open(bytes).unwrap();
-        let mut worker = testing::Worker::new(&doc);
-        for page in 0..doc.page_count() {
-            let (text, local) = (doc.text_blocking(page).unwrap(), worker.text(page).unwrap().unwrap());
-            assert_eq!(text.string(), local.string(), "{name} page {page}");
-            assert_eq!(testing::items(&text), testing::items(&local), "{name} page {page}");
-            assert_eq!(testing::lines(&text), testing::lines(&local), "{name} page {page}");
-        }
-    }
-}
-
-#[test]
 fn tiles_are_drawn_with_the_flags_they_ask_for() {
     let embolden = if cfg!(target_os = "macos") { testing::RENDER_EMBOLDEN } else { 0 };
     for (name, bytes) in support::documents() {
@@ -492,6 +349,7 @@ fn tiles_are_drawn_with_the_flags_they_ask_for() {
                 let request = support::tile(page, flags, 1.5, 33.25, 47.5, 300, 200);
                 let mut want = vec![0; 300 * 200 * 4];
                 assert_eq!(worker.render(&request, &mut want), Ok(()));
+                want.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
                 assert!(render(&doc, t).unwrap() == want, "{name} page {page} {t:?}");
             }
         }

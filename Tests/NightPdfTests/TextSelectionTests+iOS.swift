@@ -7,6 +7,7 @@
 import Testing
 import UIKit
 @testable import NightPdf
+import NightPdfCore
 
 /// The iOS text selection (`TextSelectionView`, the system's
 /// `UITextInteraction` on top) in a document view in a real window: words
@@ -22,9 +23,9 @@ struct TextSelectionTests {
     static func quad(of word: String, page: Int) async throws -> (quad: Quad, range: NSRange) {
         let reference = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
         let text = try await reference.text(onPage: page)
-        let range = text.string.range(of: word)
+        let range = (text.string() as NSString).range(of: word)
         #expect(range.location != NSNotFound)
-        return (try #require(text.quads(for: range).first), range)
+        return (try #require(text.quads(range: range).first), range)
     }
 
     static func range(page: Int, _ range: NSRange) -> PageTextRange {
@@ -47,15 +48,15 @@ struct TextSelectionTests {
         let selection = try Self.selectionView(host)
         #expect(selection.superview === view.ios.scrollView && selection.frame == view.ios.scrollView.contentView.frame)
         // In the right half of the word's last letter: still that word.
-        let inWord = try host.viewPoint(CGPoint(x: quad.bounds.maxX - 1, y: quad.bounds.midY), page: 1)
-        host.document.trim()
-        #expect(host.document.textIfLoaded(onPage: 1) == nil, "the press comes before the prefetch")
+        let inWord = try host.viewPoint(CGPoint(x: quad.bounds().maxX - 1, y: quad.bounds().midY), page: 1)
+        host.document.core.trim()
+        #expect(host.document.core.textIfLoaded(page: 1) == nil, "the press comes before the prefetch")
         let word = try #require(selection.characterRange(at: selection.convert(inWord, from: view)))
         #expect(selection.text(in: word) == "Nested")
-        #expect(host.document.textIfLoaded(onPage: 1) != nil)
+        #expect(host.document.core.textIfLoaded(page: 1) != nil)
 
         // Far into the margin: the nearest text, never nothing.
-        let margin = try host.viewPoint(CGPoint(x: 5, y: quad.bounds.midY), page: 1)
+        let margin = try host.viewPoint(CGPoint(x: 5, y: quad.bounds().midY), page: 1)
         let nearest = try #require(selection.closestPosition(to: selection.convert(margin, from: view)) as? PageTextPosition)
         #expect(nearest.page == 1)
     }
@@ -69,16 +70,16 @@ struct TextSelectionTests {
         host.layout()
         let selection = try Self.selectionView(host)
         let text = try await host.document.text(onPage: 1)
-        let word = text.string.range(of: "Nested")
+        let word = (text.string() as NSString).range(of: "Nested")
         selection.setSelection(Self.range(page: 1, word))
         #expect(view.selectedText == "Nested")
 
         func check(_ tolerance: CGFloat) throws {
             let rects = selection.selectionRects(for: try #require(selection.selectedRange))
             #expect(rects.count == 1 && rects[0].containsStart && rects[0].containsEnd && !rects[0].isVertical)
-            let quad = try #require(text.quads(for: word).first)
-            let topLeft = try host.viewPoint(CGPoint(x: quad.bounds.minX, y: quad.bounds.maxY), page: 1)
-            let bottomRight = try host.viewPoint(CGPoint(x: quad.bounds.maxX, y: quad.bounds.minY), page: 1)
+            let quad = try #require(text.quads(range: word).first)
+            let topLeft = try host.viewPoint(CGPoint(x: quad.bounds().minX, y: quad.bounds().maxY), page: 1)
+            let bottomRight = try host.viewPoint(CGPoint(x: quad.bounds().maxX, y: quad.bounds().minY), page: 1)
             let shown = selection.convert(rects[0].rect, to: view)
             #expect(abs(shown.minX - topLeft.x) < tolerance && abs(shown.minY - topLeft.y) < tolerance,
                     "\(shown) vs \(topLeft)")
@@ -86,10 +87,10 @@ struct TextSelectionTests {
         }
         try check(0.5)
         // A tap there is the selection's (its menu), not the page's.
-        let quad = try #require(text.quads(for: word).first)
-        let onWord = try host.viewPoint(CGPoint(x: quad.bounds.midX, y: quad.bounds.midY), page: 1)
+        let quad = try #require(text.quads(range: word).first)
+        let onWord = try host.viewPoint(CGPoint(x: quad.bounds().midX, y: quad.bounds().midY), page: 1)
         #expect(selection.selectionContains(selection.convert(onWord, from: view)))
-        let margin = try host.viewPoint(CGPoint(x: 600, y: quad.bounds.midY), page: 1)
+        let margin = try host.viewPoint(CGPoint(x: 600, y: quad.bounds().midY), page: 1)
         #expect(!selection.selectionContains(selection.convert(margin, from: view)))
         let fitWidth = selection.selectionRects(for: try #require(selection.selectedRange))[0].rect.width
 
@@ -110,7 +111,7 @@ struct TextSelectionTests {
         let lines = NSRange(location: word.location, length: 200)
         selection.setSelection(Self.range(page: 1, lines))
         let rects = selection.selectionRects(for: try #require(selection.selectedRange))
-        #expect(rects.count == text.quads(for: lines).count && rects.count > 1)
+        #expect(rects.count == text.quads(range: lines).count && rects.count > 1)
         #expect(rects.first?.containsStart == true && rects.first?.containsEnd == false)
         #expect(rects.last?.containsEnd == true && rects.last?.containsStart == false)
         let caret = selection.caretRect(for: PageTextPosition(page: 1, offset: word.location))
@@ -127,8 +128,8 @@ struct TextSelectionTests {
         let layer = try #require(view.livePageLayers[0])
         selection.setSelection(Self.range(page: 0, NSRange(location: 0, length: 8)))
         let band = try #require(layer.selection.path?.boundingBoxOfPath)
-        let quad = try #require(text.quads(for: NSRange(location: 0, length: 8)).first)
-        #expect(!band.isEmpty && band.insetBy(dx: -1, dy: -1).contains(quad.bounds.applying(host.document.pages[0].toDisplay)))
+        let quad = try #require(text.quads(range: NSRange(location: 0, length: 8)).first)
+        #expect(!band.isEmpty && band.insetBy(dx: -1, dy: -1).contains(quad.bounds().applying(host.document.pages[0].toDisplay)))
         #expect(layer.selection.fillColor == PageLayer.nightSelectionColor)
 
         view.invertsPages = false
@@ -147,7 +148,7 @@ struct TextSelectionTests {
         selection.pasteboard = pasteboard
         let first = try await host.document.text(onPage: 0)
         _ = try await host.document.text(onPage: 1)
-        let across = PageTextRange(PageTextPosition(page: 0, offset: first.string.length - 4),
+        let across = PageTextRange(PageTextPosition(page: 0, offset: (first.string() as NSString).length - 4),
                                    PageTextPosition(page: 1, offset: 3))
         selection.setSelection(across)
         #expect(selection.canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil))
@@ -183,7 +184,7 @@ struct TextSelectionTests {
         selection.setSelection(Self.range(page: 0, NSRange(location: 0, length: 8)))
         #expect(selection.becomeFirstResponder())
         #expect(selection.isFirstResponder)
-        #expect(view.selectedText == text.string.substring(with: NSRange(location: 0, length: 8)))
+        #expect(view.selectedText == (text.string() as NSString).substring(with: NSRange(location: 0, length: 8)))
 
         let margin = try host.viewPoint(CGPoint(x: 600, y: 400), page: 0)
         view.handleTap(at: margin)
@@ -205,16 +206,16 @@ struct TextSelectionTests {
         let host = try Host(document: HayroDocument(data: TestPDF.fetched("basicapi")))
         let view = host.view
         let text = try await host.document.text(onPage: 0)
-        let figures = try #require(text.quads(for: text.string.range(of: "Chapter")).first)
-        let linkPoint = try host.viewPoint(CGPoint(x: figures.bounds.midX, y: figures.bounds.midY), page: 0)
+        let figures = try #require(text.quads(range: (text.string() as NSString).range(of: "Chapter")).first)
+        let linkPoint = try host.viewPoint(CGPoint(x: figures.bounds().midX, y: figures.bounds().midY), page: 0)
         let link = try #require(view.pointerTarget(at: linkPoint))
         #expect(link.id.hasPrefix("link.0.") && link.rect.contains(linkPoint))
 
-        let title = try #require(text.quads(for: text.string.range(of: "Table")).first)
-        let textPoint = try host.viewPoint(CGPoint(x: title.bounds.midX, y: title.bounds.midY), page: 0)
+        let title = try #require(text.quads(range: (text.string() as NSString).range(of: "Table")).first)
+        let textPoint = try host.viewPoint(CGPoint(x: title.bounds().midX, y: title.bounds().midY), page: 0)
         let line = try #require(view.pointerTarget(at: textPoint))
         #expect(line.id.hasPrefix("line.0.") && line.rect.contains(textPoint))
-        #expect(abs(line.rect.height - title.bounds.height * view.zoom) < 1, "a beam as tall as the line")
+        #expect(abs(line.rect.height - title.bounds().height * view.zoom) < 1, "a beam as tall as the line")
 
         let margin = try host.viewPoint(CGPoint(x: 580, y: 400), page: 0)
         #expect(view.pointerTarget(at: margin) == nil)

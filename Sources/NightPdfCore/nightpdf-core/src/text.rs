@@ -18,7 +18,7 @@ use hayro::hayro_interpret::{
 use hayro::hayro_syntax::page::Page;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::api::{quad, quad_contains};
+use crate::api::quad;
 use crate::types::{ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, QuadF, RectF, TextItem, TextLine};
 
 /// hayro exposes no font ascent/descent, so glyph boxes use typical values (in em).
@@ -376,7 +376,7 @@ impl TextPage {
     /// nearest one, among the lines overlapping the nearest line horizontally, by distance to its
     /// line centre, then horizontally; before or after it by its mid-point along the line direction.
     pub fn hit(&self, x: f32, y: f32, nearest: bool) -> Option<u32> {
-        let under = self.items.iter().position(|it| !is_newline(it) && quad_contains(&quad(it.quad), x as f64, y as f64));
+        let under = self.items.iter().position(|it| !is_newline(it) && quad(it.quad).contains(Point::new(x as f64, y as f64)));
         let index = match under {
             Some(i) => i,
             None if !nearest => return None,

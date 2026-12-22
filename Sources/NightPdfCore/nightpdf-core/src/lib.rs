@@ -6,17 +6,20 @@ mod annots;
 pub mod api;
 mod bytes;
 mod doc;
+mod geometry;
 mod log;
 mod nav;
 pub mod night;
 mod pool;
 mod render;
+mod results;
 mod search;
 mod selection;
 #[doc(hidden)]
 pub mod testing;
 mod text;
 mod types;
+mod viewport;
 mod worker;
 
 uniffi::setup_scaffolding!();

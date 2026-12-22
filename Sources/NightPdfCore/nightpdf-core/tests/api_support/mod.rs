@@ -10,7 +10,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use nightpdf_core::api::{ByteSource, CoreError, Document, Tile};
+use nightpdf_core::api::{ByteSource, CoreError, Document, Point, Tile};
 
 /// Bytes owned outside Rust, with a flag that says when Rust let go of them.
 pub struct Bytes {
@@ -95,14 +95,14 @@ pub fn fetched(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|_| panic!("{path}: run scripts/fetch-test-pdfs.sh"))
 }
 
-pub fn tile(page: u32, scale: f64, x: f64, y: f64, width: u32, height: u32) -> Tile {
-    Tile { page, scale, origin_x: x, origin_y: y, width, height, night: false }
+pub fn tile(page: usize, scale: f64, x: f64, y: f64, width: usize, height: usize) -> Tile {
+    Tile { page, scale, origin: Point::new(x, y), width, height, night: false }
 }
 
-/// Renders the tile into a fresh buffer.
-pub fn render(document: &Arc<Document>, tile: Tile) -> Result<Vec<u8>, CoreError> {
-    let mut pixels = vec![7u8; tile.width as usize * tile.height as usize * 4];
-    nightpdf_core::api::render_tile(document.clone(), tile, &mut pixels).map(|()| pixels)
+/// Renders the tile into a fresh BGRA bitmap.
+pub fn render(document: &Document, tile: Tile) -> Result<Vec<u8>, CoreError> {
+    let mut pixels = vec![7u8; tile.width * tile.height * 4];
+    document.render_tile(tile, pixels.as_mut_ptr() as u64, tile.width * 4).map(|()| pixels)
 }
 
 /// Collects values from other threads.

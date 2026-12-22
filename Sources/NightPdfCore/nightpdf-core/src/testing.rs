@@ -11,6 +11,7 @@ use crate::render;
 
 pub use crate::doc::DECODED_BUDGET;
 pub use crate::api::{LINK_PAGES, TEXT_PAGES};
+pub use crate::results::{Found, ROWS, Results};
 pub use crate::search::{MAX_RESULTS, TEXT_BUDGET, Texts};
 pub use crate::types::*;
 pub use crate::worker::GLYPH_BUDGET;
@@ -58,7 +59,7 @@ pub fn query<T>(empty: T, body: impl FnOnce() -> T) -> T {
 }
 
 /// The pages whose text and links are kept, the least recently used first.
-pub fn kept_pages(document: &Document) -> (Vec<u32>, Vec<u32>) {
+pub fn kept_pages(document: &Document) -> (Vec<usize>, Vec<usize>) {
     (document.texts.lock().iter().rev().map(|(&page, _)| page).collect(), document.links.lock().iter().rev().map(|(&page, _)| page).collect())
 }
 
@@ -78,7 +79,7 @@ pub fn lines(text: &PageText) -> Vec<TextLine> {
 }
 
 /// A search like `Document::search` that stops at `limit` matches.
-pub fn search(document: &Arc<Document>, query: &str, start: u32, limit: usize) -> Arc<Search> {
+pub fn search(document: &Arc<Document>, query: &str, start: usize, limit: usize) -> Arc<Search> {
     Arc::new(Search(crate::search::Run::start(document.clone(), query, start, limit)))
 }
 
@@ -124,25 +125,21 @@ impl Worker {
     }
 
     /// Renders the tile into `out`; `Failed` for a tile past the limits, a buffer of another size
-    /// or a caught panic. On an error the buffer holds paper.
+    /// or a caught panic.
     pub fn render(&mut self, tile: &TileRequest, out: &mut [u8]) -> Result<(), CoreError> {
         let failed = |message| CoreError::Failed { message };
-        let result = match render::checked_len(tile) {
+        match render::checked_len(tile) {
             Some(len) if len == out.len() => {
                 self.0.guarded(|worker| render::render(worker, tile, out)).map_err(failed).flatten()
             }
             _ => Err(failed("a bad tile".into())),
-        };
-        if result.is_err() {
-            render::fill_paper(out, tile.flags);
         }
-        result
     }
 
     /// The page's text (None when `page` is out of range), or the message of a caught panic.
-    pub fn text(&mut self, page: u32) -> Result<Option<Arc<PageText>>, String> {
+    pub fn text(&mut self, page: usize) -> Result<Option<Arc<PageText>>, String> {
         let text = self.0.guarded(|worker| worker.text(page))?;
-        Ok(text.map(|inner| Arc::new(PageText { page, inner })))
+        Ok(text.map(|inner| Arc::new(PageText { inner })))
     }
 
     /// Drops the caches and render buffers; the next call rebuilds them from the current parse.

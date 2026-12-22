@@ -79,17 +79,17 @@ impl Worker {
 
     /// The page's text; its decoded content counts towards the document's `DECODED_BUDGET`.
     /// None when `page` is out of range.
-    pub fn text(&mut self, page: u32) -> Option<TextPage> {
+    pub fn text(&mut self, page: usize) -> Option<TextPage> {
         let (cell, _, _) = self.prepare(None);
         let (text, decoded) = cell.with_dependent(|pdf, caches| {
-            pdf.pages().get(page as usize).map(|p| (text::extract_page(p, &caches.text), render::decoded_len(p)))
+            pdf.pages().get(page).map(|p| (text::extract_page(p, &caches.text), render::decoded_len(p)))
         })?;
         self.note_decoded(page, decoded);
         Some(text)
     }
 
     /// The page's decoded content is now held by the parse this worker renders from.
-    pub fn note_decoded(&self, page: u32, bytes: usize) {
+    pub fn note_decoded(&self, page: usize, bytes: usize) {
         if let Some(cell) = &self.cell {
             self.doc.note_decoded(cell.borrow_owner(), page, bytes);
         }

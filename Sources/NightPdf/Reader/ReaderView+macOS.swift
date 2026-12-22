@@ -5,6 +5,7 @@
 
 #if os(macOS)
 import SwiftUI
+internal import NightPdfCore
 
 /// The reader on the Mac: the contents in a sidebar, search and the display
 /// settings in the toolbar, the page number under the window title, and
@@ -94,7 +95,7 @@ struct DocumentReader: View {
         if let destination = model.returnStack.last {
             ToolbarItem(placement: .navigation) {
                 ReturnButton(model: model, destination: destination)
-                    .help("Back to Page \(destination.pageIndex + 1) (⌘[)")
+                    .help("Back to Page \(destination.page + 1) (⌘[)")
             }
         }
 

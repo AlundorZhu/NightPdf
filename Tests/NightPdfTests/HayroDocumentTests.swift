@@ -4,13 +4,12 @@
 //
 
 import CoreGraphics
-import CoreText
 import Foundation
 import Testing
 @testable import NightPdf
+import NightPdfCore
 
-/// Opening, refusing, outline, links and the per-document worker state of
-/// the Rust-backed document.
+/// The core's document as Swift sees it.
 @Suite(.timeLimit(.minutes(1)))
 struct HayroDocumentTests {
     /// tracemonkey.pdf: fourteen upright US Letter pages, cropped to the media box.
@@ -19,7 +18,7 @@ struct HayroDocumentTests {
         #expect(document.pageCount == 14)
         #expect(document.pages.count == 14)
         for geometry in document.pages {
-            #expect(geometry.cropBox == CGRect(x: 0, y: 0, width: 612, height: 792))
+            #expect(geometry.crop == CGRect(x: 0, y: 0, width: 612, height: 792))
             #expect(geometry.size == CGSize(width: 612, height: 792))
             #expect(geometry.rotation == 0)
             // Top left of the crop box is the display origin.
@@ -28,61 +27,13 @@ struct HayroDocumentTests {
         }
     }
 
-    @Test func passwordProtectedFilesAreInvalid() throws {
-        let locked = try TestPDF.encrypted(user: "user", owner: "owner")
-        #expect(throws: HayroDocument.OpenError.invalid) { try HayroDocument(data: locked) }
-        #expect(!HayroDocument.isOpenable(locked))
-    }
-
-    /// A file being written (LaTeX, an editor saving) must not replace the one on screen.
-    @Test func truncatedFileIsNotOpenable() throws {
-        let data = try TestPDF.fetched("tracemonkey")
-        #expect(HayroDocument.isOpenable(data))
-        #expect(!HayroDocument.isOpenable(data.prefix(data.count / 2)))
-        #expect(!HayroDocument.isOpenable(data.prefix(1024)))
-    }
-
-    @Test func outlineHasIdsTitlesPagesAndParentsInReadingOrder() throws {
-        let document = try HayroDocument(data: TestPDF.outlined())
-        let entries = document.outline
-        #expect(entries.map(\.title) == ["1", "1.1", "1.2", "2", "2.1", "Untitled"])
-        #expect(entries.map(\.id) == [1, 2, 3, 4, 5, 6])
-        #expect(entries.map { $0.destination?.pageIndex } == [0, 0, 1, 2, 3, nil])
-        #expect(entries.map(\.parents) == [[], [1], [1], [], [4], []])
-        #expect(entries.map(\.hasChildren) == [true, false, false, true, false, false])
-        #expect(entries[2].destination == PageDestination(pageIndex: 1, left: 72, top: 700))
-        #expect(entries[0].destination == PageDestination(pageIndex: 0))
-        #expect(entries[5].destination == nil)
-    }
-
-    @Test func basicapiFirstPageLinks() throws {
-        let document = try HayroDocument(data: TestPDF.fetched("basicapi"))
-        let links = document.links(onPage: 0)
-        #expect(links.count == 4)
-        let goTos = links.compactMap { if case .goTo(let d) = $0.action { d } else { nil } }
-        let urls = links.compactMap { if case .url(let u) = $0.action { u } else { nil } }
-        #expect(goTos.count == 4)
-        #expect(urls.isEmpty)
-        #expect(goTos.first == PageDestination(pageIndex: 1, left: 0, top: 841.89))
-        let first = try #require(links.first)
-        #expect(abs(first.rect.minX - 45.35) < 0.1 && abs(first.rect.maxY - 724.84) < 0.1)
-        #expect(first.contains(CGPoint(x: first.rect.midX, y: first.rect.midY)))
-        #expect(!first.contains(CGPoint(x: first.rect.maxX + 3, y: first.rect.midY)))
-        #expect(first.contains(CGPoint(x: first.rect.maxX + 3, y: first.rect.midY), slop: 4))
-        #expect(document.links(onPage: 1).isEmpty)
-        #expect(document.links(onPage: 99).isEmpty)
-        #expect(document.links(onPage: 0) == links)
-    }
-
     /// A document opened right after another closed never gets the old one's
     /// workers (which would render the wrong file), and workers don't keep
     /// their document alive.
     @Test func documentsNeverShareWorkersAndDoNotLeak() async throws {
         weak var closed: HayroDocument?
-        var firstID: UInt64 = 0
         do {
             let first = try HayroDocument(data: TestPDF.fetched("tracemonkey"))
-            firstID = first.id
             closed = first
             _ = try await first.text(onPage: 1)
         }
@@ -91,11 +42,9 @@ struct HayroDocumentTests {
         #expect(closed == nil, "the core kept the document alive")
 
         let second = try HayroDocument(data: TestPDF.text("Second file"))
-        #expect(second.id != firstID)
         let text = try await second.text(onPage: 0)
-        #expect(text.string == "Second file")
-        #expect(second.renderTile(HayroDocument.Tile(pageIndex: 0, scale: 1, origin: .zero, width: 64, height: 64,
-                                                      night: false)) != nil)
+        #expect((text.string() as NSString) == "Second file")
+        #expect(second.image(of: Tile(page: 0, scale: 1, origin: .zero, width: 64, height: 64, night: false)) != nil)
     }
 }
 
@@ -156,25 +105,6 @@ enum TestPDF {
         let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >> /Contents {0} 0 R >>"
         return make(pages: texts.map { _ in page },
                      extras: texts.map { [stream("BT /F1 24 Tf 72 700 Td (\($0)) Tj ET")] })
-    }
-
-    /// One page drawn by CoreGraphics, encrypted with the given passwords.
-    static func encrypted(user: String?, owner: String) throws -> Data {
-        let data = NSMutableData()
-        let consumer = try #require(CGDataConsumer(data: data as CFMutableData))
-        var box = CGRect(x: 0, y: 0, width: 300, height: 200)
-        var info: [CFString: Any] = [kCGPDFContextOwnerPassword: owner]
-        if let user { info[kCGPDFContextUserPassword] = user }
-        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, info as CFDictionary))
-        context.beginPDFPage(nil)
-        let font = CTFontCreateWithName("Helvetica" as CFString, 24, nil)
-        let line = CTLineCreateWithAttributedString(
-            NSAttributedString(string: "Encrypted", attributes: [kCTFontAttributeName as NSAttributedString.Key: font]))
-        context.textPosition = CGPoint(x: 40, y: 100)
-        CTLineDraw(line, context)
-        context.endPDFPage()
-        context.closePDF()
-        return data as Data
     }
 
     /// Four blank pages; 1 (page 0, with 1.1 on 0 and 1.2 on 1 at (72, 700)),

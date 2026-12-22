@@ -1,11 +1,9 @@
 //! Find in document. Each page's text is read and scanned on the pool, on every thread at
-//! once. The search starts at the reader's page, goes on to the last
-//! page, then from the first page back round to it; matches arrive in that order, in batches
-//! about ten times a second. Line breaks read as spaces, so a phrase that wraps onto the next
-//! line is found.
+//! once, from the reader's page to the last, then from the first page back round to it. Line breaks
+//! read as spaces, so a phrase that wraps onto the next line is found.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,8 +14,9 @@ use parking_lot::Mutex;
 use rayon::Yield;
 use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
 
-use crate::api::{CoreError, Document, PageMatches, SearchUpdate, Snippet, TextRange, query};
+use crate::api::{CoreError, Document, SearchMatch, SearchUpdate, Snippet, TextRange, query};
 use crate::pool::{self, POOL};
+use crate::results::{Found, Growth, Results, ResultsListing, ResultsPage, ResultsWindow};
 
 /// Every match is kept, so that every one can be reached; this only bounds a search for a single
 /// letter in a huge document, at 16 bytes a match.
@@ -32,14 +31,14 @@ const BATCH_INTERVAL: Duration = Duration::from_millis(100);
 /// search as you type, then needs no text extraction), up to `TEXT_BUDGET`: a longer document's
 /// later pages are read again for each query.
 #[derive(Default)]
-pub struct Texts(Mutex<(HashMap<u32, Arc<[u16]>>, usize)>);
+pub struct Texts(Mutex<(HashMap<usize, Arc<[u16]>>, usize)>);
 
 impl Texts {
-    pub fn get(&self, page: u32) -> Option<Arc<[u16]>> {
+    pub fn get(&self, page: usize) -> Option<Arc<[u16]>> {
         self.0.lock().0.get(&page).cloned()
     }
 
-    pub fn insert(&self, page: u32, text: Arc<[u16]>) {
+    pub fn insert(&self, page: usize, text: Arc<[u16]>) {
         let mut texts = self.0.lock();
         let bytes = text.len() * 2;
         if texts.0.contains_key(&page) || texts.1 + bytes > TEXT_BUDGET {
@@ -94,10 +93,14 @@ fn is_diacritic(c: char) -> bool {
     !matches!(canonical_combining_class(c), 0 | 1 | 7 | 8 | 9) && !('\u{653}'..='\u{655}').contains(&c)
 }
 
-/// Folded, trimmed, and with each run of whitespace one space, as page text has it.
+/// Trimmed, and with each run of whitespace one space, as page text has it.
+pub fn collapsed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn fold_query(query: &str) -> Vec<char> {
     let mut folded = Vec::new();
-    for c in query.split_whitespace().collect::<Vec<_>>().join(" ").chars() {
+    for c in collapsed(query).chars() {
         fold(c, &mut |f| folded.push(f));
     }
     folded
@@ -108,13 +111,13 @@ pub fn find(text: &[u16], query: &[char], limit: usize) -> Vec<TextRange> {
     if query.is_empty() || limit == 0 {
         return Vec::new();
     }
-    let mut units: Vec<(u32, u32)> = Vec::new();
-    let mut folded: Vec<(char, u32)> = Vec::new();
-    let mut offset = 0u32;
+    let mut units: Vec<(usize, usize)> = Vec::new();
+    let mut folded: Vec<(char, usize)> = Vec::new();
+    let mut offset = 0;
     for c in char::decode_utf16(text.iter().copied()) {
         let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
-        let end = offset + c.len_utf16() as u32;
-        let unit = units.len() as u32;
+        let end = offset + c.len_utf16();
+        let unit = units.len();
         let before = folded.len();
         fold(c, &mut |f| folded.push((f, unit)));
         if folded.len() > before {
@@ -131,7 +134,7 @@ pub fn find(text: &[u16], query: &[char], limit: usize) -> Vec<TextRange> {
     while i + query.len() <= folded.len() && ranges.len() < limit {
         let end = i + query.len();
         if starts(i) && ends(end) && folded[i..end].iter().map(|f| f.0).eq(query.iter().copied()) {
-            ranges.push(TextRange { start: units[folded[i].1 as usize].0, end: units[folded[end - 1].1 as usize].1 });
+            ranges.push(TextRange { start: units[folded[i].1].0, end: units[folded[end - 1].1].1 });
             i = end;
         } else {
             i += 1;
@@ -145,7 +148,7 @@ pub fn find(text: &[u16], query: &[char], limit: usize) -> Vec<TextRange> {
 /// range, so the right occurrence is the bold one.
 pub fn snippet(text: &[u16], range: TextRange) -> Snippet {
     let (before, after) = (40, 60);
-    let (start, end, len) = (range.start as usize, range.end as usize, text.len());
+    let (start, end, len) = (range.start, range.end, text.len());
     if start > end || end > len {
         return Snippet { head: String::new(), matched: String::new(), tail: String::new() };
     }
@@ -191,10 +194,10 @@ pub fn snippet(text: &[u16], range: TextRange) -> Snippet {
 pub struct Run {
     document: Arc<Document>,
     query: Vec<char>,
-    start: u32,
+    start: usize,
     limit: usize,
     /// The step to search next; step `n` is page `(start + n) % page_count`.
-    next_step: AtomicU32,
+    next_step: AtomicUsize,
     stopped: AtomicBool,
     progress: Mutex<Progress>,
     updates: AsyncMutex<UnboundedReceiver<SearchUpdate>>,
@@ -202,20 +205,25 @@ pub struct Run {
 
 struct Progress {
     /// Pages finish out of order; held until the ones before are in.
-    done: HashMap<u32, Vec<TextRange>>,
+    done: HashMap<usize, Vec<TextRange>>,
     /// The step to hand out next.
-    next: u32,
+    next: usize,
+    /// The pages with matches so far, in the order searched, and the matches they have in all.
+    found: Vec<(usize, Vec<TextRange>)>,
     total: usize,
-    batch: Vec<PageMatches>,
-    last_batch: Instant,
+    is_over: bool,
+    /// The matches Swift has heard of, and since when.
+    sent: usize,
+    last_sent: Instant,
     updates: UnboundedSender<SearchUpdate>,
 }
 
 impl Progress {
-    /// Hands out the batch; with `done`, as the last one.
+    /// Says how many matches there are; with `done`, for the last time.
     fn send(&mut self, capped: bool, done: bool) {
-        let _ = self.updates.unbounded_send(SearchUpdate { pages: std::mem::take(&mut self.batch), capped, done });
-        self.last_batch = Instant::now();
+        let _ = self.updates.unbounded_send(SearchUpdate { count: self.total, capped, done });
+        (self.sent, self.last_sent) = (self.total, Instant::now());
+        self.is_over = done;
         if done {
             self.updates.close_channel();
         }
@@ -223,21 +231,23 @@ impl Progress {
 }
 
 impl Run {
-    pub fn start(document: Arc<Document>, query: &str, start: u32, limit: usize) -> Arc<Self> {
+    pub fn start(document: Arc<Document>, query: &str, start: usize, limit: usize) -> Arc<Self> {
         let (sender, receiver) = mpsc::unbounded();
         let run = Arc::new(Self {
             query: fold_query(query),
             start: start.min(document.page_count().saturating_sub(1)),
             document,
             limit,
-            next_step: AtomicU32::new(0),
+            next_step: AtomicUsize::new(0),
             stopped: AtomicBool::new(false),
             progress: Mutex::new(Progress {
                 done: HashMap::new(),
                 next: 0,
+                found: Vec::new(),
                 total: 0,
-                batch: Vec::new(),
-                last_batch: Instant::now(),
+                is_over: false,
+                sent: 0,
+                last_sent: Instant::now(),
                 updates: sender,
             }),
             updates: AsyncMutex::new(receiver),
@@ -253,6 +263,52 @@ impl Run {
 
     pub async fn next_update(&self) -> Result<SearchUpdate, CoreError> {
         self.updates.lock().await.next().await.ok_or(CoreError::Cancelled)
+    }
+
+    /// The match `index` steps into the search.
+    pub fn match_at(&self, index: usize) -> Option<SearchMatch> {
+        let mut first = 0;
+        for (page, ranges) in &self.progress.lock().found {
+            if let Some(&range) = ranges.get(index - first) {
+                return Some(SearchMatch { id: index, page: *page, range });
+            }
+            first += ranges.len();
+        }
+        None
+    }
+
+    pub fn ranges(&self, page: usize) -> Vec<TextRange> {
+        let progress = self.progress.lock();
+        progress.found.iter().find(|found| found.0 == page).map_or_else(Vec::new, |found| found.1.clone())
+    }
+
+    pub fn listing(
+        &self,
+        window: Option<ResultsWindow>,
+        current: usize,
+        growth: Option<Growth>,
+    ) -> Option<ResultsListing> {
+        let progress = self.progress.lock();
+        let mut first = 0;
+        let mut pages: Vec<Found> = Vec::with_capacity(progress.found.len());
+        for (page, ranges) in &progress.found {
+            pages.push(Found { page: *page, first, count: ranges.len() });
+            first += ranges.len();
+        }
+        // Searched from the reader's page to the end, then from the start.
+        let wrap = pages.partition_point(|found| found.page >= self.start);
+        pages.rotate_left(wrap);
+        let results = Results { pages, start: self.start, is_finding: !progress.is_over };
+        let (window, segment, range) = results.listed(window, current, growth)?;
+        let (has_earlier, has_later) = (range.start > segment.start, window.last.is_some() && range.end < segment.end);
+        let count = results.pages.len();
+        let pages = range.map(|at| {
+            let Found { page, first, .. } = results.pages[at];
+            let ranges = &progress.found[(at + wrap) % count].1;
+            let matches = ranges.iter().zip(first..).map(|(&range, id)| SearchMatch { id, page, range });
+            ResultsPage { page, matches: matches.collect() }
+        });
+        Some(ResultsListing { window, pages: pages.collect(), has_earlier, has_later })
     }
 
     pub fn cancel(&self) {
@@ -277,12 +333,12 @@ impl Run {
         }
     }
 
-    fn page(&self, step: u32) -> u32 {
+    fn page(&self, step: usize) -> usize {
         (self.start + step) % self.document.page_count()
     }
 
     /// The page's matches, one more than `limit` at most, to tell a full set from a cut-off one.
-    fn search_page(&self, page: u32) -> Vec<TextRange> {
+    fn search_page(&self, page: usize) -> Vec<TextRange> {
         let texts = &self.document.search_texts;
         let text = texts.get(page).or_else(|| {
             let extracted = pool::with_worker(&self.document, |worker| worker.text(page)).ok()??;
@@ -293,7 +349,7 @@ impl Run {
         text.map_or_else(Vec::new, |text| find(&text, &self.query, self.limit.saturating_add(1)))
     }
 
-    fn report(&self, step: u32, found: Vec<TextRange>) {
+    fn report(&self, step: usize, found: Vec<TextRange>) {
         let mut progress = self.progress.lock();
         if self.stopped.load(Ordering::Acquire) {
             return;
@@ -307,7 +363,8 @@ impl Run {
             ranges.shrink_to_fit();
             progress.total += ranges.len();
             if !ranges.is_empty() {
-                progress.batch.push(PageMatches { page: self.page(next), ranges });
+                let page = self.page(next);
+                progress.found.push((page, ranges));
             }
             next += 1;
             if capped || next == self.document.page_count() {
@@ -316,7 +373,7 @@ impl Run {
             }
         }
         progress.next = next;
-        if !progress.batch.is_empty() && progress.last_batch.elapsed() > BATCH_INTERVAL {
+        if progress.total > progress.sent && progress.last_sent.elapsed() > BATCH_INTERVAL {
             progress.send(false, false);
         }
     }

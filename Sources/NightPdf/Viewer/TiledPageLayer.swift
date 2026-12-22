@@ -5,6 +5,7 @@
 
 import os
 import QuartzCore
+internal import NightPdfCore
 
 /// One page's content, drawn in tiles by hayro as Core Animation asks for
 /// them, at the level of detail the zoom needs.
@@ -246,8 +247,8 @@ final class TiledPageLayer: CATiledLayer {
         let asked = CGRect(x: clip.minX, y: top, width: clip.width, height: clip.height)
         let pixels = CGRect(x: clip.minX * scale, y: top * scaleY,
                             width: clip.width * scale, height: clip.height * scaleY).integral
-        let tile = HayroDocument.Tile(pageIndex: pageIndex, scale: scale, origin: pixels.origin,
-                                      width: Int(pixels.width), height: Int(pixels.height), night: night)
+        let tile = NightPdfCore.Tile(page: pageIndex, scale: scale, origin: pixels.origin,
+                                     width: Int(pixels.width), height: Int(pixels.height), night: night)
         // Core Animation keeps the tile whether or not hayro fills it.
         let key = Tile(pixels: pixels, scale: scale)
         drawing.withLock {
@@ -279,7 +280,7 @@ final class TiledPageLayer: CATiledLayer {
         // Core Animation's tile bitmaps are premultiplied BGRA in sRGB, as
         // the tiles are: hayro renders into the bitmap itself.
         if let data = context.data, context.bitsPerPixel == 32, context.bitsPerComponent == 8,
-           context.bitmapInfo.rawValue == CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue,
+           context.bitmapInfo.rawValue == HayroDocument.bitmapInfo,
            context.colorSpace?.name == CGColorSpace.sRGB, context.ctm.b == 0, context.ctm.c == 0 {
             // The tile in the bitmap's pixels (y up, rows stored top first),
             // cut to the bitmap and its clip.
@@ -294,14 +295,13 @@ final class TiledPageLayer: CATiledLayer {
                     .intersection(CGRect(x: 0, y: 0, width: context.width, height: context.height))
                     .intersection(context.boundingBoxOfClipPath.applying(context.ctm).integral)
                 guard !shown.isNull, !shown.isEmpty else { return }
-                let part = HayroDocument.Tile(pageIndex: pageIndex, scale: scale,
-                                              origin: CGPoint(x: pixels.minX + shown.minX - device.minX,
-                                                              y: pixels.minY + device.maxY - shown.maxY),
-                                              width: Int(shown.width), height: Int(shown.height), night: night)
+                var part = tile
+                part.origin = CGPoint(x: pixels.minX + shown.minX - device.minX, y: pixels.minY + device.maxY - shown.maxY)
+                part.width = Int(shown.width)
+                part.height = Int(shown.height)
                 let row = context.height - Int(shown.maxY)
-                let target = HayroDocument.TileTarget(data: data + row * context.bytesPerRow + Int(shown.minX) * 4,
-                                                      bytesPerRow: context.bytesPerRow)
-                if document.renderTile(part, into: target) {
+                if document.render(part, into: data + row * context.bytesPerRow + Int(shown.minX) * 4,
+                                   bytesPerRow: context.bytesPerRow) {
                     drawing.withLock {
                         $0.inPlace += 1
                         $0.rendered[key] = (asked, scale)
@@ -313,7 +313,7 @@ final class TiledPageLayer: CATiledLayer {
                 return
             }
         }
-        guard let image = document.renderTile(tile) else {
+        guard let image = document.image(of: tile) else {
             drawing.withLock { $0.rendered[key] = nil }
             return
         }

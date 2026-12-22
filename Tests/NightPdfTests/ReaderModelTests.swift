@@ -6,6 +6,7 @@
 import Foundation
 import Testing
 @testable import NightPdf
+import NightPdfCore
 
 /// The reader's state around the document view: history, restoring and
 /// saving the position, the current section. Every test reads and
@@ -22,14 +23,14 @@ struct ReaderModelTests {
     @Test func historyKeepsCrossPageJumpsOnly() async throws {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model()
-            let top = PageDestination(pageIndex: 0, left: 72, top: 700)
-            model.didJump(from: top, to: PageDestination(pageIndex: 0, left: 72, top: 300))
+            let top = Destination(page: 0, left: 72, top: 700)
+            model.didJump(from: top, to: Destination(page: 0, left: 72, top: 300))
             #expect(model.returnStack.isEmpty, "a jump within the page leaves no way back")
 
             #if os(iOS)
             model.hidesBars = true
             #endif
-            model.didJump(from: top, to: PageDestination(pageIndex: 4))
+            model.didJump(from: top, to: Destination(page: 4))
             #expect(model.returnStack == [top])
             #if os(iOS)
             #expect(!model.hidesBars, "the bars show, with the way back")
@@ -46,8 +47,8 @@ struct ReaderModelTests {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model()
             for index in 0..<60 {
-                model.didJump(from: PageDestination(pageIndex: index % 14, top: CGFloat(index)),
-                              to: PageDestination(pageIndex: (index + 1) % 14))
+                model.didJump(from: Destination(page: index % 14, top: CGFloat(index)),
+                              to: Destination(page: (index + 1) % 14))
             }
             #expect(model.returnStack.count == ReaderModel.returnStackLimit)
             #expect(model.returnStack.first?.top == 10, "the oldest are dropped")
@@ -177,7 +178,7 @@ struct ReaderModelTests {
             #expect(!search.isFinding)
             #expect(ReadingPositions.position(for: Self.fileURL.path(percentEncoded: false))?.pageIndex == 3)
             try await Task.sleep(for: .milliseconds(500))
-            #expect(search.count == 0 && search.highlights.isEmpty)
+            #expect(search.count == 0 && search.highlights.search == nil)
 
             // A closed reader keeps no document and searches no more.
             #expect(model.document == nil)
@@ -212,11 +213,11 @@ struct ReaderModelTests {
             #expect(first.chosenZoom == nil, "the pages fit the window")
             first.zoomIn()
             first.zoomIn()
-            firstView.go(to: PageDestination(pageIndex: 4, left: 72, top: 500), addsToHistory: false)
+            firstView.go(to: Destination(page: 4, left: 72, top: 500), addsToHistory: false)
             let zoom = try #require(first.chosenZoom)
             #expect(abs(zoom - firstView.zoom) < 1e-6 && zoom > 1.5 * fit)
             let spot = try #require(firstView.readingDestination)
-            #expect(spot.pageIndex == 4)
+            #expect(spot.page == 4)
 
             // Nothing saved yet but the 1 s debounce: the reload saves first.
             let second = first.reopened(with: try HayroDocument(data: data), fileURL: Self.fileURL)
@@ -226,7 +227,7 @@ struct ReaderModelTests {
             #expect(abs(secondView.zoom - zoom) < 1e-6 && !secondView.autoScales)
             #expect(second.chosenZoom.map { abs($0 - zoom) < 1e-6 } == true)
             let shown = try #require(secondView.readingDestination)
-            #expect(shown.pageIndex == 4 && abs((shown.top ?? 0) - (spot.top ?? 0)) < 1, "\(shown) vs \(spot)")
+            #expect(shown.page == 4 && abs((shown.top ?? 0) - (spot.top ?? 0)) < 1, "\(shown) vs \(spot)")
 
             second.zoomToFit()
             #expect(second.chosenZoom == nil)
@@ -234,7 +235,7 @@ struct ReaderModelTests {
             let thirdHarness = try Harness(data) { third.attach($0, layout: .continuous) }
             let thirdFit = try thirdHarness.fit()
             #expect(thirdHarness.view.autoScales && abs(thirdHarness.view.zoom - thirdFit) < 1e-6)
-            #expect(thirdHarness.view.readingDestination?.pageIndex == 4)
+            #expect(thirdHarness.view.readingDestination?.page == 4)
             third.close()
         }
     }

@@ -9,6 +9,7 @@ import Metal
 import QuartzCore
 import Testing
 @testable import NightPdf
+import NightPdfCore
 
 /// The Mac document view's memory over a long document: scrolling end to end,
 /// zooming to the maximum and back, paging through the horizontal layout,
@@ -110,7 +111,7 @@ struct MacMemoryTests {
                 let layers = view.livePageLayers.values
                 let tiles = Footprint.megabytes(layers.reduce(0) { $0 + $1.tileBytes })
                 let refreshing = layers.filter(\.isRefreshingTiles).count
-                let usable = view.platformViewport()?.isUsable ?? false
+                let usable = view.platformViewport() != nil
                 let message = "over \(Footprint.megabytes(limit)) MB: \(layers.count) page layers holding \(tiles) MB "
                     + "of tiles, \(refreshing) refreshing, viewport usable \(usable)"
                 Issue.record(Comment(rawValue: message))
@@ -204,7 +205,7 @@ struct MacMemoryTests {
     static func settledBase(_ window: Window, layout: PageLayout = .continuous) async throws -> Int {
         try await warmUp(window, layout: layout)
         try? await Task.sleep(for: .seconds(1))
-        HayroDocument.trimAllWorkers()
+        trimAllWorkers()
         try? await Task.sleep(for: .seconds(0.3))
         return Footprint.relieved
     }
@@ -212,7 +213,7 @@ struct MacMemoryTests {
     private static func warmUp(_ window: Window, layout: PageLayout) async throws {
         let screen = try Screen(document, size: window.size, layout: layout)
         await screen.frames(1)
-        MemoryPressure.shared.handleMemoryPressure()
+        screen.view.releaseMemory()
         await screen.frames(1)
         screen.close()
     }
@@ -238,7 +239,7 @@ struct MacMemoryTests {
         try await body(screen!, reading)
 
         // A memory warning gives back everything but the screen.
-        MemoryPressure.shared.handleMemoryPressure()
+        screen?.view.releaseMemory()
         await screen?.frames(1)
         let warned = reading("after memory warning")
         // TEST_RUNNER_NIGHTPDF_MEMHOLD=<seconds> keeps the document open here,
@@ -258,7 +259,7 @@ struct MacMemoryTests {
         screen?.close()
         screen = nil
         try? await Task.sleep(for: .seconds(0.5))
-        HayroDocument.trimAllWorkers()
+        trimAllWorkers()
         try? await Task.sleep(for: .seconds(0.5))
         malloc_zone_pressure_relief(nil, 0)
         let closed = reading("closed")
@@ -388,7 +389,7 @@ struct MacMemoryTests {
             await screen.frames(0.3)
             screen.close()
             try? await Task.sleep(for: .seconds(0.3))
-            HayroDocument.trimAllWorkers()
+            trimAllWorkers()
             try? await Task.sleep(for: .seconds(0.3))
             after.append(Footprint.current - base)
             log.note("closed \(round)", now: after.last!, peak: after.last!)

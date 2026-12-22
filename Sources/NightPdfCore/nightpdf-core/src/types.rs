@@ -36,7 +36,7 @@ pub struct QuadF {
 /// `RENDER_*` flags.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TileRequest {
-    pub page: u32,
+    pub page: usize,
     pub flags: u32,
     pub scale: f64,
     pub origin_x: f64,

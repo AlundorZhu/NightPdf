@@ -4,6 +4,7 @@
 //
 
 import QuartzCore
+internal import NightPdfCore
 #if os(macOS)
 import AppKit
 #else
@@ -239,18 +240,7 @@ final class PageLayer: CALayer {
         withoutAnimation { selection.path = path(quads, outset: 0, radius: 0) }
     }
 
-    /// A user-space point on this page, in the layer's (display) space.
-    func displayPoint(_ user: CGPoint) -> CGPoint {
-        guard let geometry else { return user }
-        return user.applying(geometry.toDisplay)
-    }
-
     // MARK: - Private
-
-    private var geometry: PageGeometry? {
-        guard let document, document.pages.indices.contains(pageIndex) else { return nil }
-        return document.pages[pageIndex]
-    }
 
     private func applyPaper() {
         backgroundColor = isNight ? Self.nightPaper : Self.lightPaper
@@ -312,23 +302,16 @@ final class PageLayer: CALayer {
     /// Rounded rectangles around quads that are upright on screen (text in
     /// any page rotation); a quad turned some other way becomes a polygon.
     private func path(_ quads: [Quad], outset: CGFloat, radius: CGFloat) -> CGPath? {
-        guard !quads.isEmpty, let geometry else { return nil }
+        guard !quads.isEmpty, let page = document?.pages[pageIndex] else { return nil }
         let path = CGMutablePath()
         for quad in quads {
-            let corners = [quad.p0, quad.p1, quad.p2, quad.p3].map { $0.applying(geometry.toDisplay) }
-            guard corners.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { continue }
-            let xs = corners.map(\.x), ys = corners.map(\.y)
-            let box = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-            let upright = corners.allSatisfy { corner in
-                (abs(corner.x - box.minX) < 0.01 || abs(corner.x - box.maxX) < 0.01)
-                    && (abs(corner.y - box.minY) < 0.01 || abs(corner.y - box.maxY) < 0.01)
-            }
-            if upright {
-                let rect = box.insetBy(dx: -outset, dy: -outset)
+            let shown = page.shown(quad: quad)
+            if shown.isUpright() {
+                let rect = shown.bounds().insetBy(dx: -outset, dy: -outset)
                 let r = min(radius, rect.width / 2, rect.height / 2)
                 path.addRoundedRect(in: rect, cornerWidth: r, cornerHeight: r)
             } else {
-                path.addLines(between: corners)
+                path.addLines(between: [shown.p0, shown.p1, shown.p2, shown.p3])
                 path.closeSubpath()
             }
         }

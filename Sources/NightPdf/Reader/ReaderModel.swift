@@ -5,6 +5,7 @@
 
 import os
 import SwiftUI
+internal import NightPdfCore
 
 @MainActor @Observable
 final class ReaderModel {
@@ -29,7 +30,7 @@ final class ReaderModel {
     @ObservationIgnored private var positionSave: Task<Void, Never>?
     private(set) var currentPageIndex = 0
     /// Where jumps left from, most recent last.
-    private(set) var returnStack: [PageDestination] = []
+    private(set) var returnStack: [Destination] = []
     /// The contents entry marked in the sidebar: the one last chosen there,
     /// until the reader moves on to another section.
     private(set) var currentEntry: OutlineEntry?
@@ -66,8 +67,8 @@ final class ReaderModel {
         self.document = document
         search = document.map { DocumentSearch(document: $0) }
         guard document != nil else { return }
-        search?.reveal = { [weak self] result in
-            self?.view?.reveal(page: result.pageIndex, range: result.range)
+        search?.reveal = { [weak self] match in
+            self?.view?.reveal(page: match.page, range: match.range)
         }
         search?.startPage = { [weak self] in self?.currentPageIndex ?? 0 }
         if let position = ReadingPositions.position(for: positionKey) {
@@ -105,7 +106,8 @@ final class ReaderModel {
         restoreZoom = nil
         guard currentPageIndex > 0 || point != nil || zoom != nil else { return }
         isRestoring = true
-        let destination = PageDestination(pageIndex: currentPageIndex, left: point?.x, top: point?.y)
+        let destination = Destination(page: currentPageIndex, left: point.map { Double($0.x) },
+                                      top: point.map { Double($0.y) })
         view.restore(to: destination, zoom: zoom) { [weak self] in self?.restoreDidFinish() }
     }
 
@@ -143,14 +145,7 @@ final class ReaderModel {
         let isOffCentre = view?.isOffCentre ?? false
         if isOffCentre != self.isOffCentre { self.isOffCentre = isOffCentre }
         #endif
-        let viewport = view?.platformViewport()
-        let entry = outline.prefix { entry in
-            guard let destination = entry.destination else { return true }
-            guard let viewport, let origin = viewport.origin(for: destination) else {
-                return destination.pageIndex <= currentPageIndex
-            }
-            return viewport.layout.column(origin).y <= viewport.column.origin.y + 1
-        }.last { $0.destination != nil }
+        let entry = document?.core.currentEntry(viewport: view?.platformViewport(), current: currentPageIndex)
         guard entry != entryOnReadingLine else { return }
         entryOnReadingLine = entry
         currentEntry = entry
@@ -173,7 +168,7 @@ final class ReaderModel {
         var position = ReadingPositions.Position(pageIndex: currentPageIndex, point: nil)
         if let destination = view?.readingDestination {
             let point = destination.left.flatMap { x in destination.top.map { CGPoint(x: x, y: $0) } }
-            position = .init(pageIndex: destination.pageIndex, point: point)
+            position = .init(pageIndex: destination.page, point: point)
         }
         ReadingPositions.save(position, for: positionKey)
     }
@@ -209,8 +204,8 @@ final class ReaderModel {
 
     /// The view is about to make a jump that belongs in the history: keep
     /// where it leaves from, if it leaves the page.
-    func didJump(from: PageDestination, to: PageDestination) {
-        guard from.pageIndex != to.pageIndex else { return }
+    func didJump(from: Destination, to: Destination) {
+        guard from.page != to.page else { return }
         returnStack.append(from)
         if returnStack.count > Self.returnStackLimit { returnStack.removeFirst() }
         #if os(iOS)

@@ -8,6 +8,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import NightPdf
+import NightPdfCore
 
 /// This process's physical footprint: the number the system's memory
 /// limits, Activity Monitor and Xcode's gauge use (not the resident size).
@@ -88,10 +89,9 @@ final class FootprintPeak: @unchecked Sendable {
 ///   screenful more than they show before their tiles are replaced, and the
 ///   pages just off screen one screenful (`DocumentView.limitTiles`).
 /// - hayro: per thread of the core its glyph cache (`GLYPH_BUDGET`, 4 MB), its
-///   render buffers (≤ 4 MB measured) and a tile in flight (4 MB); the
-///   decoded page content (`DECODED_BUDGET`, 8 MB), the search texts
-///   (`TEXT_BUDGET`, 8 MB) and the idle tile buffers
-///   (`TileBuffers.limit` × 4 MB). Measured: 108–117 MB given back by a
+///   render buffers (≤ 4 MB measured) and its tile's pixels (4 MB); the
+///   decoded page content (`DECODED_BUDGET`, 8 MB) and the search texts
+///   (`TEXT_BUDGET`, 8 MB). Measured: 108–117 MB given back by a
 ///   memory warning after zooming in a 1440 × 900 window. At the fit the
 ///   glyph caches hold one scale's glyphs (`hayroAtFit`: a memory warning
 ///   after scrolling gives back nothing measurable).
@@ -104,15 +104,15 @@ struct MemoryBudget {
 
     init(width: CGFloat, height: CGFloat) {
         screen = Int(width * height) * 4
-        tiles = (Int((width / 1024).rounded(.up)) + 1) * (Int((height / 1024).rounded(.up)) + 1) * TileBuffers.size
+        tiles = (Int((width / 1024).rounded(.up)) + 1) * (Int((height / 1024).rounded(.up)) + 1) * (4 << 20)
     }
 
     static var hayro: Int {
-        HayroDocument.workerCount * (12 << 20) + (8 << 20) + (8 << 20) + TileBuffers.limit * TileBuffers.size
+        workerCount() * (12 << 20) + (8 << 20) + (8 << 20)
     }
 
     static var hayroAtFit: Int {
-        HayroDocument.workerCount * (4 << 20) + (8 << 20) + (8 << 20) + TileBuffers.limit * TileBuffers.size
+        workerCount() * (8 << 20) + (8 << 20) + (8 << 20)
     }
 
     static let view = 12 << 20
@@ -185,7 +185,7 @@ extension TestPDF {
         let bold = "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>"
         let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 \(font) /F2 \(bold) >> >> /Contents {0} 0 R >>"
         let words = ["night", "reader", "page", "memory", "tile", "glyph", "budget", "scroll", "zoom", "layer",
-                     "render", "document", "search", "thumbnail", "selection", "window"]
+                     "render", "document", "search", "contents", "selection", "window"]
         let contents = (0..<count).map { index in
             var content = "BT /F2 20 Tf 72 740 Td (Chapter \(index / 20 + 1), page \(index + 1)) Tj ET\n"
             content += "0.2 G 1 w 66 80 480 640 re S\n"

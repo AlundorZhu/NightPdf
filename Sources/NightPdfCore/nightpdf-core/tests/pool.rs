@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use api_support::*;
-use nightpdf_core::api::{CancelToken, CoreError, Tile, render_tile, trim_all_workers, worker_count};
+use nightpdf_core::api::{CancelToken, CoreError, Tile, trim_all_workers, worker_count};
 use nightpdf_core::testing;
 
 #[test]
 fn one_thread_per_core() {
-    assert_eq!(worker_count() as usize, std::thread::available_parallelism().unwrap().get());
+    assert_eq!(worker_count(), std::thread::available_parallelism().unwrap().get());
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn a_cancelled_call_answers_at_once() {
 fn closing_a_document_drops_its_workers_on_every_thread() {
     let (doc, released) = open_tracked(fetched("tracemonkey"));
     let doc = doc.unwrap();
-    assert_eq!(testing::make_workers(&doc), worker_count() as usize);
+    assert_eq!(testing::make_workers(&doc), worker_count());
     assert!(!released.load(Ordering::SeqCst));
     drop(doc);
     assert!(within(Duration::from_secs(5), || released.load(Ordering::SeqCst)).is_some());
@@ -53,20 +53,6 @@ fn trim_reaches_every_thread() {
     assert!(testing::glyph_cache_bytes(&doc).iter().any(|&b| b > 0));
     doc.trim();
     assert_eq!(testing::glyph_cache_bytes(&doc), vec![0; threads]);
-}
-
-#[test]
-fn a_tile_into_a_buffer_kept_by_the_caller() {
-    // The caller's buffer is written in place: a pooled buffer can be handed in and reused.
-    let doc = open(fetched("tracemonkey")).unwrap();
-    let mut buffer = vec![0u8; 64 * 64 * 4];
-    let address = buffer.as_ptr();
-    let t = Tile { night: true, ..tile(0, 1.0, 0.0, 0.0, 64, 64) };
-    render_tile(doc.clone(), t, &mut buffer).unwrap();
-    assert_eq!(buffer.as_ptr(), address);
-    assert_eq!(&buffer[..4], &[25, 25, 25, 255]);
-    render_tile(doc.clone(), tile(0, 1.0, 0.0, 0.0, 64, 64), &mut buffer).unwrap();
-    assert_eq!(&buffer[..4], &[255, 255, 255, 255]);
 }
 
 #[test]
@@ -123,7 +109,7 @@ fn renders_and_texts_from_many_threads_survive_trims() {
                     for k in 0..pages {
                         let p = (k + i) % pages;
                         let night = (p + i) % 2 == 0;
-                        let (day_pixels, night_pixels, text) = &reference[p as usize];
+                        let (day_pixels, night_pixels, text) = &reference[p];
                         let pixels = render(&doc, piece(p, night)).unwrap();
                         assert!(&pixels == if night { night_pixels } else { day_pixels }, "caller {i}: page {p} differs");
                         assert_eq!(&doc.text_blocking(p).unwrap().string(), text, "caller {i}: page {p} text");
@@ -144,7 +130,7 @@ fn renders_and_texts_from_many_threads_survive_trims() {
 fn a_page_text_is_read_from_many_threads_at_once() {
     let text = open(fetched("tracemonkey")).unwrap().text_blocking(1).unwrap();
     let expected = text.string();
-    let len = expected.encode_utf16().count() as u32;
+    let len = expected.encode_utf16().count();
     let readers: Vec<_> = (0..8)
         .map(|_| {
             let text = text.clone();
@@ -153,7 +139,7 @@ fn a_page_text_is_read_from_many_threads_at_once() {
                 for o in (0..len).step_by(7) {
                     let word = text.word(o);
                     assert!(word.start <= o.min(len - 1) && word.end > word.start);
-                    let _ = text.quads(word.start, word.end);
+                    let _ = text.quads(word);
                     let _ = text.line(o);
                     words += 1;
                 }

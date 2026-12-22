@@ -5,6 +5,7 @@
 
 #if os(iOS)
 import UIKit
+internal import NightPdfCore
 import UIKit.UIGestureRecognizerSubclass
 
 /// The iOS document view's stored state (extensions can't add stored
@@ -29,7 +30,7 @@ final class IOSState {
     var lastSafeInsets: UIEdgeInsets = .zero
     /// The reading destination after the last scroll or layout, read before
     /// the next size change moves anything.
-    var settledDestination: PageDestination?
+    var settledDestination: Destination?
     /// Where the scroll the last arrow key started ends; nil once it has.
     var keyScrollTarget: CGPoint?
     let accessibility = PageAccessibility()
@@ -105,7 +106,7 @@ extension DocumentView {
         return makeViewport(zoom: zoom,
                             origin: CGPoint(x: scrollView.contentOffset.x / zoom, y: scrollView.contentOffset.y / zoom),
                             size: scrollView.bounds.size,
-                            insets: (insets.top, insets.left, insets.bottom, insets.right))
+                            insets: Insets(top: insets.top, left: insets.left, bottom: insets.bottom, right: insets.right))
     }
 
     /// Scrolls so `origin` (a document point of `layout`) is at the top-left.
@@ -126,7 +127,7 @@ extension DocumentView {
     /// Sets the zoom, keeping `viewPoint` (or the middle of the unobscured
     /// area) in place. Doesn't decide `autoScales`: the shared code does.
     func platformSetZoom(_ zoom: CGFloat, centeredAt viewPoint: CGPoint?, animated: Bool) {
-        guard let viewport = platformViewport(), viewport.isUsable, zoom.isFinite, zoom > 0 else { return }
+        guard let viewport = platformViewport(), zoom.isFinite, zoom > 0 else { return }
         let scrollView = ios.scrollView
         ios.keyScrollTarget = nil
         let insets = scrollView.obscured
@@ -145,13 +146,13 @@ extension DocumentView {
             noteScrolled()
             return
         }
-        let before = viewport.visible
+        let before = viewport.visible()
         ios.zoomAnimations += 1
         ios.selectionView?.isHidden = true
         UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
             self.withoutScrollCallbacks(apply)
             // Pages for the whole way, not just the end: none goes blank mid-zoom.
-            if let after = self.platformViewport()?.visible {
+            if let after = self.platformViewport()?.visible() {
                 self.arrangePages(visible: before.union(after))
             }
         } completion: { _ in
@@ -236,9 +237,7 @@ extension DocumentView {
 
     /// Whether the pages were dragged clearly away from the middle.
     var isOffCentre: Bool {
-        guard !isCentreLocked, let viewport = platformViewport(), viewport.isUsable else { return false }
-        let centred = layout.column(viewport.clamped(viewport.origin, centred: true)).x
-        return abs(centred - viewport.column.origin.x) * viewport.zoom > 24
+        !isCentreLocked && platformViewport()?.isOffCentre() == true
     }
 
     override func safeAreaInsetsDidChange() {
@@ -250,13 +249,11 @@ extension DocumentView {
         let scrollView = ios.scrollView
         withoutScrollCallbacks {
             if scrollView.frame != bounds { scrollView.frame = bounds }
-            scrollView.isHorizontal = layout.mode == .horizontal
+            scrollView.isHorizontal = layoutMode == .horizontal
             scrollView.obscured = UIEdgeInsets(top: safe.top, left: safe.left,
                                                bottom: safe.bottom + bottomObscuredHeight, right: safe.right)
-            scrollView.setDocumentSize(layout.size)
-            if let fit = platformViewport()?.fit {
-                scrollView.setZoomLimits(Self.zoomRange(fit: fit))
-            }
+            scrollView.setDocumentSize(layoutSize)
+            if let limits = platformViewport()?.zoomLimits() { scrollView.setZoomLimits(limits) }
             scrollView.updateInsets()
         }
         // Past the end once the room at the bottom is gone: settle back
@@ -464,12 +461,10 @@ extension DocumentView {
     @objc private func scrollLeft() { scrollByKey(dx: -Self.keyboardLineStep, dy: 0) }
     @objc private func scrollRight() { scrollByKey(dx: Self.keyboardLineStep, dy: 0) }
     @objc private func scrollToStart() {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
-        scrollByKey(to: CGPoint(x: viewport.start.x * viewport.zoom, y: viewport.start.y * viewport.zoom))
+        if let viewport = platformViewport() { scrollByKey(to: viewport.start().applying(.init(scaleX: viewport.zoom, y: viewport.zoom))) }
     }
     @objc private func scrollToEnd() {
-        guard let viewport = platformViewport(), viewport.isUsable else { return }
-        scrollByKey(to: CGPoint(x: viewport.end.x * viewport.zoom, y: viewport.end.y * viewport.zoom))
+        if let viewport = platformViewport() { scrollByKey(to: viewport.end().applying(.init(scaleX: viewport.zoom, y: viewport.zoom))) }
     }
 
     /// Scrolls by a key, on from where the scroll an earlier key started is
@@ -479,9 +474,7 @@ extension DocumentView {
         let scrollView = ios.scrollView
         let base = ios.keyScrollTarget ?? scrollView.contentOffset
         var step = CGPoint(x: dx, y: dy)
-        if layoutMode == .horizontal, dx == 0, let viewport = platformViewport(), viewport.isUsable,
-           viewport.layout.size.height * viewport.zoom
-               <= viewport.size.height - viewport.insets.top - viewport.insets.bottom + 0.5 {
+        if layoutMode == .horizontal, dx == 0, platformViewport()?.fitsAcross() == true {
             step = CGPoint(x: dy, y: 0)
         }
         scrollByKey(to: CGPoint(x: base.x + step.x, y: base.y + step.y))
@@ -622,9 +615,9 @@ class ZoomingScrollView: UIScrollView {
 
     /// The pinch range; widened to the current zoom until the next change
     /// brings it in, so setting the limits never jumps.
-    func setZoomLimits(_ range: ClosedRange<CGFloat>) {
-        minimumZoomScale = min(range.lowerBound, zoomScale)
-        maximumZoomScale = max(range.upperBound, zoomScale)
+    func setZoomLimits(_ limits: ZoomLimits) {
+        minimumZoomScale = min(limits.lowest, zoomScale)
+        maximumZoomScale = max(limits.highest, zoomScale)
     }
 
     func setZoom(_ zoom: CGFloat) {
@@ -643,7 +636,7 @@ class ZoomingScrollView: UIScrollView {
         let area = isHorizontal ? bounds.height - obscured.top - obscured.bottom
                                 : bounds.width - obscured.left - obscured.right
         let across = isHorizontal ? content.height : content.width
-        let room = centresAcross ? max(area - across, 0) / 2 : area - min(Viewport.dragStrip, across, area)
+        let room = centresAcross ? max(area - across, 0) / 2 : area - min(dragStrip(), across, area)
         let dx = isHorizontal ? 0 : room
         let dy = isHorizontal ? room : 0
         let inset = UIEdgeInsets(top: obscured.top + dy, left: obscured.left + dx,

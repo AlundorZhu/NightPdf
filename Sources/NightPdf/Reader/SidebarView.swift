@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+internal import NightPdfCore
 
 /// The document's contents, with the section the reader is in marked: beside
 /// the page on iPad and the Mac, over all of it on iPhone.
