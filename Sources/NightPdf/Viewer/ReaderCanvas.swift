@@ -54,6 +54,7 @@ struct ReaderCanvas {
         if let navigation = Self.navigationController(of: view), navigation.isNavigationBarHidden != hidesBars {
             navigation.setNavigationBarHidden(hidesBars, animated: true)
         }
+        Self.navigationController(of: view)?.additionalSafeAreaInsets.left = leadingObscuredWidth
         Self.navigationController(of: view)?.topViewController?.navigationItem.renameDelegate = nil
         Self.navigationController(of: view)?.topViewController?.navigationItem.backAction = nil
         Self.navigationController(of: view)?.interactivePopGestureRecognizer?.isEnabled = view.traitCollection.horizontalSizeClass != .regular

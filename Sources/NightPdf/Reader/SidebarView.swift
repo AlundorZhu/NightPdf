@@ -117,6 +117,7 @@ struct OutlineList: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    .scrollEdgeEffectHidden(true, for: .top)
                     .environment(\.defaultMinListRowHeight, 44)
                     #endif
                 }

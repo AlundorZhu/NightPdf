@@ -164,6 +164,7 @@ struct DocumentReader: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showingContents = false
+    @State private var isSwipingSidebar = false
     @State private var showingGoToPage = false
     @State private var showingResults = false
     @State private var showingKnockSettings = false
@@ -178,8 +179,7 @@ struct DocumentReader: View {
         reader
             .overlay(alignment: .top) {
                 if !model.isChromeHidden {
-                    Color.clear
-                        .frame(height: 0)
+                    Divider()
                         .background(Color(.systemBackground), ignoresSafeAreaEdges: .top)
                         .allowsHitTesting(false)
                 }
@@ -202,12 +202,18 @@ struct DocumentReader: View {
                     HStack(spacing: 0) {
                         SidebarView(model: model, isPresented: $showingContents, staysOpen: true)
                             .frame(width: sidebarWidth)
-                            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                            .padding(.top, (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.statusBarManager?.statusBarFrame.height ?? 24)
+                            .ignoresSafeArea(.container, edges: .top)
+                            .disabled(isSwipingSidebar)
+                            .simultaneousGesture(DragGesture(minimumDistance: 30).onChanged { drag in
+                                isSwipingSidebar = abs(drag.translation.width) > abs(drag.translation.height)
+                            }.onEnded { drag in
+                                isSwipingSidebar = false
                                 guard drag.translation.width < -60, abs(drag.translation.height) < abs(drag.translation.width) else { return }
                                 withAnimation { showingContents = false }
                             })
                         Divider()
-                            .ignoresSafeArea(edges: .bottom)
+                            .ignoresSafeArea()
                             .overlay {
                                 Color.clear
                                     .frame(width: 20)
@@ -217,7 +223,9 @@ struct DocumentReader: View {
                                     })
                             }
                     }
-                    .background(.ultraThinMaterial, ignoresSafeAreaEdges: .bottom)
+                    .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .ignoresSafeArea(.container, edges: .leading)
                     .transition(.move(edge: .leading))
                 }
             }
@@ -293,7 +301,6 @@ struct DocumentReader: View {
                         .transition(.opacity)
                 }
             }
-            .padding(.leading, showsSidebar ? sidebarWidth : 0)
         }
         // The search bar's width, known before search starts: the bar picks
         // one row or two from it as it appears, so the field it focuses
