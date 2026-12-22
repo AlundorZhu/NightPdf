@@ -158,6 +158,7 @@ struct DocumentReader: View {
 
     @AppStorage("pageAppearance") private var appearance = PageAppearance.automatic
     @AppStorage("pageLayout") private var layout = PageLayout.continuous
+    @AppStorage("sidebarWidth") private var sidebarWidth = 240.0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dismiss) private var dismiss
@@ -174,34 +175,44 @@ struct DocumentReader: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 0) {
-            if showsSidebar {
-                SidebarView(model: model, isPresented: $showingContents, staysOpen: true)
-                    .frame(width: 260)
-                    .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
-                    .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
-                        guard drag.translation.width < -60, abs(drag.translation.height) < abs(drag.translation.width) else { return }
-                        withAnimation { showingContents = false }
-                    })
-                    .transition(.move(edge: .leading))
-                Divider()
-                    .ignoresSafeArea()
-            }
-            reader
-                .overlay(alignment: .leading) {
-                    if sizeClass == .regular && !showingContents {
-                        Color.clear
-                            .frame(width: 20)
-                            .contentShape(.rect)
-                            .gesture(DragGesture(minimumDistance: 10).onEnded { drag in
-                                guard drag.translation.width > 40 else { return }
-                                Signposts.begin("Show Contents")
-                                withAnimation { showingContents = true }
-                            })
-                            .ignoresSafeArea()
-                    }
+        reader
+            .overlay(alignment: .leading) {
+                if sizeClass == .regular && !showingContents {
+                    Color.clear
+                        .frame(width: 20)
+                        .contentShape(.rect)
+                        .gesture(DragGesture(minimumDistance: 10).onEnded { drag in
+                            guard drag.translation.width > 40 else { return }
+                            Signposts.begin("Show Contents")
+                            withAnimation { showingContents = true }
+                        })
+                        .ignoresSafeArea()
                 }
-        }
+            }
+            .overlay(alignment: .leading) {
+                if showsSidebar {
+                    HStack(spacing: 0) {
+                        SidebarView(model: model, isPresented: $showingContents, staysOpen: true)
+                            .frame(width: sidebarWidth)
+                            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                                guard drag.translation.width < -60, abs(drag.translation.height) < abs(drag.translation.width) else { return }
+                                withAnimation { showingContents = false }
+                            })
+                        Divider()
+                            .ignoresSafeArea()
+                            .overlay {
+                                Color.clear
+                                    .frame(width: 20)
+                                    .contentShape(.rect)
+                                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                                        sidebarWidth = min(max(drag.location.x, 180), 420)
+                                    })
+                            }
+                    }
+                    .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
+                    .transition(.move(edge: .leading))
+                }
+            }
         .toolbar { toolbar }
         .focusedSceneValue(\.readerActions, actions)
         // (`.statusBarHidden` has no effect under DocumentGroup's navigation controller.)
@@ -243,7 +254,8 @@ struct DocumentReader: View {
         ZStack(alignment: .bottom) {
             ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
                          highlights: search.highlights, hidesBars: model.isChromeHidden,
-                         bottomObscuredHeight: barsHeight)
+                         bottomObscuredHeight: barsHeight,
+                         leadingObscuredWidth: showsSidebar ? sidebarWidth : 0)
                 .ignoresSafeArea()
 
             // ⌘F on a hardware keyboard, also while the bars are hidden or a
@@ -273,6 +285,7 @@ struct DocumentReader: View {
                         .transition(.opacity)
                 }
             }
+            .padding(.leading, showsSidebar ? sidebarWidth : 0)
         }
         // The search bar's width, known before search starts: the bar picks
         // one row or two from it as it appears, so the field it focuses
@@ -307,7 +320,7 @@ struct DocumentReader: View {
         if showsSidebar {
             ToolbarItem(placement: .topBarLeading) {
                 Color.clear
-                    .frame(width: 196, height: 1)
+                    .frame(width: sidebarWidth - 64, height: 1)
                     .accessibilityHidden(true)
             }
             .sharedBackgroundVisibility(.hidden)

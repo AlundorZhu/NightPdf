@@ -45,6 +45,7 @@ final class ReaderModel {
     private(set) var outline: [OutlineNode] = []
     /// Each outline entry's page, by entry id, for entries that have one.
     private(set) var outlinePageIndices: [OutlineNode.ID: Int] = [:]
+    private(set) var currentOutlineID: OutlineNode.ID?
     private(set) var invertsPages = false
     #if os(iOS)
     /// Hidden by tapping the page. The Mac's toolbar and sidebar don't hide.
@@ -97,6 +98,11 @@ final class ReaderModel {
         view.layoutMode = layout
         view.invertsPages = invertsPages
         view.onPageChange = { [weak self] page in self?.pageDidChange(page) }
+        view.onScroll = { [weak self] in
+            guard let self, !outline.isEmpty else { return }
+            let id = currentOutlinePath().last?.id
+            if id != currentOutlineID { currentOutlineID = id }
+        }
         view.onJump = { [weak self] from, to, across in self?.didJump(from: from, to: to, across: across) }
         view.onSceneActivity = { [weak self] isActive in self?.sceneActivityChanged(isActive) }
         #if os(macOS)
@@ -299,14 +305,20 @@ final class ReaderModel {
     }
 
     /// The section the reader is in: the last entry, in reading order, that
-    /// starts at or before the current page, with the entries above it.
+    /// starts at or before the reading line (the current page, before there
+    /// is a view), with the entries above it.
     func currentOutlinePath() -> [OutlineNode] {
         var path: [OutlineNode] = []
         var found: [OutlineNode] = []
+        let viewport = view?.platformViewport()
         func visit(_ nodes: [OutlineNode]) -> Bool {
             for node in nodes {
                 if let index = pageIndex(of: node) {
-                    if index > currentPageIndex { return false }
+                    if let viewport, viewport.isUsable, let destination = node.destination, let origin = viewport.origin(for: destination) {
+                        if viewport.layout.column(origin).y > viewport.column.origin.y + 1 { return false }
+                    } else if index > currentPageIndex {
+                        return false
+                    }
                     found = path + [node]
                 }
                 path.append(node)

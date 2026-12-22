@@ -59,7 +59,7 @@ struct SidebarView: View {
 
             switch staysOpen ? .outline : selectedTab.wrappedValue {
             case .outline:
-                OutlineList(model: model) { destination in
+                OutlineList(model: model, showsPages: !staysOpen) { destination in
                     model.go(to: destination)
                     if !staysOpen { isPresented = false }
                 }
@@ -83,6 +83,7 @@ struct SidebarView: View {
 /// The document's outline, with the section the reader is in highlighted.
 struct OutlineList: View {
     let model: ReaderModel
+    var showsPages = true
     let select: (PageDestination) -> Void
 
     /// IDs of the current section and the entries above it.
@@ -91,6 +92,8 @@ struct OutlineList: View {
     /// The entry last chosen. It stays selected while the reader is on its
     /// page, even if another entry starts on the same page.
     @State private var chosen: OutlineNode.ID?
+    /// The section the reader was in when `chosen` was set.
+    @State private var chosenAt: OutlineNode.ID?
     @State private var expanded: Set<OutlineNode.ID> = []
 
     var body: some View {
@@ -114,12 +117,13 @@ struct OutlineList: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    .environment(\.defaultMinListRowHeight, 44)
                     #endif
                 }
                 // Again as the reader moves on while it stays open (the Mac's sidebar).
-                .task(id: model.currentPageIndex) {
-                    if let chosen, model.outlinePageIndices[chosen] != model.currentPageIndex {
-                        self.chosen = nil   // read on past it
+                .task(id: [model.currentPageIndex, model.currentOutlineID ?? -1]) {
+                    if chosen != nil, model.currentOutlineID != chosenAt {
+                        chosen = nil   // read on past it
                     }
                     let path = model.currentOutlinePath().map(\.id)
                     if path != currentPath { expanded.formUnion(path.dropLast()) }
@@ -147,13 +151,14 @@ struct OutlineList: View {
                 .fontWeight(currentPath.contains(node.id) ? .semibold : .regular)
                 .foregroundStyle(.primary)
                 #else
-                .fontWeight(node.id == (chosen ?? currentPath.last) ? .semibold : .regular)
-                .foregroundStyle(node.id == (chosen ?? currentPath.last) ? .primary : .secondary)
+                .font(.subheadline)
+                .fontWeight(node.id == (chosen ?? currentPath.last) ? .semibold : .medium)
+                .foregroundStyle(Color.primary.opacity(node.id == (chosen ?? currentPath.last) ? 1 : 0.7))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 #endif
             Spacer()
-            if let page = model.pageIndex(of: node) {
+            if showsPages, let page = model.pageIndex(of: node) {
                 Text("\(page + 1)")
                     .monospacedDigit()
                     #if os(macOS)
@@ -175,6 +180,7 @@ struct OutlineList: View {
                 guard let destination = node.destination else { return }
                 chosen = node.id
                 select(destination)
+                chosenAt = model.currentOutlineID
             })
             .selectionDisabled(node.destination == nil)
             .tag(node.id)
@@ -193,25 +199,27 @@ struct OutlineList: View {
         #else
         let isCurrent = node.id == (chosen ?? currentPath.last)
         let isExpanded = expanded.contains(node.id)
-        let item = HStack(spacing: 4) {
+        let item = HStack(spacing: 2) {
             Button {
                 withAnimation { expanded.formSymmetricDifference([node.id]) }
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 20, height: 44)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .opacity(node.children == nil ? 0 : 1)
             .disabled(node.children == nil)
             .accessibilityLabel(isExpanded ? "Collapse" : "Expand")
+            .accessibilityHidden(node.children == nil)
             Button {
                 if let destination = node.destination {
                     chosen = node.id
                     select(destination)
+                    chosenAt = model.currentOutlineID
                 }
             } label: {
                 row(for: node)
@@ -222,9 +230,10 @@ struct OutlineList: View {
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
             .accessibilityIdentifier("outline.\(node.id)")
         }
-        .padding(.leading, CGFloat(depth) * 16)
+        .padding(.leading, CGFloat(depth) * 14)
         .padding(.trailing, 20)
-        .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(isCurrent ? 0.1 : 0)).padding(.horizontal, 8))
+        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 0))
+        .listRowBackground(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(isCurrent ? 0.1 : 0)).padding(.horizontal, 10))
         .listRowSeparator(.hidden)
         .id(node.id)
         guard let children = node.children, isExpanded else { return AnyView(item) }
@@ -244,6 +253,7 @@ struct OutlineList: View {
                 guard let id, let destination = Self.node(id, in: model.outline)?.destination else { return }
                 chosen = id
                 select(destination)
+                chosenAt = model.currentOutlineID
             }
         )
     }

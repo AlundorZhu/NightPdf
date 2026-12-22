@@ -106,6 +106,7 @@ final class DocumentView: PlatformView {
 
     /// The current page changed (not called for the first page).
     var onPageChange: ((Int) -> Void)?
+    var onScroll: (() -> Void)?
     /// A jump that belongs in the history is about to happen, from the
     /// reading position to `to`.
     var onJump: ((_ from: PageDestination, _ to: PageDestination, _ across: CGFloat) -> Void)?
@@ -119,6 +120,13 @@ final class DocumentView: PlatformView {
     var bottomObscuredHeight: CGFloat = 0 {
         didSet {
             guard bottomObscuredHeight != oldValue else { return }
+            platformBottomInsetChanged()
+        }
+    }
+    /// Width of the sidebar over the leading edge of the view.
+    var leadingObscuredWidth: CGFloat = 0 {
+        didSet {
+            guard leadingObscuredWidth != oldValue else { return }
             platformBottomInsetChanged()
         }
     }
@@ -425,6 +433,7 @@ final class DocumentView: PlatformView {
     func didScroll() {
         refreshPages()
         scheduleTextPrefetch(after: 0.15)
+        onScroll?()
     }
 
     /// When a user zoom (pinch, magnify) begins: the zoom is the reader's

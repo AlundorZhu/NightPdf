@@ -18,6 +18,7 @@ struct ReaderCanvas {
     let hidesBars: Bool
     /// See `DocumentView.bottomObscuredHeight`.
     let bottomObscuredHeight: CGFloat
+    let leadingObscuredWidth: CGFloat
     #endif
 
     func makeView() -> DocumentView {
@@ -48,6 +49,7 @@ struct ReaderCanvas {
         view.highlights = highlights
         #if os(iOS)
         view.bottomObscuredHeight = bottomObscuredHeight
+        view.leadingObscuredWidth = leadingObscuredWidth
         // DocumentGroup's navigation controller ignores SwiftUI's toolbar visibility.
         if let navigation = Self.navigationController(of: view), navigation.isNavigationBarHidden != hidesBars {
             navigation.setNavigationBarHidden(hidesBars, animated: true)

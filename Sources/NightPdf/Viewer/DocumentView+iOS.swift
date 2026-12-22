@@ -254,7 +254,7 @@ extension DocumentView {
         withoutScrollCallbacks {
             if scrollView.frame != bounds { scrollView.frame = bounds }
             scrollView.isHorizontal = layout.mode == .horizontal
-            scrollView.obscured = UIEdgeInsets(top: safe.top, left: safe.left,
+            scrollView.obscured = UIEdgeInsets(top: safe.top, left: safe.left + leadingObscuredWidth,
                                                bottom: safe.bottom + bottomObscuredHeight, right: safe.right)
             scrollView.setDocumentSize(layout.size)
             if let fit = platformViewport()?.fit {
