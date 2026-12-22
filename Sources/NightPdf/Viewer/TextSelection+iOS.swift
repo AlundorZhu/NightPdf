@@ -134,7 +134,7 @@ final class TextSelectionView: UIView {
     /// only whitespace.
     var selectedText: String? {
         guard let selection, !selection.isEmpty, let document else { return nil }
-        return Self.nonBlank(document.core.spanText(span: selection.span, load: false))
+        return document.core.spanText(span: selection.span, load: false).nonBlank
     }
 
     /// Selects a range (nil: nothing), telling the system so it redraws.
@@ -216,7 +216,7 @@ final class TextSelectionView: UIView {
     private static let exportingActions: Set<String> = ["share:", "_share:", "_translate:", "addShortcut:"]
 
     override func copy(_ sender: Any?) {
-        guard let selection, let document, let text = Self.nonBlank(document.core.spanText(span: selection.span, load: true))
+        guard let selection, let document, let text = document.core.spanText(span: selection.span, load: true).nonBlank
         else { return }
         pasteboard.string = text
         #if DEBUG
@@ -263,7 +263,7 @@ final class TextSelectionView: UIView {
 
     private func share() {
         guard let selection, canCopy, let document,
-              let text = Self.nonBlank(document.core.spanText(span: selection.span, load: true)) else { return }
+              let text = document.core.spanText(span: selection.span, load: true).nonBlank else { return }
         present(UIActivityViewController(activityItems: [text], applicationActivities: nil), from: selection)
     }
 
@@ -280,10 +280,6 @@ final class TextSelectionView: UIView {
     // MARK: - Text
 
     private var document: HayroDocument? { owner?.document }
-
-    private static func nonBlank(_ text: String) -> String? {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
-    }
 
     // MARK: - Geometry
 

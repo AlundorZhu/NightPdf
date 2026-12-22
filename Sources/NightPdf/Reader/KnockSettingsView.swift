@@ -14,39 +14,18 @@ import SwiftUI
 struct KnockSettingsView: View {
     @Bindable var knocks: KnockDetector
     let isRegularWidth: Bool
-    @Environment(\.dismiss) private var dismiss
-
-    /// Headers and footers: darker than their usual gray, which is short of
-    /// the text contrast on the grouped background.
-    private static let footnoteColor = Color.primary.opacity(0.7)
 
     var body: some View {
         VStack(spacing: 0) {
-            // A NavigationStack here would inherit DocumentGroup's back button.
-            HStack {
-                Text("Knock to Scroll")
-                    .font(.headline)
-                Spacer()
-                Button("Done", systemImage: "xmark", role: .close) { dismiss() }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .labelStyle(.iconOnly)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("knock.done")
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 8)
+            SheetHeader(doneIdentifier: "knock.done") { Text("Knock to Scroll") }
 
             Form {
                 Section {
                     Toggle("Knock to Scroll", isOn: $knocks.isEnabled)
                         .accessibilityIdentifier("knock.toggle")
                 } footer: {
-                    Text(knocks.tripleKnockGoesBack
-                         ? "Lay your device on a table and knock beside it. Two knocks scroll forward, three scroll back."
-                         : "Lay your device on a table and knock beside it. Two knocks scroll forward.")
-                    .foregroundStyle(Self.footnoteColor)
+                    footnote("Lay your device on a table and knock beside it. "
+                             + (knocks.tripleKnockGoesBack ? "Two knocks scroll forward, three scroll back." : "Two knocks scroll forward."))
                 }
 
                 if !knocks.isAvailable {
@@ -69,18 +48,15 @@ struct KnockSettingsView: View {
                     LabeledContent("Threshold", value: Self.strength(knocks.threshold))
                     LabeledContent("Last Knock", value: lastKnock)
                 } header: {
-                    Text("Knock Strength")
-                        .foregroundStyle(Self.footnoteColor)
+                    footnote("Knock Strength")
                 } footer: {
-                    Text("Knock and watch the meter. Jolts past the line count as knocks. Slide toward Light until a gentle knock crosses the line, and toward Firm if the page scrolls on its own.")
-                        .foregroundStyle(Self.footnoteColor)
+                    footnote("Knock and watch the meter. Jolts past the line count as knocks. Slide toward Light until a gentle knock crosses the line, and toward Firm if the page scrolls on its own.")
                 }
 
                 Section {
                     Toggle("Triple Knock Scrolls Back", isOn: $knocks.tripleKnockGoesBack)
                 } footer: {
-                    Text("Listening for a third knock makes double knocks wait a moment.")
-                        .foregroundStyle(Self.footnoteColor)
+                    footnote("Listening for a third knock makes double knocks wait a moment.")
                 }
 
                 // Titles in the primary color: the tint is short of the text
@@ -95,8 +71,7 @@ struct KnockSettingsView: View {
                     }
                     .accessibilityIdentifier("knock.triple")
                 } header: {
-                    Text("Try It")
-                        .foregroundStyle(Self.footnoteColor)
+                    footnote("Try It")
                 }
             }
         }
@@ -109,8 +84,14 @@ struct KnockSettingsView: View {
         // Solid at half height too: on the glass, over the page, the
         // footnotes lose their contrast.
         .presentationBackground(Color(.systemGroupedBackground))
-        .onAppear { knocks.meterAppeared() }
-        .onDisappear { knocks.meterDisappeared() }
+        .onAppear { knocks.meterViewers += 1 }
+        .onDisappear { knocks.meterViewers -= 1 }
+    }
+
+    /// Headers and footers: darker than their usual gray, which is short of
+    /// the text contrast on the grouped background.
+    private func footnote(_ text: String) -> some View {
+        Text(text).foregroundStyle(Color.primary.opacity(0.7))
     }
 
     private var firmness: Binding<Double> {

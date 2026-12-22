@@ -39,12 +39,9 @@ final class DocumentSearch {
     @ObservationIgnored private(set) var search: Search?
     /// A search ran since the last `end()`, so there are page texts to let go of.
     @ObservationIgnored private var hasSearched = false
+
     init(document: HayroDocument) {
         self.document = document
-    }
-
-    func begin() {
-        isActive = true
     }
 
     /// Closes search, and lets go of the page texts it read. Trimming also

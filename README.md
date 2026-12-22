@@ -7,8 +7,8 @@ A PDF reader for iPhone, iPad, and Mac, made for reading in the dark.
   stays red; photos and other images keep their own colors.
 - **Knock to scroll** (iPhone and iPad). Lay the device on a table and knock
   beside it: twice to scroll forward, three times to scroll back.
-- **Search, contents, and page thumbnails**, with a Back button after following
-  a link.
+- **Search and contents**, with a Back button after following a link. On iPhone
+  and iPad, swipe from the left edge for the contents.
 - **Vertical or horizontal scrolling**, and it remembers where you left off.
 
 No accounts, no tracking, no network access. See the
@@ -33,16 +33,20 @@ cargo builds hayro and the bindings generator.
 
 | Folder | What's in it |
 |---|---|
-| `Sources/NightPdf/Core` | The document: Swift types over the Rust core (pages, text, links, layout) |
+| `Sources/NightPdf/Core` | The open document: the Rust core's, with its bytes and async calls bridged to Swift |
 | `Sources/NightPdf/Viewer` | The document view: tiled page layers, zoom and scrolling, selection, accessibility |
 | `Sources/NightPdf/Reader` | The reader around it: bars and menus, search, contents, knock to scroll, settings |
-| `Sources/NightPdf/App`, `Sources/NightPdf/Support` | The app's entry point, file watching, logging, memory pressure |
-| `Sources/NightPdfCore/nightpdf-core` | Rendering, night colors, page geometry, page text, text selection, search, links, outline and annotations, and the worker pool, exposed to Swift through UniFFI |
+| `Sources/NightPdf/App`, `Sources/NightPdf/Support` | The app's entry point, file watching, logging |
+| `Sources/NightPdfCore/nightpdf-core` | The logic, exposed to Swift through UniFFI: rendering and night colors, page layout, zoom and scroll positions, page text and selection, search and its results list, links, outline, annotations |
 | `Sources/NightPdfCore/vendor` | hayro and hayro-interpret 0.10.0 with this app's changes |
 | `Tests` | Unit tests, the test plan, and test PDFs (`Tests/Assets`) |
 | `scripts` | The Rust build phase, the Mac memory test runner, acknowledgements |
 | `ci_scripts` | Xcode Cloud's post-clone script; Xcode Cloud only looks for it beside the project |
 | `AppStore`, `docs` | The store listing, and the site with the privacy policy |
+
+Logic goes in the Rust core; Swift has the views, gestures and system services,
+including knock detection. The core runs on [rayon](https://github.com/rayon-rs/rayon),
+one thread per processor core.
 
 `vendor/hayro` and `vendor/hayro-interpret` in `Sources/NightPdfCore` are the
 published 0.10.0 sources with a patch each, and `Cargo.toml` there points the

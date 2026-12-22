@@ -34,10 +34,10 @@ struct ReaderActions {
         findNext = canStep ? { [weak search] in search?.next() } : nil
         findPrevious = canStep ? { [weak search] in search?.previous() } : nil
         self.goToPage = goToPage
-        zoomIn = { [weak model] in model?.zoomIn() }
-        zoomOut = { [weak model] in model?.zoomOut() }
-        actualSize = { [weak model] in model?.zoomToActualSize() }
-        zoomToFit = { [weak model] in model?.zoomToFit() }
+        zoomIn = { [weak model] in model?.view?.zoomIn() }
+        zoomOut = { [weak model] in model?.view?.zoomOut() }
+        actualSize = { [weak model] in model?.view?.zoomToActualSize() }
+        zoomToFit = { [weak model] in model?.view?.zoomToFit() }
         goBack = model.returnStack.isEmpty ? nil : { [weak model] in withAnimation { model?.returnToPrevious() } }
     }
 }
@@ -50,8 +50,6 @@ extension FocusedValues {
 /// settings. They show on iPad with a hardware keyboard too.
 struct ReaderCommands: Commands {
     @FocusedValue(\.readerActions) private var actions
-    @AppStorage("pageAppearance") private var appearance = PageAppearance.automatic
-    @AppStorage("pageLayout") private var layout = PageLayout.continuous
 
     var body: some Commands {
         #if os(macOS)
@@ -93,7 +91,7 @@ struct ReaderCommands: Commands {
                     .keyboardShortcut("9")
             }
             .disabled(actions == nil)
-            DisplaySettingsPickers(layout: $layout, appearance: $appearance)
+            DisplaySettingsPickers()
         }
 
         CommandMenu("Go") {
@@ -122,37 +120,22 @@ private extension View {
 /// The layout and page color choices, for the reader's More menu and the
 /// View menu.
 struct DisplaySettingsPickers: View {
-    @Binding var layout: PageLayout
-    @Binding var appearance: PageAppearance
+    private var display = DisplaySettings()
 
     var body: some View {
-        Picker(selection: $layout) {
-            ForEach(PageLayout.allCases) { option in
-                Label(option.title, systemImage: option.systemImage).tag(option)
+        Group {
+            Picker(selection: display.$layout) {
+                PageLayout.options
+            } label: {
+                Label("Layout", systemImage: display.layout.systemImage)
             }
-        } label: {
-            Label("Layout", systemImage: layout.systemImage)
+            Picker(selection: display.$appearance) {
+                PageAppearance.options
+            } label: {
+                Label("Page Color", systemImage: "circle.lefthalf.filled")
+            }
         }
         .pickerStyle(.menu)
-
-        Picker(selection: $appearance) {
-            ForEach(PageAppearance.allCases) { option in
-                Text(option.title).tag(option)
-            }
-        } label: {
-            Label("Page Color", systemImage: "circle.lefthalf.filled")
-        }
-        .pickerStyle(.menu)
-    }
-}
-
-extension PageAppearance {
-    func invertsPages(in colorScheme: ColorScheme) -> Bool {
-        switch self {
-        case .automatic: colorScheme == .dark
-        case .light: false
-        case .dark: true
-        }
     }
 }
 
@@ -264,7 +247,7 @@ private struct GoToPageAlert: ViewModifier {
                 Button("Go") {
                     if let index = model.pageIndex(entered: pageText) { model.go(toPage: index) }
                 }
-                    .disabled(model.pageIndex(entered: pageText) == nil)
+                .disabled(model.pageIndex(entered: pageText) == nil)
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Enter a page number between 1 and \(model.pageCount).")

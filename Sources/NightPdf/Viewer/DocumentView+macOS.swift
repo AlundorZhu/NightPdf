@@ -267,7 +267,7 @@ extension DocumentView {
     func platformPageColorsChanged() {
         mac.scrollView.backgroundColor = Self.canvasColor(night: invertsPages)
         mac.scrollView.scrollerKnobStyle = invertsPages ? .light : .dark
-        updateSelectionColor()
+        refreshSelectionLayers()
     }
 
     /// What is on screen. nil while the content doesn't have the layout's
@@ -343,11 +343,12 @@ extension DocumentView {
         mac.scrollView.needsLayout = true
     }
 
-    var platformSelectedText: String? {
+    /// The selected text; nil when nothing (or only whitespace) is selected.
+    var selectedText: String? {
         selectionText(loadingMissing: false)
     }
 
-    func platformClearSelection() {
+    func clearSelection() {
         setSelection(nil)
     }
 
@@ -413,7 +414,7 @@ extension DocumentView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateSelectionColor()
+        refreshSelectionLayers()
     }
 
     /// Every layout pass: sizes the content to the layout, then the shared
@@ -541,16 +542,6 @@ extension DocumentView {
 
     // MARK: - Window
 
-    /// The reader saves its place and lets go (`onClose`), then the pages,
-    /// their tiles and the document go at once: SwiftUI and AppKit may keep
-    /// a closed window, and so this view, for a long while.
-    private func windowWillClose() {
-        onSceneActivity?(false)
-        onClose?()
-        document = nil
-        CATransaction.flush()
-    }
-
     /// Sheets and other windows take key status, so it's the app's activity
     /// that counts, not the window's; otherwise opening the contents would
     /// save the position as if the reader had left.
@@ -579,16 +570,25 @@ extension DocumentView {
                     if let isActive {
                         self.onSceneActivity?(isActive)
                     } else {
-                        self.updateSelectionColor()
+                        self.refreshSelectionLayers()
                     }
                 }
             })
         }
         mac.appObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.windowWillClose() }
+            // The reader saves its place and lets go (`onClose`), then the pages,
+            // their tiles and the document go at once: SwiftUI and AppKit may keep
+            // a closed window, and so this view, for a long while.
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.onSceneActivity?(false)
+                self.onClose?()
+                self.document = nil
+                CATransaction.flush()
+            }
         })
-        updateSelectionColor()
+        refreshSelectionLayers()
         registerServices()
         // The pages take the keyboard unless something else has it.
         DispatchQueue.main.async { [weak self] in

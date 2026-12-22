@@ -15,7 +15,7 @@ struct SearchCapTests {
     @MainActor
     @Test func snippetsAreMadeForResults() async throws {
         let search = DocumentSearch(document: try HayroDocument(data: TestPDF.fetched("tracemonkey")))
-        search.begin()
+        search.isActive = true
         search.query = "tracemonkey"
         search.submit()
         let deadline = ContinuousClock.now + .seconds(30)
@@ -38,7 +38,7 @@ struct SearchCapTests {
         let document = try HayroDocument(data: TestPDF.text(pages: Array(repeating: line, count: 1_200)))
         let search = DocumentSearch(document: document)
         search.startPage = { 799 }
-        search.begin()
+        search.isActive = true
         search.query = "night"
         search.submit()
         let list = SearchResultsList(search: search)

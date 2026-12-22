@@ -29,20 +29,7 @@ struct SearchResultsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // A NavigationStack here would inherit DocumentGroup's back button.
-            HStack {
-                ResultsTitle(search: search)
-                Spacer()
-                Button("Done", systemImage: "xmark", role: .close) { dismiss() }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .labelStyle(.iconOnly)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("results.done")
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 8)
+            SheetHeader(doneIdentifier: "results.done") { ResultsTitle(search: search) }
 
             ScrollViewReader { proxy in
                 List {
@@ -115,7 +102,6 @@ private struct ResultsTitle: View {
     var body: some View {
         let matches = search.count == 1 ? "1 match" : "\(search.countText) matches"
         Text(search.isFinding ? "\(matches) so far" : matches)
-            .font(.headline)
     }
 }
 

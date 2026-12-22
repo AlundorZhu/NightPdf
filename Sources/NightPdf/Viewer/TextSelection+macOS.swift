@@ -109,17 +109,6 @@ extension DocumentView {
         setSelection(selection)
     }
 
-    /// Loads a page's text for the drag going on, off the main thread, and
-    /// extends the selection to the pointer once it is there.
-    private func loadTextForDrag(onPage page: Int) {
-        guard let document, mac.press?.loading.insert(page).inserted == true else { return }
-        Task { [weak self] in
-            guard (try? await document.text(onPage: page)) != nil,
-                  let self, let event = self.mac.press?.lastDrag else { return }
-            self.extendSelection(to: event)
-        }
-    }
-
     private func stopAutoscroll() {
         mac.press?.autoscroll?.invalidate()
         mac.press?.autoscroll = nil
@@ -132,7 +121,14 @@ extension DocumentView {
     private func textSpan(at point: CGPoint, granularity: TextUnit, waiting: Bool) -> TextSpan? {
         guard let document, let spot = pagePoint(at: point) else { return nil }
         if let span = document.core.spanAt(spot: spot, unit: granularity, nearest: true, load: waiting) { return span }
-        if !waiting, document.core.textIfLoaded(page: spot.page) == nil { loadTextForDrag(onPage: spot.page) }
+        if !waiting, document.core.textIfLoaded(page: spot.page) == nil,
+           mac.press?.loading.insert(spot.page).inserted == true {
+            Task { [weak self] in
+                guard (try? await document.text(onPage: spot.page)) != nil,
+                      let self, let event = mac.press?.lastDrag else { return }
+                extendSelection(to: event)
+            }
+        }
         return nil
     }
 
@@ -160,11 +156,7 @@ extension DocumentView {
     /// `loadingMissing`, loaded one by one on this thread.
     func selectionText(loadingMissing: Bool) -> String? {
         guard let document, let selection = mac.selection else { return nil }
-        return Self.nonBlank(document.core.spanText(span: selection.range, load: loadingMissing))
-    }
-
-    private static func nonBlank(_ text: String) -> String? {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        return document.core.spanText(span: selection.range, load: loadingMissing).nonBlank
     }
 
     /// The selection's fill on a page, translucent so the text under it stays
@@ -205,13 +197,6 @@ extension DocumentView {
         return CGColor(srgbRed: lit[0], green: lit[1], blue: lit[2], alpha: 0.5)
     }
 
-    func updateSelectionColor() {
-        let emphasized = window?.isKeyWindow == true
-        livePageLayers.values.forEach {
-            $0.selection.fillColor = Self.selectionColor(night: $0.isNight, emphasized: emphasized)
-        }
-    }
-
     var canCopy: Bool {
         mac.selection.map { $0.range.start < $0.range.end } == true
     }
@@ -240,7 +225,7 @@ extension DocumentView {
             // A long copy pushes the pages on screen out of the text cache.
             defer { if let self, self.document === document { self.scheduleTextPrefetch(after: 0) } }
             guard let text = try? await document.text(of: selection.range), !Task.isCancelled,
-                  let self, self.mac.selection == selection, let text = Self.nonBlank(text)
+                  let self, self.mac.selection == selection, let text = text.nonBlank
             else { return }
             self.write(text)
         }
@@ -275,7 +260,7 @@ extension DocumentView {
             return (selected, page, range)
         }
         guard let range = core.rangeOnPage(span: word, page: page),
-              let string = Self.nonBlank(core.spanText(span: word, load: false)) else { return nil }
+              let string = core.spanText(span: word, load: false).nonBlank else { return nil }
         return (string.trimmingCharacters(in: .whitespacesAndNewlines), page, range)
     }
 

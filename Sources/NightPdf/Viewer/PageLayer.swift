@@ -22,7 +22,8 @@ final class PageLayer: CALayer {
     private(set) var document: HayroDocument?
     private(set) var pageIndex = 0
     private(set) var isNight = false
-    /// The tiles' `contentsScale`: backing scale × render zoom.
+    /// The tiles' `contentsScale`: backing scale × the zoom they are for (the
+    /// fit, or the one the reader chose), so one tile pixel is one screen pixel.
     private(set) var renderScale: CGFloat = 1
     private(set) var tiles: TiledPageLayer?
     /// Where the tiles' top-left corner sits in this layer: on the device
@@ -48,13 +49,6 @@ final class PageLayer: CALayer {
     /// Highlights reach this far past the text, in page points.
     static let highlightOutset: CGFloat = 1
     static let highlightRadius: CGFloat = 1.5
-
-    /// The tiles' render base for a zoom (the fit, or the one the reader
-    /// chose): level 0 is drawn at that zoom's device pixels, one tile pixel
-    /// to one screen pixel (there is no level above it to take instead).
-    static func renderScale(backing: CGFloat, zoom: CGFloat) -> CGFloat {
-        backing * zoom
-    }
 
     init(document: HayroDocument, pageIndex: Int, night: Bool, renderScale: CGFloat) {
         super.init()
@@ -122,11 +116,6 @@ final class PageLayer: CALayer {
 
     var isRefreshingTiles: Bool {
         retiring != nil
-    }
-
-    /// The tiles being replaced, and the part of the page they still show.
-    var retiringTiles: (tiles: TiledPageLayer, shown: CGRect)? {
-        retiring.map { ($0.tiles, $0.clip.frame) }
     }
 
     /// Off screen: drops the tiles, drawn again when the page comes back.
@@ -212,7 +201,8 @@ final class PageLayer: CALayer {
     }
 
     func setRenderScale(_ scale: CGFloat) {
-        guard scale.isFinite, scale > 0, scale != renderScale else { return }
+        guard scale.isFinite, scale > 0,
+              abs(scale - renderScale) > renderScale * DocumentView.tileDensityTolerance else { return }
         renderScale = scale
         withoutAnimation { replaceTiles() }
     }

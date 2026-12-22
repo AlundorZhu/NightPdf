@@ -42,7 +42,7 @@ struct DocumentSearchTests {
         var revealed: [Int] = []
         search.reveal = { revealed.append($0.page) }
         search.startPage = { 50 }
-        search.begin()
+        search.isActive = true
         search.query = "night"
         search.submit()
         try await Self.finish(search)
@@ -73,7 +73,7 @@ struct DocumentSearchTests {
     @MainActor
     @Test func clearingTheQueryClearsTheMatches() async throws {
         let search = DocumentSearch(document: try HayroDocument(data: Self.pages([["a night out"], ["night"]])))
-        search.begin()
+        search.isActive = true
         search.query = "night"
         search.submit()
         try await Self.finish(search)
@@ -96,7 +96,7 @@ struct DocumentSearchTests {
         var revealed: [SearchMatch] = []
         search.reveal = { revealed.append($0) }
         search.startPage = { 25 }
-        search.begin()
+        search.isActive = true
         search.query = " night "
         search.submit()
         #expect(search.isFinding)
@@ -135,7 +135,7 @@ struct DocumentSearchTests {
     @MainActor
     @Test func queryIsCurrentAsNormalized() async throws {
         let search = DocumentSearch(document: try HayroDocument(data: Self.pages([["Wear goggles for night", "vision"]])))
-        search.begin()
+        search.isActive = true
         search.query = "night  \tvision "
         search.submit()
         #expect(search.isQueryCurrent && search.isFinding)
@@ -152,7 +152,7 @@ struct DocumentSearchTests {
     @MainActor
     @Test func shorteningTheQueryBelowTwoLettersClearsTheMatches() async throws {
         let search = DocumentSearch(document: try HayroDocument(data: Self.pages([["a night out"], ["night"]])))
-        search.begin()
+        search.isActive = true
         search.query = "night"
         search.searchAsTyped()
         let deadline = ContinuousClock.now + .seconds(30)
@@ -184,7 +184,7 @@ struct DocumentSearchTests {
             var readerPage = 5
             search.reveal = { revealed.append($0.page) }
             search.startPage = { readerPage }
-            search.begin()
+            search.isActive = true
             search.query = "night"
             search.submit()
             if moves { readerPage = 30 }   // before any match is in
@@ -212,7 +212,7 @@ struct DocumentSearchTests {
             var readerPage = 2
             search.reveal = { revealed.append($0.page) }
             search.startPage = { readerPage }
-            search.begin()
+            search.isActive = true
             search.query = "night"
             search.submit()
             if moves { readerPage = 1 }
@@ -233,7 +233,7 @@ struct DocumentSearchTests {
         _ = try await document.text(onPage: 0)
         var revealed = 0
         search.reveal = { _ in revealed += 1 }
-        search.begin()
+        search.isActive = true
         search.query = "night"
         search.submit()
         #expect(search.isFinding)
@@ -253,12 +253,12 @@ struct DocumentSearchTests {
         let search = DocumentSearch(document: document)
         _ = try await document.text(onPage: 0)
 
-        search.begin()
+        search.isActive = true
         search.end()
         #expect(search.highlights.version == 0)
         #expect(document.core.textIfLoaded(page: 0) != nil, "nothing searched, nothing trimmed")
 
-        search.begin()
+        search.isActive = true
         search.query = "zzzzqqq"
         search.submit()
         let deadline = ContinuousClock.now + .seconds(30)

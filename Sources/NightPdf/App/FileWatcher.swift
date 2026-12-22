@@ -5,6 +5,21 @@
 
 import Foundation
 
+/// A file's date and size: whether it has changed since.
+struct FileStamp: Equatable {
+    let date: Date
+    let size: Int
+
+    /// Nil when there is no file.
+    init?(of url: URL) {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)),
+              let date = attributes[.modificationDate] as? Date, let size = attributes[.size] as? Int
+        else { return nil }
+        self.date = date
+        self.size = size
+    }
+}
+
 /// Reports when a file is rewritten by another app or tool, e.g. a LaTeX
 /// build. (DocumentGroup only passes on changes it's told about.)
 ///
@@ -28,13 +43,6 @@ enum FileWatcher {
         }
     }
 
-    private static func stamp(of url: URL) -> (Date, Int)? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)),
-              let date = attributes[.modificationDate] as? Date, let size = attributes[.size] as? Int
-        else { return nil }
-        return (date, size)
-    }
-
     /// Unchecked Sendable: used from the watch queue only, apart from `stop`,
     /// which just cancels the sources.
     private final class Watcher: @unchecked Sendable {
@@ -44,7 +52,7 @@ enum FileWatcher {
         private var fileSource: DispatchSourceFileSystemObject?
         private var directorySource: DispatchSourceFileSystemObject?
         private var settle: DispatchWorkItem?
-        private var lastStamp: (Date, Int)?
+        private var lastStamp: FileStamp?
 
         init(url: URL, changed: @escaping @Sendable () -> Void) {
             self.url = url
@@ -53,7 +61,7 @@ enum FileWatcher {
 
         func start() {
             queue.async {
-                self.lastStamp = stamp(of: self.url)
+                self.lastStamp = FileStamp(of: self.url)
                 self.directorySource = self.makeSource(for: self.url.deletingLastPathComponent(), events: .write)
                 self.watchFile()
             }
@@ -80,26 +88,24 @@ enum FileWatcher {
             let descriptor = open(url.path(percentEncoded: false), O_EVTONLY)
             guard descriptor >= 0 else { return nil }
             let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: events, queue: queue)
-            source.setEventHandler { [weak self] in self?.noteEvent(source.data) }
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                settle?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    // Reopen in case the file was replaced; harmless if it wasn't.
+                    watchFile()
+                    // No stamp: gone for the moment; wait for it to come back.
+                    guard let stamp = FileStamp(of: self.url), stamp != lastStamp else { return }
+                    lastStamp = stamp
+                    changed()
+                }
+                settle = work
+                queue.asyncAfter(deadline: .now() + .milliseconds(Int(settleDelay / .milliseconds(1))), execute: work)
+            }
             source.setCancelHandler { close(descriptor) }
             source.resume()
             return source
-        }
-
-        private func noteEvent(_ events: DispatchSource.FileSystemEvent) {
-            settle?.cancel()
-            let work = DispatchWorkItem { [weak self] in self?.checkForChange() }
-            settle = work
-            queue.asyncAfter(deadline: .now() + .milliseconds(Int(settleDelay / .milliseconds(1))), execute: work)
-        }
-
-        private func checkForChange() {
-            // Reopen in case the file was replaced; harmless if it wasn't.
-            watchFile()
-            guard let stamp = stamp(of: url) else { return }   // gone for the moment; wait for it to come back
-            if let lastStamp, lastStamp == stamp { return }
-            lastStamp = stamp
-            changed()
         }
     }
 }

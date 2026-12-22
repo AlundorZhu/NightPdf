@@ -13,8 +13,7 @@ internal import NightPdfCore
 /// Immutable: a change of page colors or render base replaces the layer, so a
 /// tile in flight never mixes two settings. Its bounds are the page's display
 /// size in points, rounded to whole pixels of level 0; `contentsScale` is the
-/// render base (backing scale × the zoom the tiles are for, see
-/// `PageLayer.renderScale`), so level 0 is drawn at that zoom and each level
+/// render base (`PageLayer.renderScale`), so level 0 is drawn at that zoom and each level
 /// down halves it. There is no level above it: zoomed further in, the tiles
 /// are magnified until the page gets new ones at the new base
 /// (`DocumentView.limitTiles`). So tiles kept on screen while new ones are
@@ -126,13 +125,6 @@ final class TiledPageLayer: CATiledLayer {
     /// The bytes of the tiles drawn so far.
     var drawnBytes: Int {
         drawing.withLock { $0.pixels } * 4
-    }
-
-    /// Whether the tiles asked for are drawn: some were, none is being
-    /// drawn, and none was for a moment.
-    var isSettled: Bool {
-        let now = CACurrentMediaTime()
-        return drawing.withLock { $0.pixels > 0 && $0.inFlight == 0 && now - $0.last > 0.1 }
     }
 
     /// The most tile bytes Core Animation draws to show `rect` (in the

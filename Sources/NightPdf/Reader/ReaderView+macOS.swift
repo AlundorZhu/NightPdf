@@ -15,8 +15,7 @@ struct DocumentReader: View {
     let model: ReaderModel
     @Bindable var search: DocumentSearch
 
-    @AppStorage("pageAppearance") private var appearance = PageAppearance.automatic
-    @AppStorage("pageLayout") private var layout = PageLayout.continuous
+    private let display = DisplaySettings()
     /// Whether the sidebar was showing when last shown or hidden, for the next
     /// window to open. Each window keeps its own after that, rather than all
     /// of them following one.
@@ -42,7 +41,7 @@ struct DocumentReader: View {
             SidebarView(model: model)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 420)
         } detail: {
-            ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
+            ReaderCanvas(model: model, layout: display.layout, invertsPages: display.appearance.invertsPages(in: colorScheme),
                          highlights: search.highlights)
                 .toolbar { toolbar }
                 // Where Preview shows it. In the toolbar it would sit in a glass bubble.
@@ -54,7 +53,7 @@ struct DocumentReader: View {
         .searchable(text: $search.query, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFieldFocused)
         .onSubmit(of: .search) {
-            search.begin()
+            search.isActive = true
             search.submit()
         }
         // Searches as you type, once the typing pauses; Return searches at once.
@@ -62,7 +61,7 @@ struct DocumentReader: View {
             guard !search.query.isEmpty else { return }
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            search.begin()
+            search.isActive = true
             search.searchAsTyped()
         }
         // Clearing the field, with its button or Escape, ends the search and its highlights.
@@ -76,7 +75,7 @@ struct DocumentReader: View {
         .focusedSceneValue(\.readerActions, ReaderActions(
             model: model, search: search,
             find: { [weak search, focus = $searchFieldFocused] in
-                search?.begin()
+                search?.isActive = true
                 focus.wrappedValue = true
             },
             goToPage: { [showing = $showingGoToPage] in showing.wrappedValue = true }))
@@ -137,24 +136,20 @@ struct DocumentReader: View {
 
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Picker("Layout", selection: $layout) {
-                    ForEach(PageLayout.allCases) { option in
-                        Label(option.title, systemImage: option.systemImage).tag(option)
-                    }
+                Picker("Layout", selection: display.$layout) {
+                    PageLayout.options
                 }
                 .pickerStyle(.inline)
             } label: {
-                Label("Layout", systemImage: layout.systemImage)
+                Label("Layout", systemImage: display.layout.systemImage)
             }
             .help("Layout")
         }
 
         ToolbarItem(placement: .primaryAction) {
             Menu {
-                Picker("Page Color", selection: $appearance) {
-                    ForEach(PageAppearance.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
+                Picker("Page Color", selection: display.$appearance) {
+                    PageAppearance.options
                 }
                 .pickerStyle(.inline)
             } label: {

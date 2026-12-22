@@ -70,7 +70,14 @@ impl Results {
         growth: Option<Growth>,
     ) -> Option<(ResultsWindow, Range<usize>, Range<usize>)> {
         let is_new = window.is_none();
-        let mut window = window.or_else(|| self.window_around(current))?;
+        let mut window = window.or_else(|| {
+            let at = self.pages.iter().position(|p| (p.first..p.first + p.count).contains(&current))?;
+            let segment = self.segment(self.pages[at].page);
+            let range = self.extend(at..at + 1, &segment, None);
+            let is_open = self.is_finding && range.end == segment.end;
+            let last = (!is_open).then(|| self.pages[range.end - 1].page);
+            Some(ResultsWindow { first: self.pages[range.start].page, last, offers_earlier: false })
+        })?;
         if let Some(growth) = growth
             && (growth == Growth::Earlier || window.last.is_some())
         {
@@ -86,15 +93,6 @@ impl Results {
             window.offers_earlier = range.start > segment.start || (self.is_finding && window.first > 0);
         }
         Some((window, segment, range))
-    }
-
-    fn window_around(&self, current: usize) -> Option<ResultsWindow> {
-        let at = self.pages.iter().position(|p| (p.first..p.first + p.count).contains(&current))?;
-        let segment = self.segment(self.pages[at].page);
-        let range = self.extend(at..at + 1, &segment, None);
-        let is_open = self.is_finding && range.end == segment.end;
-        let last = (!is_open).then(|| self.pages[range.end - 1].page);
-        Some(ResultsWindow { first: self.pages[range.start].page, last, offers_earlier: false })
     }
 
     /// What a window around `page` may cover: every page once the search is over, before then those

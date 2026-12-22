@@ -78,7 +78,21 @@ final class LinkAccessibilityElement: UIAccessibilityElement {
 
 extension DocumentView {
     override var accessibilityElements: [Any]? {
-        get { currentAccessibilityElements() }
+        get {
+            let pages = platformViewport()?.nearbyPages() ?? []
+            let documentID = document.map(ObjectIdentifier.init)
+            let state = ios.accessibility
+            if pages != state.pages || documentID != state.document {
+                state.pages = pages
+                state.document = documentID
+                state.elements = pages.flatMap { page -> [UIAccessibilityElement] in
+                    let links = document?.core.links(page: page) ?? []
+                    return [PageAccessibilityElement(view: self, page: page)]
+                        + links.enumerated().map { LinkAccessibilityElement(view: self, page: page, index: $0, link: $1) }
+                }
+            }
+            return state.elements
+        }
         set {}
     }
 
@@ -120,22 +134,6 @@ extension DocumentView {
         guard let document, document.pages.indices.contains(page), let viewport = platformViewport(),
               let rect = viewport.documentRect(user: userRect ?? document.pages[page].crop, page: page) else { return .zero }
         return UIAccessibility.convertToScreenCoordinates(ios.scrollView.contentView.convert(rect, to: self), in: self)
-    }
-
-    private func currentAccessibilityElements() -> [Any] {
-        let pages = platformViewport()?.nearbyPages() ?? []
-        let documentID = document.map(ObjectIdentifier.init)
-        let state = ios.accessibility
-        if pages != state.pages || documentID != state.document {
-            state.pages = pages
-            state.document = documentID
-            state.elements = pages.flatMap { page -> [UIAccessibilityElement] in
-                let links = document?.core.links(page: page) ?? []
-                return [PageAccessibilityElement(view: self, page: page)]
-                    + links.enumerated().map { LinkAccessibilityElement(view: self, page: page, index: $0, link: $1) }
-            }
-        }
-        return state.elements
     }
 }
 #endif

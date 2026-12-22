@@ -89,7 +89,7 @@ final class FootprintPeak: @unchecked Sendable {
 ///   screenful more than they show before their tiles are replaced, and the
 ///   pages just off screen one screenful (`DocumentView.limitTiles`).
 /// - hayro: per thread of the core its glyph cache (`GLYPH_BUDGET`, 4 MB), its
-///   render buffers (≤ 4 MB measured) and its tile's pixels (4 MB); the
+///   render buffers (≤ 4 MB measured) and a tile in flight (4 MB); the
 ///   decoded page content (`DECODED_BUDGET`, 8 MB) and the search texts
 ///   (`TEXT_BUDGET`, 8 MB). Measured: 108–117 MB given back by a
 ///   memory warning after zooming in a 1440 × 900 window. At the fit the
@@ -112,7 +112,7 @@ struct MemoryBudget {
     }
 
     static var hayroAtFit: Int {
-        workerCount() * (8 << 20) + (8 << 20) + (8 << 20)
+        workerCount() * (4 << 20) + (8 << 20) + (8 << 20)
     }
 
     static let view = 12 << 20

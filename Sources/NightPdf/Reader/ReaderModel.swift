@@ -233,22 +233,6 @@ final class ReaderModel {
     }
 
     #if os(iOS)
-    /// Scrolls about a screenful. Not a jump, so it isn't added to the
-    /// return history.
-    func step(forward: Bool) {
-        if view == nil { DebugLog.scroll("step skipped: no document view") }
-        view?.step(forward: forward)
-    }
-    #endif
-
-    // MARK: - Zoom
-
-    func zoomIn() { view?.zoomIn() }
-    func zoomOut() { view?.zoomOut() }
-    func zoomToActualSize() { view?.zoomToActualSize() }
-    func zoomToFit() { view?.zoomToFit() }
-
-    #if os(iOS)
     // MARK: - Knock to scroll
 
     /// Every window's reader listens while it's active; knocks go to the one
@@ -257,7 +241,7 @@ final class ReaderModel {
         DebugLog.knock("listen \(listens), enabled \(knocks.isEnabled)")
         if listens {
             knocks.addListener(self, isKey: { [weak self] in self?.view?.window?.isKeyWindow == true }) {
-                [weak self] knock in self?.step(forward: knock == .double)
+                [weak self] knock in self?.view?.step(forward: knock == .double)
             }
         } else {
             knocks.removeListener(self)

@@ -431,13 +431,12 @@ impl Document {
         };
         let result = match render::checked_len(&request) {
             Some(len) if address != 0 && bytes_per_row >= tile.width * 4 => POOL.install(|| {
-                pool::with_pixels(len, |pixels| {
-                    pool::with_worker(self, |worker| render::render(worker, &request, pixels)).flatten()?;
-                    // SAFETY: the caller's bitmap holds the tile's rows, and nothing else writes
-                    // to that part of it until this returns.
-                    unsafe { render::copy_bgra(pixels, tile.width, address as *mut u8, bytes_per_row) };
-                    Ok(())
-                })
+                let mut pixels = vec![0; len];
+                pool::with_worker(self, |worker| render::render(worker, &request, &mut pixels)).flatten()?;
+                // SAFETY: the caller's bitmap holds the tile's rows, and nothing else writes
+                // to that part of it until this returns.
+                unsafe { render::copy_bgra(&pixels, tile.width, address as *mut u8, bytes_per_row) };
+                Ok(())
             }),
             _ => Err(CoreError::Failed { message: format!("a bad tile: {tile:?}") }),
         };

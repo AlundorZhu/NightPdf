@@ -171,11 +171,12 @@ extension DocumentView {
         setNeedsLayout()
     }
 
-    var platformSelectedText: String? {
+    /// The selected text; nil when nothing (or only whitespace) is selected.
+    var selectedText: String? {
         ios.selectionView?.selectedText
     }
 
-    func platformClearSelection() {
+    func clearSelection() {
         ios.selectionView?.clearSelection()
     }
 

@@ -147,7 +147,7 @@ struct DocumentViewTests {
         #expect(abs(view.zoom - zoom) < 1e-6, "a zoom the reader chose stays")
         // The tiles' base is the zoom the reader chose, at the screen's
         // density: not the fit's, magnified.
-        let expected = PageLayer.renderScale(backing: view.platformBackingScale, zoom: zoom)
+        let expected = view.platformBackingScale * zoom
         await Self.wait(0.6)
         for _ in 0..<400 where view.livePageLayers.values.contains(where: {
             abs(($0.tiles?.contentsScale ?? 0) - expected) >= 1e-6

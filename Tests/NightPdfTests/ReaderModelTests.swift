@@ -169,7 +169,7 @@ struct ReaderModelTests {
         try await ReadingPositionsTests.withTestDefaults {
             let model = try Self.model()
             let search = try #require(model.search)
-            search.begin()
+            search.isActive = true
             search.query = "the"
             search.submit()
             #expect(search.isFinding)
@@ -188,7 +188,7 @@ struct ReaderModelTests {
             // A reload closes the old reader the same way.
             let old = try Self.model()
             let oldSearch = try #require(old.search)
-            oldSearch.begin()
+            oldSearch.isActive = true
             oldSearch.query = "the"
             oldSearch.submit()
             #expect(oldSearch.isFinding)
@@ -211,8 +211,8 @@ struct ReaderModelTests {
             let firstView = firstHarness.view
             let fit = try firstHarness.fit()
             #expect(first.chosenZoom == nil, "the pages fit the window")
-            first.zoomIn()
-            first.zoomIn()
+            first.view?.zoomIn()
+            first.view?.zoomIn()
             firstView.go(to: Destination(page: 4, left: 72, top: 500), addsToHistory: false)
             let zoom = try #require(first.chosenZoom)
             #expect(abs(zoom - firstView.zoom) < 1e-6 && zoom > 1.5 * fit)
@@ -229,7 +229,7 @@ struct ReaderModelTests {
             let shown = try #require(secondView.readingDestination)
             #expect(shown.page == 4 && abs((shown.top ?? 0) - (spot.top ?? 0)) < 1, "\(shown) vs \(spot)")
 
-            second.zoomToFit()
+            second.view?.zoomToFit()
             #expect(second.chosenZoom == nil)
             let third = second.reopened(with: try HayroDocument(data: data), fileURL: Self.fileURL)
             let thirdHarness = try Harness(data) { third.attach($0, layout: .continuous) }

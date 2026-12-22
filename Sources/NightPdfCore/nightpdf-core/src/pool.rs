@@ -30,9 +30,6 @@ pub static POOL: LazyLock<ThreadPool> = LazyLock::new(|| {
 thread_local! {
     /// This pool thread's workers, by document id.
     static WORKERS: RefCell<HashMap<u64, Worker>> = RefCell::default();
-    /// The tile this pool thread is drawing. Kept for the next one: a fresh buffer would fault in
-    /// new pages (1–4 MB) for every tile.
-    static PIXELS: RefCell<Vec<u8>> = RefCell::default();
 }
 
 /// Runs `body` with this pool thread's worker for the document, made on first use. A panic in it
@@ -46,21 +43,10 @@ pub fn with_worker<T>(document: &Document, body: impl FnOnce(&mut Worker) -> T) 
     })
 }
 
-/// Runs `body` with `len` bytes of this pool thread's pixel buffer.
-pub fn with_pixels<T>(len: usize, body: impl FnOnce(&mut [u8]) -> T) -> T {
-    PIXELS.with_borrow_mut(|pixels| {
-        if pixels.len() < len {
-            pixels.resize(len, 0);
-        }
-        body(&mut pixels[..len])
-    })
-}
-
 /// Runs `change` on every pool thread's workers, by document id, once each is done with what it
-/// is doing now, and frees its pixel buffer: a document closed or was trimmed. Never blocks.
+/// is doing now. Never blocks.
 pub fn change_workers(change: impl Fn(&mut HashMap<u64, Worker>) + Send + Sync + 'static) {
     POOL.spawn_broadcast(move |_| {
-        PIXELS.take();
         autoreleasepool(|_| WORKERS.with_borrow_mut(&change));
     });
 }

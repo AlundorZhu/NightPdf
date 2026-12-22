@@ -32,13 +32,13 @@ enum FileReload {
     /// unfinished, the file is gone, or the task was cancelled. `pageCount`
     /// is the open document's, 0 when the reader shows none.
     @concurrent static func settledContents(of url: URL, pageCount: Int) async -> Contents? {
-        var stamp = stamp(of: url)
+        var stamp = FileStamp(of: url)
         var stillSince = ContinuousClock.now
-        var checked: Stamp?
+        var checked: FileStamp?
         var openable: Contents?
         while !Task.isCancelled {
             try? await Task.sleep(for: FileWatcher.settleDelay)
-            let now = Self.stamp(of: url)
+            let now = FileStamp(of: url)
             guard now == stamp else {
                 stamp = now
                 stillSince = .now
@@ -58,18 +58,6 @@ enum FileReload {
             if ContinuousClock.now - stillSince >= patience { return openable }
         }
         return nil
-    }
-
-    private struct Stamp: Equatable {
-        let date: Date
-        let size: Int
-    }
-
-    private static func stamp(of url: URL) -> Stamp? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)),
-              let date = attributes[.modificationDate] as? Date, let size = attributes[.size] as? Int
-        else { return nil }
-        return Stamp(date: date, size: size)
     }
 
     private static let readQueue: OperationQueue = {

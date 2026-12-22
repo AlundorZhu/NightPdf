@@ -13,8 +13,7 @@ struct DocumentReader: View {
     let model: ReaderModel
     let search: DocumentSearch
 
-    @AppStorage("pageAppearance") private var appearance = PageAppearance.automatic
-    @AppStorage("pageLayout") private var layout = PageLayout.continuous
+    private let display = DisplaySettings()
     @AppStorage("sidebarWidth") private var sidebarWidth = 240.0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -40,7 +39,7 @@ struct DocumentReader: View {
             .overlay(alignment: .top) {
                 if !model.hidesBars {
                     Divider()
-                        .background(Color(.systemBackground), ignoresSafeAreaEdges: .top)
+                        .background(Color(.systemBackground), ignoresSafeAreaEdges: sidebarFillsScreen ? [.top, .horizontal] : .top)
                         .allowsHitTesting(false)
                 }
             }
@@ -92,7 +91,7 @@ struct DocumentReader: View {
     private func startSearch() {
         withAnimation(.snappy) {
             model.hidesBars = false
-            search.begin()
+            search.isActive = true
         }
         searchFieldFocused = true
     }
@@ -101,7 +100,7 @@ struct DocumentReader: View {
 
     private var page: some View {
         ZStack(alignment: .bottom) {
-            ReaderCanvas(model: model, layout: layout, invertsPages: appearance.invertsPages(in: colorScheme),
+            ReaderCanvas(model: model, layout: display.layout, invertsPages: display.appearance.invertsPages(in: colorScheme),
                          highlights: search.highlights,
                          hidesBars: model.hidesBars || (showingSidebar && sidebarFillsScreen),
                          bottomObscuredHeight: model.hidesBars && !search.isActive ? 0 : barHeight,
@@ -198,7 +197,7 @@ struct DocumentReader: View {
                 }
 
                 Section {
-                    DisplaySettingsPickers(layout: $layout, appearance: $appearance)
+                    DisplaySettingsPickers()
 
                     Button {
                         showingKnockSettings = true
