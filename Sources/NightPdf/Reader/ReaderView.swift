@@ -176,6 +176,14 @@ struct DocumentReader: View {
 
     var body: some View {
         reader
+            .overlay(alignment: .top) {
+                if !model.isChromeHidden {
+                    Color.clear
+                        .frame(height: 0)
+                        .background(Color(.systemBackground), ignoresSafeAreaEdges: .top)
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .leading) {
                 if sizeClass == .regular && !showingContents {
                     Color.clear
@@ -199,7 +207,7 @@ struct DocumentReader: View {
                                 withAnimation { showingContents = false }
                             })
                         Divider()
-                            .ignoresSafeArea()
+                            .ignoresSafeArea(edges: .bottom)
                             .overlay {
                                 Color.clear
                                     .frame(width: 20)
@@ -209,7 +217,7 @@ struct DocumentReader: View {
                                     })
                             }
                     }
-                    .background(.ultraThinMaterial, ignoresSafeAreaEdges: .all)
+                    .background(.ultraThinMaterial, ignoresSafeAreaEdges: .bottom)
                     .transition(.move(edge: .leading))
                 }
             }
@@ -316,15 +324,6 @@ struct DocumentReader: View {
                 .accessibilityIdentifier("reader.close")
         }
         .sharedBackgroundVisibility(.hidden)
-
-        if showsSidebar {
-            ToolbarItem(placement: .topBarLeading) {
-                Color.clear
-                    .frame(width: sidebarWidth - 64, height: 1)
-                    .accessibilityHidden(true)
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
 
         if let destination = model.returnStack.last {
             ToolbarItem(placement: .topBarTrailing) {
