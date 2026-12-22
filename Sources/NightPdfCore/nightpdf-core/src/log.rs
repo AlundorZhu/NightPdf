@@ -1,6 +1,8 @@
 //! Log callback into Swift; Rust panics are reported through it as errors.
 
-use std::sync::{Arc, Once, PoisonError, RwLock};
+use std::sync::{Arc, Once};
+
+use parking_lot::RwLock;
 
 pub const ERROR: i32 = 2;
 
@@ -15,7 +17,7 @@ static SINK: RwLock<Option<Arc<dyn LogSink>>> = RwLock::new(None);
 static HOOK: Once = Once::new();
 
 pub fn set_sink(sink: Arc<dyn LogSink>) {
-    *SINK.write().unwrap_or_else(PoisonError::into_inner) = Some(sink);
+    *SINK.write() = Some(sink);
     HOOK.call_once(|| {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -27,7 +29,7 @@ pub fn set_sink(sink: Arc<dyn LogSink>) {
 
 pub fn log(level: i32, message: &str) {
     // Out of the lock before the call, so a sink that panics can't poison or deadlock it.
-    let sink = SINK.read().unwrap_or_else(PoisonError::into_inner).clone();
+    let sink = SINK.read().clone();
     if let Some(sink) = sink {
         sink.log(level.clamp(0, u8::MAX as i32) as u8, message.to_owned());
     }

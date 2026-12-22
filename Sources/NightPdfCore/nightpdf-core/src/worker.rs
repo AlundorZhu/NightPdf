@@ -42,7 +42,6 @@ const MAX_USES: u32 = 4096;
 pub struct Worker {
     pub doc: Arc<Document>,
     cell: Option<WorkerCell>,
-    generation: u64,
     ctx: RenderContext,
     resources: Resources,
     scales: Vec<u64>,
@@ -54,7 +53,6 @@ impl Worker {
         Self {
             doc,
             cell: None,
-            generation: 0,
             ctx: RenderContext::new(1, 1),
             resources: Resources::default(),
             scales: Vec::with_capacity(MAX_SCALES),
@@ -92,7 +90,9 @@ impl Worker {
 
     /// The page's decoded content is now held by the parse this worker renders from.
     pub fn note_decoded(&self, page: u32, bytes: usize) {
-        self.doc.note_decoded(self.generation, page, bytes);
+        if let Some(cell) = &self.cell {
+            self.doc.note_decoded(cell.borrow_owner(), page, bytes);
+        }
     }
 
     fn drop_cell(&mut self) {
@@ -110,7 +110,7 @@ impl Worker {
     /// reusable render state.
     pub fn prepare(&mut self, scale: Option<f64>) -> (&WorkerCell, &mut RenderContext, &mut Resources) {
         let new_scale = scale.map(f64::to_bits).filter(|bits| !self.scales.contains(bits));
-        if (self.cell.is_some() && self.doc.generation() != self.generation)
+        if self.cell.as_ref().is_some_and(|cell| !Arc::ptr_eq(cell.borrow_owner(), &self.doc.pdf()))
             || self.uses >= MAX_USES
             || (new_scale.is_some() && self.scales.len() == MAX_SCALES)
             || self.glyph_cache_bytes() > GLYPH_BUDGET
@@ -121,12 +121,10 @@ impl Worker {
             self.scales.push(bits);
         }
         self.uses += 1;
-        if self.cell.is_none() {
-            let (pdf, generation) = self.doc.current();
-            self.generation = generation;
-            self.cell = Some(WorkerCell::new(pdf, |_| Caches { render: RenderCache::new(), text: InterpreterCache::new() }));
-        }
-        (self.cell.as_ref().unwrap(), &mut self.ctx, &mut self.resources)
+        let cell = self.cell.get_or_insert_with(|| {
+            WorkerCell::new(self.doc.pdf(), |_| Caches { render: RenderCache::new(), text: InterpreterCache::new() })
+        });
+        (cell, &mut self.ctx, &mut self.resources)
     }
 }
 

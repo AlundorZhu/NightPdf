@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use api_support::*;
 use nightpdf_core::api::*;
-use nightpdf_core::pool::{Lane, pool};
 use nightpdf_core::testing;
 use support::pdf::{PageSpec, PdfBuilder, simple, text_content};
 
@@ -175,10 +174,8 @@ fn text_async_and_blocking_agree() {
     let doc = open(fetched("tracemonkey")).unwrap();
     for page in 0..doc.page_count() {
         let blocking = doc.text_blocking(page).unwrap();
-        let token = CancelToken::new();
-        let lane = if page % 2 == 0 { Lane::Interactive } else { Lane::Search };
-        let awaited = block_on(doc.text(page, lane, Some(token.clone()))).unwrap();
-        assert!(!token.is_cancelled());
+        doc.trim();
+        let awaited = block_on(doc.clone().text(page, CancelToken::new())).unwrap();
         assert_eq!(blocking.page(), page);
         assert_eq!(awaited.page(), page);
         assert_eq!(blocking.string(), awaited.string());
@@ -187,7 +184,7 @@ fn text_async_and_blocking_agree() {
     }
     assert!(doc.text_blocking(0).unwrap().string().starts_with("Trace-based Just-in-Time Type Specialization"));
     assert_eq!(doc.text_blocking(doc.page_count()).err(), Some(CoreError::PageRange));
-    assert_eq!(block_on(doc.text(u32::MAX, Lane::Search, None)).err(), Some(CoreError::PageRange));
+    assert_eq!(block_on(doc.clone().text(u32::MAX, CancelToken::new())).err(), Some(CoreError::PageRange));
 }
 
 /// Two lines of Helvetica 20, then invisible text inside the first line's box.
@@ -353,20 +350,9 @@ fn throwing_exports_turn_panics_into_failed() {
     let answer: Vec<Quad> = testing::query(Vec::new(), || panic!("boom in a query"));
     assert!(answer.is_empty());
     // A panic on a pool thread fails that call only; the thread goes on.
-    let failed = pool().run_blocking(Lane::Visible, |_| -> Result<(), CoreError> { panic!("boom on the pool") });
-    assert_eq!(failed, Err(CoreError::Failed { message: "boom on the pool".into() }));
     let doc = open(fetched("tracemonkey")).unwrap();
+    assert_eq!(testing::panic_on_the_pool(&doc), Err(CoreError::Failed { message: "boom on the pool".into() }));
     assert!(render(&doc, tile(0, 1.0, 0.0, 0.0, 64, 64)).is_ok());
-}
-
-#[test]
-fn blocking_calls_are_refused_on_the_pool() {
-    let doc = open(fetched("tracemonkey")).unwrap();
-    let inner = doc.clone();
-    let nested = pool().run_blocking(Lane::Visible, move |_| {
-        Ok((inner.text_blocking(0).err(), render(&inner, tile(0, 1.0, 0.0, 0.0, 8, 8)).err()))
-    });
-    assert_eq!(nested, Ok((Some(CoreError::BlockingOnPool), Some(CoreError::BlockingOnPool))));
 }
 
 #[test]
@@ -374,7 +360,7 @@ fn the_bytes_live_as_long_as_the_document_and_its_workers() {
     let (doc, released) = open_tracked(fetched("tracemonkey"));
     let doc = doc.unwrap();
     render(&doc, tile(0, 1.0, 0.0, 0.0, 64, 64)).unwrap();
-    block_on(doc.text(1, Lane::Search, None)).unwrap();
+    block_on(doc.clone().text(1, CancelToken::new())).unwrap();
     let text = doc.text_blocking(2).unwrap();
     assert!(testing::make_workers(&doc) >= 1);
     std::thread::sleep(Duration::from_millis(50));
@@ -455,12 +441,6 @@ fn glyph_caches_stay_within_budget_through_the_api() {
     }
 }
 
-#[test]
-fn worker_count_is_the_pool_size() {
-    let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
-    assert_eq!(worker_count() as usize, cpus.saturating_sub(1).clamp(2, 6));
-}
-
 /// Records what the core logs.
 struct Recorder(std::sync::Mutex<Vec<(u8, String)>>);
 
@@ -475,88 +455,15 @@ fn panics_are_logged_as_errors() {
     let recorder = Arc::new(Recorder(Default::default()));
     set_log_sink(recorder.clone());
     let _ = testing::guarded(|| -> Result<(), CoreError> { panic!("boom logged in an export") });
-    let _ = pool().run_blocking(Lane::Visible, |_| -> Result<(), CoreError> { panic!("boom logged on the pool") });
+    let _ = testing::panic_on_the_pool(&open(fetched("tracemonkey")).unwrap());
     let logged = recorder.0.lock().unwrap().clone();
-    for message in ["boom logged in an export", "boom logged on the pool"] {
+    for message in ["boom logged in an export", "boom on the pool"] {
         assert!(logged.iter().any(|(level, s)| *level == 2 && s.contains(message)), "{message}: {logged:?}");
     }
     // The document is still usable.
     let doc = open(fetched("tracemonkey")).unwrap();
     assert!(render(&doc, tile(0, 0.2, 0.0, 0.0, 32, 32)).is_ok());
     assert!(!doc.text_blocking(1).unwrap().string().is_empty());
-}
-
-/// The action the API makes of an internal one.
-fn converted(raw: &testing::RawAction, strings: &[u8]) -> Action {
-    let dest = raw.dest;
-    let has = |flag: u32| dest.flags as u32 & flag != 0;
-    match raw.kind {
-        testing::ACTION_GOTO => Action::GoTo {
-            destination: Destination {
-                page: dest.page as u32,
-                left: has(testing::DEST_HAS_LEFT).then_some(dest.left as f64),
-                top: has(testing::DEST_HAS_TOP).then_some(dest.top as f64),
-            },
-        },
-        testing::ACTION_URI => Action::Uri { uri: support::string(strings, raw.str_off, raw.str_len) },
-        testing::ACTION_NAMED => Action::Named {
-            action: match raw.named {
-                testing::NAMED_NEXT => NamedAction::Next,
-                testing::NAMED_PREV => NamedAction::Previous,
-                testing::NAMED_FIRST => NamedAction::First,
-                _ => NamedAction::Last,
-            },
-        },
-        _ => Action::Unsupported,
-    }
-}
-
-#[test]
-fn pages_links_and_outline_are_the_internal_results() {
-    for (name, bytes) in support::documents() {
-        let doc = open(bytes).unwrap();
-        let infos = testing::page_infos(&doc);
-        assert_eq!(doc.page_count() as usize, infos.len(), "{name}");
-        for (b, info) in doc.pages().iter().zip(&infos) {
-            assert_eq!([b.crop.x0, b.crop.y0, b.crop.x1, b.crop.y1], [info.crop_x0, info.crop_y0, info.crop_x1, info.crop_y1]);
-            assert_eq!(b.rotation as i32, info.rotation);
-            assert_eq!((b.width, b.height), (info.width, info.height));
-            let t = b.to_display;
-            assert_eq!([t.a, t.b, t.c, t.d, t.tx, t.ty], info.transform);
-        }
-        for page in 0..doc.page_count() {
-            let (raw, quads, strings) = testing::links(&doc, page);
-            let links = doc.links(page).unwrap();
-            assert_eq!(links.len(), raw.len());
-            for (l, r) in links.iter().zip(&raw) {
-                assert_eq!([l.rect.x0, l.rect.y0, l.rect.x1, l.rect.y1], [r.rect.x0, r.rect.y0, r.rect.x1, r.rect.y1].map(f64::from));
-                let first = r.quad_first as usize;
-                let want: Vec<_> = quads[first..first + r.quad_count as usize]
-                    .iter()
-                    .map(|q| [q.x0, q.y0, q.x1, q.y1, q.x2, q.y2, q.x3, q.y3].map(f64::from))
-                    .collect();
-                let got: Vec<_> = l.quads.iter().map(|q| [q.x0, q.y0, q.x1, q.y1, q.x2, q.y2, q.x3, q.y3]).collect();
-                assert_eq!(got, want);
-                assert_eq!(l.action, converted(&r.action, &strings));
-            }
-        }
-        fn flatten(items: &[OutlineItem], depth: u32, out: &mut Vec<(u32, Option<String>, Action)>) {
-            for item in items {
-                out.push((depth, item.title.clone(), item.action.clone()));
-                flatten(&item.children, depth + 1, out);
-            }
-        }
-        let mut flat = Vec::new();
-        flatten(&doc.outline().unwrap(), 0, &mut flat);
-        let (raw, strings) = testing::outline(&doc);
-        assert_eq!(flat.len(), raw.len());
-        for ((depth, title, action), item) in flat.iter().zip(&raw) {
-            assert_eq!(*depth, item.depth);
-            let raw_title = support::string(&strings, item.title_off, item.title_len);
-            assert_eq!(title.as_deref(), (item.has_title != 0).then_some(raw_title.as_str()));
-            assert_eq!(*action, converted(&item.action, &strings));
-        }
-    }
 }
 
 #[test]
@@ -584,7 +491,7 @@ fn tiles_are_drawn_with_the_flags_they_ask_for() {
                 let t = Tile { night, ..tile(page, 1.5, 33.25, 47.5, 300, 200) };
                 let request = support::tile(page, flags, 1.5, 33.25, 47.5, 300, 200);
                 let mut want = vec![0; 300 * 200 * 4];
-                assert_eq!(worker.render(&request, &mut want), Ok(testing::OK));
+                assert_eq!(worker.render(&request, &mut want), Ok(()));
                 assert!(render(&doc, t).unwrap() == want, "{name} page {page} {t:?}");
             }
         }

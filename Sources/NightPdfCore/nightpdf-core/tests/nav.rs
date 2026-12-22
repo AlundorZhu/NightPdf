@@ -1,12 +1,11 @@
 mod support;
 
-use nightpdf_core::api::CoreError;
-use nightpdf_core::*;
+use nightpdf_core::api::{Action, CoreError, Destination, NamedAction, OutlineItem};
 use support::pdf::PdfBuilder;
 use support::*;
 
 /// basicapi.pdf's links: page, rect, then either (target page, x, y) or a URL.
-const BASICAPI_LINKS: [(u32, [f32; 4], Result<(i32, f32, f32), &str>); 5] = [
+const BASICAPI_LINKS: [(u32, [f64; 4], Result<(u32, f64, f64), &str>); 5] = [
     (0, [45.35, 710.87, 115.89, 724.84], Ok((1, 0.000, 841.890))),
     (0, [117.92, 711.52, 549.92, 724.18], Ok((1, 0.000, 841.890))),
     (0, [60.62, 697.08, 141.95, 709.88], Ok((2, 0.000, 841.890))),
@@ -19,64 +18,56 @@ fn basicapi_links_and_their_destinations() {
     let doc = open(fetched("basicapi")).unwrap();
     let mut all = Vec::new();
     for page in 0..doc.page_count() {
-        for l in doc.links(page) {
+        for l in doc.0.links(page).unwrap() {
             all.push((page, l));
         }
     }
     assert_eq!(all.len(), BASICAPI_LINKS.len());
     for ((page, l), (want_page, rect, target)) in all.iter().zip(BASICAPI_LINKS) {
         assert_eq!(*page, want_page);
-        let r = l.link.rect;
+        let r = l.rect;
         for (got, want) in [r.x0, r.y0, r.x1, r.y1].iter().zip(rect) {
             assert!((got - want).abs() <= 0.1, "{l:?} vs {rect:?}");
         }
         assert!(l.quads.is_empty());
-        let a = l.link.action;
-        match target {
-            Ok((p, x, y)) => {
-                assert_eq!(a.kind, ACTION_GOTO);
-                assert_eq!(a.dest.page, p);
-                assert_eq!(a.dest.fit, FIT_XYZ);
-                assert_eq!(a.dest.flags as u32, DEST_HAS_LEFT | DEST_HAS_TOP);
-                assert!((a.dest.left - x).abs() < 0.01 && (a.dest.top - y).abs() < 0.01, "{a:?}");
+        match (&l.action, target) {
+            (Action::GoTo { destination }, Ok((page, x, y))) => {
+                assert_eq!(destination.page, page);
+                assert!((destination.left.unwrap() - x).abs() < 0.01 && (destination.top.unwrap() - y).abs() < 0.01, "{l:?}");
             }
-            Err(uri) => {
-                assert_eq!(a.kind, ACTION_URI);
-                assert_eq!(l.uri, uri);
-            }
+            (Action::Uri { uri }, Err(want)) => assert_eq!(uri, want),
+            _ => panic!("{l:?}"),
         }
     }
+}
+
+/// The outline's entries in reading order, with their depths.
+fn flat(items: Vec<OutlineItem>, depth: u32) -> Vec<(u32, Option<String>, Action)> {
+    let entry = |item: OutlineItem| [(depth, item.title, item.action)].into_iter().chain(flat(item.children, depth + 1));
+    items.into_iter().flat_map(entry).collect()
 }
 
 #[test]
 fn basicapi_outline_titles_nesting_and_destinations() {
     let doc = open(fetched("basicapi")).unwrap();
-    let expected = [
-        (0, "INDEX", false, 0, 0.000, 841.890),
-        (0, "Chapter 1", false, 1, 0.000, 841.890),
-        (1, "Paragraph 1.1", false, 2, 0.000, 841.890),
-    ];
-    let outline = doc.outline();
+    let expected = [(0, "INDEX", 0), (0, "Chapter 1", 1), (1, "Paragraph 1.1", 2)];
+    let outline = flat(doc.0.outline().unwrap(), 0);
     assert_eq!(outline.len(), expected.len());
-    for ((item, title), (depth, t, open, page, x, y)) in outline.iter().zip(expected) {
-        assert_eq!((item.depth, title.as_str(), item.has_title, item.is_open == 1), (depth, t, 1, open));
-        assert_eq!(item.action.kind, ACTION_GOTO);
-        let d = item.action.dest;
-        assert_eq!(d.page, page);
-        assert!((d.left - x).abs() < 0.01 && (d.top - y).abs() < 0.01, "{title}: {d:?}");
+    for ((depth, title, action), (want_depth, want_title, page)) in outline.iter().zip(expected) {
+        assert_eq!((*depth, title.as_deref()), (want_depth, Some(want_title)));
+        let Action::GoTo { destination: d } = action else { panic!("{action:?}") };
+        assert_eq!((d.page, d.left), (page, Some(0.0)));
+        assert!((d.top.unwrap() - 841.89).abs() < 0.01, "{want_title}: {d:?}");
     }
 }
 
 #[test]
 fn pages_without_links_and_bad_arguments() {
     let doc = open(fetched("basicapi")).unwrap();
-    assert!(doc.links(1).is_empty());
     assert_eq!(doc.0.links(1), Ok(Vec::new()));
-    assert!(doc.links(9).is_empty());
     assert_eq!(doc.0.links(9), Err(CoreError::PageRange));
     assert_eq!(doc.0.links(u32::MAX), Err(CoreError::PageRange));
     let plain = open(support::pdf::simple(&[support::pdf::PageSpec::new("", "")])).unwrap();
-    assert!(plain.outline().is_empty());
     assert_eq!(plain.0.outline(), Ok(Vec::new()));
 }
 
@@ -167,58 +158,49 @@ fn nav_fixture() -> Vec<u8> {
     b.finish(catalog, "")
 }
 
-fn goto(page: i32, fit: u8, left: Option<f32>, top: Option<f32>) -> RawAction {
-    let flags = left.map_or(0, |_| DEST_HAS_LEFT) | top.map_or(0, |_| DEST_HAS_TOP);
-    RawAction {
-        kind: ACTION_GOTO,
-        dest: RawDest { page, fit, flags: flags as u8, left: left.unwrap_or(0.0), top: top.unwrap_or(0.0) },
-        ..Default::default()
-    }
+fn goto(page: u32, left: Option<f64>, top: Option<f64>) -> Action {
+    Action::GoTo { destination: Destination { page, left, top } }
 }
 
-fn kind(kind: u8) -> RawAction {
-    RawAction { kind, dest: RawDest { page: -1, ..Default::default() }, ..Default::default() }
+fn uri(uri: &str) -> Action {
+    Action::Uri { uri: uri.into() }
 }
 
 #[test]
 fn generated_links_cover_every_destination_and_action() {
     let doc = open(nav_fixture()).unwrap();
-    let links = doc.links(0);
-    let actions: Vec<RawAction> =
-        links.iter().map(|l| RawAction { str_off: 0, str_len: 0, ..l.link.action }).collect();
-    let named = |n| RawAction { named: n, ..kind(ACTION_NAMED) };
+    let links = doc.0.links(0).unwrap();
     let expected = vec![
-        goto(2, FIT_H, None, Some(500.0)),
-        goto(1, FIT_FIT, None, None),
-        goto(3, FIT_BH, None, Some(300.0)),
-        kind(ACTION_URI),
-        named(NAMED_NEXT),
-        goto(3, FIT_R, Some(70.0), Some(730.0)),
-        kind(ACTION_OTHER), // GoToR
-        kind(ACTION_OTHER), // unknown name
+        goto(2, None, Some(500.0)),
+        goto(1, None, None),
+        goto(3, None, Some(300.0)),
+        uri("https://example.com/a?b=1"),
+        Action::Named { action: NamedAction::Next },
+        goto(3, Some(70.0), Some(730.0)),
+        Action::Unsupported, // GoToR
+        Action::Unsupported, // unknown name
         // (hidden link skipped)
-        kind(ACTION_NONE),
-        kind(ACTION_OTHER), // Launch
-        kind(ACTION_OTHER), // unknown named action
-        goto(1, FIT_XYZ, None, Some(700.0)),
-        goto(2, FIT_XYZ, Some(10.0), Some(20.0)),
-        goto(0, FIT_V, Some(33.0), None),
-        goto(0, FIT_BV, Some(44.0), None),
-        goto(0, FIT_B, None, None),
-        kind(ACTION_OTHER), // page index out of range
-        goto(0, FIT_XYZ, Some(1.0), Some(2.0)),
-        goto(1, FIT_FIT, None, None),
-        kind(ACTION_OTHER), // dangling name-tree entry
-        goto(2, FIT_FIT, None, None),
-        kind(ACTION_OTHER), // JavaScript
+        Action::Unsupported,
+        Action::Unsupported, // Launch
+        Action::Unsupported, // unknown named action
+        goto(1, None, Some(700.0)),
+        goto(2, Some(10.0), Some(20.0)),
+        goto(0, Some(33.0), None),
+        goto(0, Some(44.0), None),
+        goto(0, None, None),
+        Action::Unsupported, // page index out of range
+        goto(0, Some(1.0), Some(2.0)),
+        goto(1, None, None),
+        Action::Unsupported, // dangling name-tree entry
+        goto(2, None, None),
+        Action::Unsupported, // JavaScript
     ];
-    assert_eq!(actions.len(), expected.len());
-    for (i, (got, want)) in actions.iter().zip(&expected).enumerate() {
-        assert_eq!(got, want, "link {i}");
+    assert_eq!(links.len(), expected.len());
+    for (i, (link, want)) in links.iter().zip(&expected).enumerate() {
+        assert_eq!(link.action, *want, "link {i}");
     }
-    assert_eq!(links[3].uri, "https://example.com/a?b=1");
     // The reversed /Rect is normalised.
-    let r = links[1].link.rect;
+    let r = links[1].rect;
     assert_eq!([r.x0, r.y0, r.x1, r.y1], [72.0, 686.0, 200.0, 702.0]);
     // QuadPoints in Acrobat's order (tl tr bl br) come out bl br tr tl.
     let q = &links[5].quads;
@@ -232,29 +214,15 @@ fn generated_links_cover_every_destination_and_action() {
 #[test]
 fn generated_outline_walks_titles_nesting_and_cycles() {
     let doc = open(nav_fixture()).unwrap();
-    let outline = doc.outline();
-    let got: Vec<(u32, &str, u8, bool)> =
-        outline.iter().map(|(it, t)| (it.depth, t.as_str(), it.has_title, it.is_open == 1)).collect();
-    assert_eq!(got, vec![
-        (0, "Über Kapitel ✓ 日本", 1, true),
-        (1, "PDFDoc ﬁnal — dash", 1, false),
-        (1, "Closed with kids", 1, false),
-        (2, "Grandchild URI", 1, false),
-        (0, "", 0, false),
-        (0, "No destination", 1, false),
+    let entry = |depth, title: Option<&str>, action| (depth, title.map(str::to_owned), action);
+    assert_eq!(flat(doc.0.outline().unwrap(), 0), vec![
+        entry(0, Some("Über Kapitel ✓ 日本"), goto(0, Some(0.0), Some(792.0))),
+        entry(1, Some("PDFDoc ﬁnal — dash"), goto(1, None, None)),
+        entry(1, Some("Closed with kids"), goto(3, None, Some(300.0))),
+        entry(2, Some("Grandchild URI"), uri("https://example.org")),
+        entry(0, None, Action::Named { action: NamedAction::Last }),
+        entry(0, Some("No destination"), Action::Unsupported),
     ]);
-    let actions: Vec<RawAction> = outline.iter().map(|(it, _)| RawAction { str_off: 0, str_len: 0, ..it.action }).collect();
-    assert_eq!(actions, vec![
-        goto(0, FIT_XYZ, Some(0.0), Some(792.0)),
-        goto(1, FIT_FIT, None, None),
-        goto(3, FIT_BH, None, Some(300.0)),
-        kind(ACTION_URI),
-        RawAction { named: NAMED_LAST, ..kind(ACTION_NAMED) },
-        kind(ACTION_NONE),
-    ]);
-    let uri = outline[3].0.action;
-    let (_, strings) = testing::outline(&doc.0);
-    assert_eq!(string(&strings, uri.str_off, uri.str_len), "https://example.org");
 }
 
 #[test]
@@ -277,6 +245,6 @@ fn text_strings_decode_every_encoding() {
         b.set(outlines, format!("<< /First {item} 0 R /Last {item} 0 R >>"));
         b.set(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R /Outlines {outlines} 0 R >>"));
         let doc = open(b.finish(catalog, "")).unwrap();
-        assert_eq!(doc.outline()[0].1, want, "{raw}");
+        assert_eq!(doc.0.outline().unwrap()[0].title.as_deref(), Some(want), "{raw}");
     }
 }

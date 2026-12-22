@@ -27,8 +27,7 @@ struct OutlineEntry: Identifiable, Sendable, Equatable {
 
 /// An open PDF, parsed by the Rust core (hayro). The bytes are shared with
 /// Rust without a copy. Everything that interprets page content (tiles, text)
-/// runs on the core's own threads, where each thread keeps its own worker for
-/// this document; the rest is cheap and safe on any thread.
+/// runs on the core's thread pool; the rest is cheap and safe on any thread.
 final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
     enum OpenError: Error, Equatable {
         /// Not a PDF, damaged beyond repair, password protected, or an encryption hayro can't read.
@@ -70,7 +69,7 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
 
     private static let nextID = Atomic<UInt64>(0)
 
-    /// The most threads the core renders on.
+    /// The core's threads: one per processor core.
     static var workerCount: Int { Int(NightPdfCore.workerCount()) }
 
     /// Lets the core's threads drop every document's glyph caches and render
@@ -126,8 +125,8 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
 
     // MARK: - Text
 
-    /// Extracts the page's text on the core's threads, ahead of the tiles (a
-    /// press or a drag waits for it). Kept by the core (the last 24 pages).
+    /// Extracts the page's text on the core's threads. Kept by the core (the
+    /// last 24 pages).
     func text(onPage page: Int) async throws -> PageText {
         guard page >= 0, page < pageCount else { throw Failure.pageRange }
         let core = core
@@ -135,25 +134,10 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
         let extracted: NightPdfCore.PageText
         do {
             extracted = try await withTaskCancellationHandler {
-                try await core.text(page: UInt32(page), lane: .interactive, cancel: token)
+                try await core.text(page: UInt32(page), cancel: token)
             } onCancel: {
                 token.cancel()
             }
-        } catch {
-            throw Self.translated(error)
-        }
-        return PageText(extracted, pageIndex: page)
-    }
-
-    /// Like `text(onPage:)`, but blocks the
-    /// calling thread until the page's text is extracted, which waits only
-    /// for the core's threads to finish what they are drawing (not for the
-    /// tiles queued behind). For a selection that needs a page right away.
-    func textSync(onPage page: Int) throws -> PageText {
-        guard page >= 0, page < pageCount else { throw Failure.pageRange }
-        let extracted: NightPdfCore.PageText
-        do {
-            extracted = try core.textBlocking(page: UInt32(page))
         } catch {
             throw Self.translated(error)
         }
@@ -286,7 +270,7 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
     // MARK: - Rendering
 
     /// Renders a tile, blocking until it's done. For the tiled page layers'
-    /// drawing threads; never on one of the core's threads.
+    /// drawing threads.
     func renderTile(_ tile: Tile) -> CGImage? {
         let length = tile.width * tile.height * 4
         guard let buffer = pixels(tile),
@@ -314,7 +298,7 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
     /// until it's done: no image for Core Graphics to draw, which converts
     /// it into buffers of its own and keeps them (2–3 MB a drawing thread,
     /// 55 MB at the Mac's top zoom in a 6K window). For the tiled page
-    /// layers' drawing threads; never on one of the core's threads.
+    /// layers' drawing threads.
     func renderTile(_ tile: Tile, into target: TileTarget) -> Bool {
         let length = tile.width * tile.height * 4
         guard let buffer = pixels(tile) else { return false }
@@ -393,9 +377,6 @@ final class HayroDocument: @unchecked Sendable, MemoryPressure.Trimmable {
         switch error as? NightPdfCore.CoreError {
         case .Cancelled: return CancellationError()
         case .PageRange: return Failure.pageRange
-        case .BlockingOnPool:
-            assertionFailure("a blocking call on one of the core's threads")
-            return Failure.failed
         default:
             DebugLog.hayro(level: 1, "\(error)")
             return Failure.failed

@@ -12,12 +12,11 @@ use std::sync::Arc;
 use nightpdf_core::api::{self, ByteSource, CoreError, PageText};
 use nightpdf_core::testing;
 pub use nightpdf_core::testing::{
-    ACTION_GOTO, ACTION_NAMED, ACTION_NONE, ACTION_OTHER, ACTION_URI, DEST_HAS_LEFT, DEST_HAS_TOP, ERR_ARGUMENT,
-    ERR_PAGE_RANGE, FIT_B, FIT_BH, FIT_BV, FIT_FIT, FIT_H, FIT_R, FIT_V,
-    FIT_XYZ, ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, NAMED_FIRST, NAMED_LAST, NAMED_NEXT, NAMED_PREV, OK,
-    PageInfo, QuadF, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS, RawAction, RawDest, RawLink,
-    RawOutlineItem, RectF, TextItem, TextLine, TileRequest,
+    ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, QuadF, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS, RectF,
+    TextItem, TextLine, TileRequest,
 };
+
+pub const OK: Result<(), CoreError> = Ok(());
 
 pub fn assets() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Tests/Assets"))
@@ -62,60 +61,25 @@ impl Doc {
         self.0.page_count()
     }
 
-    pub fn infos(&self) -> Vec<PageInfo> {
-        testing::page_infos(&self.0)
-    }
-
-    /// The page's links before conversion, each with its quads and URI.
-    pub fn links(&self, page: u32) -> Vec<Link> {
-        let (links, quads, strings) = testing::links(&self.0, page);
-        links
-            .into_iter()
-            .map(|link| {
-                let first = link.quad_first as usize;
-                let quads = quads[first..first + link.quad_count as usize].to_vec();
-                let uri = string(&strings, link.action.str_off, link.action.str_len);
-                Link { link, quads, uri }
-            })
-            .collect()
-    }
-
-    /// The outline before conversion: entries in pre-order with their titles.
-    pub fn outline(&self) -> Vec<(RawOutlineItem, String)> {
-        let (items, strings) = testing::outline(&self.0);
-        items.into_iter().map(|item| (item, string(&strings, item.title_off, item.title_len))).collect()
-    }
-
     /// A worker of this document on the calling thread.
     pub fn worker(&self) -> Worker {
         Worker(RefCell::new(testing::Worker::new(&self.0)))
     }
 }
 
-pub fn string(strings: &[u8], off: u32, len: u32) -> String {
-    String::from_utf8(strings[off as usize..(off + len) as usize].to_vec()).unwrap()
-}
-
-#[derive(Debug)]
-pub struct Link {
-    pub link: RawLink,
-    pub quads: Vec<QuadF>,
-    pub uri: String,
-}
-
 pub struct Worker(pub RefCell<testing::Worker>);
 
 impl Worker {
-    /// The status code and the pixels; a caught panic fails the test.
-    pub fn render(&self, tile: TileRequest) -> (i32, Vec<u8>) {
+    /// The result and the pixels.
+    pub fn render(&self, tile: TileRequest) -> (Result<(), CoreError>, Vec<u8>) {
         let mut buf = vec![7u8; tile.width as usize * tile.height as usize * 4];
-        let rc = self.0.borrow_mut().render(&tile, &mut buf).expect("render panicked");
+        let rc = self.0.borrow_mut().render(&tile, &mut buf);
         (rc, buf)
     }
 
     /// The whole page at `scale`, one tile.
     pub fn render_page(&self, doc: &Doc, page: u32, scale: f64, flags: u32) -> (u32, u32, Vec<u8>) {
-        let info = doc.infos()[page as usize];
+        let info = doc.0.pages()[page as usize];
         let (w, h) = ((info.width * scale).ceil() as u32, (info.height * scale).ceil() as u32);
         let (rc, buf) = self.render(tile(page, flags, scale, 0.0, 0.0, w, h));
         assert_eq!(rc, OK);

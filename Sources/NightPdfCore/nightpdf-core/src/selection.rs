@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::api::{
-    CancelToken, CoreError, Document, Lane, PageQuads, PageText, Quad, TextPosition, TextRange, TextSpan, TextUnit,
+    CoreError, Document, PageQuads, PageText, Quad, TextPosition, TextRange, TextSpan, TextUnit,
     quad_contains, query,
 };
 
@@ -12,11 +12,11 @@ fn ordered(span: TextSpan) -> (TextPosition, TextPosition) {
 }
 
 fn loaded(doc: &Document, page: u32, load: bool) -> Option<Arc<PageText>> {
-    if load { doc.text_blocking(page).ok() } else { doc.texts.get(page) }
+    if load { doc.text_blocking(page).ok() } else { doc.kept_text(page) }
 }
 
 fn len(doc: &Document, page: u32) -> u32 {
-    doc.texts.get(page).map_or(0, |text| text.inner.utf16_len())
+    doc.kept_text(page).map_or(0, |text| text.inner.utf16_len())
 }
 
 fn last_page(doc: &Document, end: TextPosition) -> u32 {
@@ -85,20 +85,16 @@ pub fn text(doc: &Document, span: TextSpan, load: bool) -> String {
 
 pub fn is_loaded(doc: &Document, span: TextSpan) -> bool {
     let (start, end) = ordered(span);
-    (start.page..=last_page(doc, end)).all(|page| doc.texts.get(page).is_some())
+    (start.page..=last_page(doc, end)).all(|page| doc.kept_text(page).is_some())
 }
 
-pub async fn text_loading(
-    doc: &Document,
-    span: TextSpan,
-    cancel: Option<Arc<CancelToken>>,
-) -> Result<String, CoreError> {
+pub async fn text_loading(doc: &Arc<Document>, span: TextSpan) -> Result<String, CoreError> {
     let (start, end) = ordered(span);
     let last = last_page(doc, end);
     let mut parts = Vec::new();
     if start.page <= last {
         for page in start.page..=last {
-            let text = doc.text(page, Lane::Interactive, cancel.clone()).await?;
+            let text = doc.load_text(page).await?;
             parts.push(query(String::new(), || part_text(&text, start, end, page)));
         }
     }
@@ -113,7 +109,7 @@ pub fn quads(doc: &Document, span: TextSpan, first: u32, last: u32) -> Vec<PageQ
     }
     (from..=to)
         .filter_map(|page| {
-            let text = doc.texts.get(page)?;
+            let text = doc.kept_text(page)?;
             let (a, b) = part(start, end, page, text.inner.utf16_len())?;
             let quads = text.quads(a, b);
             (!quads.is_empty()).then_some(PageQuads { page, quads })
@@ -123,7 +119,7 @@ pub fn quads(doc: &Document, span: TextSpan, first: u32, last: u32) -> Vec<PageQ
 
 pub fn range_on_page(doc: &Document, span: TextSpan, page: u32) -> Option<TextRange> {
     let (start, end) = ordered(span);
-    let (a, b) = part(start, end, page, doc.texts.get(page)?.inner.utf16_len())?;
+    let (a, b) = part(start, end, page, doc.kept_text(page)?.inner.utf16_len())?;
     Some(TextRange { start: a, end: b })
 }
 
@@ -163,13 +159,13 @@ pub fn offset_between(doc: &Document, from: TextPosition, to: TextPosition) -> i
 }
 
 pub fn end_of_page(doc: &Document, page: u32) -> TextPosition {
-    TextPosition { page, offset: doc.texts.get(page).map_or(END, |text| text.inner.utf16_len()) }
+    TextPosition { page, offset: doc.kept_text(page).map_or(END, |text| text.inner.utf16_len()) }
 }
 
 /// A line at the edge of the character after the position, or the trailing edge of the one
 /// before it at the end of a line.
 pub fn caret(doc: &Document, position: TextPosition) -> Option<Quad> {
-    let text = doc.texts.get(position.page)?;
+    let text = doc.kept_text(position.page)?;
     let (offset, len) = (position.offset, text.inner.utf16_len());
     let leading = if offset < len { text.quads(offset, offset + 1).first().copied() } else { None };
     if let Some(q) = leading {

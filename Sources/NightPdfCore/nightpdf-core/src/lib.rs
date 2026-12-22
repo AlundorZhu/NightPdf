@@ -6,12 +6,10 @@ mod annots;
 pub mod api;
 mod bytes;
 mod doc;
-mod kept;
 mod log;
 mod nav;
 pub mod night;
-#[doc(hidden)]
-pub mod pool;
+mod pool;
 mod render;
 mod search;
 mod selection;

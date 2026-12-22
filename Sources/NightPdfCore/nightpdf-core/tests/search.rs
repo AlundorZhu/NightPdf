@@ -6,8 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
-use api_support::{block_on, fetched, open};
-use nightpdf_core::api::{Document, Search, TextRange};
+use api_support::{block_on, fetched, open, render, tile};
+use nightpdf_core::api::{CancelToken, Document, Search, TextRange};
 use nightpdf_core::testing;
 use proptest::prelude::*;
 use support::pdf::{PageSpec, simple};
@@ -40,12 +40,12 @@ fn collect(search: &Search) -> (Vec<(u32, TextRange)>, bool) {
     }
 }
 
-fn search(doc: &Document, query: &str, start: u32, limit: usize) -> (Vec<(u32, TextRange)>, bool) {
+fn search(doc: &Arc<Document>, query: &str, start: u32, limit: usize) -> (Vec<(u32, TextRange)>, bool) {
     collect(&testing::search(doc, query, start, limit))
 }
 
-fn all(doc: &Document, query: &str) -> Vec<(u32, TextRange)> {
-    collect(&doc.search(query.into(), 0).unwrap()).0
+fn all(doc: &Arc<Document>, query: &str) -> Vec<(u32, TextRange)> {
+    collect(&doc.clone().search(query.into(), 0).unwrap()).0
 }
 
 fn substring(utf16: &[u16], range: TextRange) -> String {
@@ -60,7 +60,7 @@ fn phrases_match_across_line_breaks() {
     let (page, range) = found[0];
     let text = doc.text_blocking(page).unwrap();
     assert_eq!(substring(&testing::utf16(&text), range), "night\nvision", "the range is in the page's own text");
-    assert_eq!(block_on(doc.snippet(page, range, None)).unwrap().matched, "night vision");
+    assert_eq!(block_on(doc.clone().snippet(page, range, CancelToken::new())).unwrap().matched, "night vision");
 
     // However the query is spaced or cased.
     assert_eq!(all(&doc, "  NIGHT \t vision "), found);
@@ -179,6 +179,17 @@ fn results_come_in_page_order() {
     assert_eq!(testing::search_texts(&doc), (0, 0));
 }
 
+/// With every thread searching, a tile is drawn between two pages, not after the last one.
+#[test]
+fn a_tile_does_not_wait_for_a_search() {
+    let lines = vec!["Wear goggles for night vision."; 20];
+    let doc = pages(&vec![&lines[..]; 3_000]);
+    let search = doc.clone().search("night".into(), 0).unwrap();
+    assert!(render(&doc, tile(0, 1.0, 0.0, 0.0, 256, 256)).is_ok());
+    assert!(testing::search_texts(&doc).0 < 3_000, "the search was over before the tile");
+    assert_eq!(collect(&search).0.len(), 60_000);
+}
+
 /// The search starts at the given page, goes on to the last one, then from the first page
 /// back round to it.
 #[test]
@@ -217,10 +228,10 @@ fn page_texts_stay_within_budget() {
 fn snippets_are_made_for_results() {
     let doc = open(fetched("tracemonkey")).unwrap();
     let (page, range) = all(&doc, "tracemonkey")[0];
-    let snippet = block_on(doc.snippet(page, range, None)).unwrap();
+    let snippet = block_on(doc.clone().snippet(page, range, CancelToken::new())).unwrap();
     assert_eq!(snippet.matched.to_lowercase(), "tracemonkey");
     doc.drop_search_texts();
-    assert_eq!(block_on(doc.snippet(page, range, None)).unwrap(), snippet);
+    assert_eq!(block_on(doc.clone().snippet(page, range, CancelToken::new())).unwrap(), snippet);
 }
 
 fn snippet(text: &str, matched: &str, occurrence: usize) -> (String, String, String) {

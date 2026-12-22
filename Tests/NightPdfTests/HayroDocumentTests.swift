@@ -63,7 +63,7 @@ struct HayroDocumentTests {
         let urls = links.compactMap { if case .url(let u) = $0.action { u } else { nil } }
         #expect(goTos.count == 4)
         #expect(urls.isEmpty)
-        #expect(goTos.first == PageDestination(pageIndex: 1, left: 0, top: CGFloat(Float(841.89))))
+        #expect(goTos.first == PageDestination(pageIndex: 1, left: 0, top: 841.89))
         let first = try #require(links.first)
         #expect(abs(first.rect.minX - 45.35) < 0.1 && abs(first.rect.maxY - 724.84) < 0.1)
         #expect(first.contains(CGPoint(x: first.rect.midX, y: first.rect.midY)))

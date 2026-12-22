@@ -7,27 +7,25 @@
 //! per document; `Document` itself is an ordinary `Send + Sync` object.
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use hayro::hayro_syntax::PdfData;
+use lru::LruCache;
+use parking_lot::Mutex;
 
 use crate::bytes::Borrowed;
 pub use crate::bytes::ByteSource;
-use crate::types::{
-    ACTION_GOTO, ACTION_NAMED, ACTION_URI, DEST_HAS_LEFT, DEST_HAS_TOP, ERR_NO_PAGES,
-    ERR_PAGE_RANGE, ITEM_INVISIBLE, ITEM_NEWLINE, NAMED_FIRST, NAMED_LAST, NAMED_NEXT, NAMED_PREV,
-    OK, RENDER_EMBOLDEN, RENDER_NIGHT, RawAction, RawOutlineItem, QuadF, RectF,
-    TileRequest,
-};
+use crate::types::{ITEM_INVISIBLE, ITEM_NEWLINE, QuadF, RENDER_EMBOLDEN, RENDER_NIGHT, TileRequest};
 use crate::log;
 pub use crate::log::LogSink;
 use crate::nav::Nav;
-pub use crate::pool::{CancelToken, Lane};
-use crate::pool::{ThreadState, pool};
-use crate::worker::panic_message;
-use crate::{doc, kept, render, search, selection, text};
+pub use crate::pool::CancelToken;
+use crate::pool::{self, POOL};
+use crate::worker::{Worker, panic_message};
+use crate::{doc, render, search, selection, text};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Error)]
 pub enum CoreError {
@@ -39,9 +37,7 @@ pub enum CoreError {
     PageRange,
     /// The call's `CancelToken` was cancelled before its result arrived.
     Cancelled,
-    /// A blocking call made on a pool thread, where it could wait for itself.
-    BlockingOnPool,
-    /// A caught panic, a tile past the limits, or no pool thread.
+    /// A caught panic, or a tile past the limits.
     Failed { message: String },
 }
 
@@ -221,17 +217,17 @@ pub fn set_log_sink(sink: Arc<dyn LogSink>) {
     log::set_sink(sink);
 }
 
-/// The most pool threads that run hayro.
+/// The threads that run hayro: one per core.
 #[uniffi::export]
 pub fn worker_count() -> u32 {
-    pool().thread_count() as u32
+    POOL.current_num_threads() as u32
 }
 
 /// Lets every pool thread drop the caches and render buffers of all its workers, without
 /// re-parsing (for tests that settle memory with documents open; the app trims per document).
 #[uniffi::export]
 pub fn trim_all_workers() {
-    pool().trim_all();
+    pool::change_workers(|workers| workers.values_mut().for_each(Worker::trim));
 }
 
 /// An open PDF.
@@ -240,10 +236,14 @@ pub struct Document {
     /// The pool's key for this document's workers; never reused.
     pub(crate) id: u64,
     pub(crate) inner: Arc<doc::Document>,
-    pub(crate) search_texts: Arc<search::Texts>,
-    pub(crate) texts: kept::Recent<Arc<PageText>>,
-    pub(crate) links: kept::Recent<Arc<Vec<Link>>>,
+    pub(crate) search_texts: search::Texts,
+    pub(crate) texts: Mutex<LruCache<u32, Arc<PageText>>>,
+    pub(crate) links: Mutex<LruCache<u32, Vec<Link>>>,
 }
+
+/// The pages whose text and links a document keeps: those used last.
+pub const TEXT_PAGES: NonZeroUsize = NonZeroUsize::new(24).unwrap();
+pub const LINK_PAGES: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -255,16 +255,13 @@ impl Document {
     pub fn open(source: Arc<dyn ByteSource>) -> Result<Arc<Self>, CoreError> {
         guarded(|| {
             let bytes = Borrowed::new(source).ok_or(CoreError::Invalid)?;
-            let inner = doc::Document::open(PdfData::from(Arc::new(bytes))).map_err(|code| match code {
-                ERR_NO_PAGES => CoreError::NoPages,
-                _ => CoreError::Invalid,
-            })?;
+            let inner = doc::Document::open(PdfData::from(Arc::new(bytes)))?;
             Ok(Arc::new(Self {
                 id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
                 inner: Arc::new(inner),
-                search_texts: Arc::default(),
-                texts: kept::Recent::new(kept::TEXT_PAGES),
-                links: kept::Recent::new(kept::LINK_PAGES),
+                search_texts: search::Texts::default(),
+                texts: Mutex::new(LruCache::new(TEXT_PAGES)),
+                links: Mutex::new(LruCache::new(LINK_PAGES)),
             }))
         })
     }
@@ -274,98 +271,41 @@ impl Document {
     }
 
     pub fn pages(&self) -> Vec<PageBox> {
-        self.inner
-            .infos
-            .iter()
-            .map(|i| {
-                let [a, b, c, d, tx, ty] = i.transform;
-                PageBox {
-                    crop: Rect { x0: i.crop_x0, y0: i.crop_y0, x1: i.crop_x1, y1: i.crop_y1 },
-                    rotation: i.rotation as u16,
-                    width: i.width,
-                    height: i.height,
-                    to_display: Transform { a, b, c, d, tx, ty },
-                }
-            })
-            .collect()
+        self.inner.pages.clone()
     }
 
     /// The page's link annotations.
     pub fn links(&self, page: u32) -> Result<Vec<Link>, CoreError> {
         self.check(page)?;
-        if let Some(links) = self.links.get(page) {
+        if let Some(links) = self.links.lock().get(&page) {
             return Ok(links.to_vec());
         }
-        let links: Arc<Vec<Link>> = Arc::new(guarded(|| {
-            let pdf = self.inner.pdf();
-            let (links, quads, strings) = Nav::new(&self.inner, &pdf).links(page as usize);
-            Ok(links
-                .iter()
-                .map(|link| Link {
-                    rect: rect(link.rect),
-                    quads: quads
-                        .get(link.quad_first as usize..(link.quad_first as usize + link.quad_count as usize))
-                        .unwrap_or(&[])
-                        .iter()
-                        .map(|&q| quad(q))
-                        .collect(),
-                    action: action(&link.action, &strings),
-                })
-                .collect())
-        })?);
-        self.links.insert(page, links.clone());
-        Ok(links.to_vec())
+        let links = guarded(|| Ok(Nav::new(&self.inner, &self.inner.pdf()).links(page as usize)))?;
+        self.links.lock().put(page, links.clone());
+        Ok(links)
     }
 
     /// The document's contents, as a tree (at most 64 levels deep, 100,000 entries).
     pub fn outline(&self) -> Result<Vec<OutlineItem>, CoreError> {
-        guarded(|| {
-            let pdf = self.inner.pdf();
-            let (items, strings) = Nav::new(&self.inner, &pdf).outline();
-            let mut next = 0;
-            let mut tree = Vec::new();
-            while next < items.len() {
-                let depth = items[next].depth;
-                tree.extend(outline_level(&items, &strings, &mut next, depth));
-            }
-            Ok(tree)
-        })
+        guarded(|| Ok(Nav::new(&self.inner, &self.inner.pdf()).outline()))
     }
 
-    /// The page's text, extracted on the pool in `lane`.
-    pub async fn text(
-        &self,
-        page: u32,
-        lane: Lane,
-        cancel: Option<Arc<CancelToken>>,
-    ) -> Result<Arc<PageText>, CoreError> {
-        self.check(page)?;
-        if let Some(text) = self.texts.get(page) {
-            return Ok(text);
-        }
-        let (id, inner) = (self.id, self.inner.clone());
-        let text = pool().run_async(lane, cancel, move |ts| extract(ts, id, &inner, page)).await?;
-        if lane != Lane::Search {
-            self.texts.insert(page, text.clone());
-        }
-        Ok(text)
+    /// The page's text, extracted on the pool.
+    pub async fn text(self: Arc<Self>, page: u32, cancel: Arc<CancelToken>) -> Result<Arc<PageText>, CoreError> {
+        cancel.guard(self.load_text(page)).await
     }
 
-    /// The page's text, blocking until it is extracted on the `Interactive` lane (for a
-    /// selection that needs the page now). Refused on a pool thread.
+    /// The page's text, blocking until it is extracted (for a selection that needs the page now).
     pub fn text_blocking(&self, page: u32) -> Result<Arc<PageText>, CoreError> {
         self.check(page)?;
-        if let Some(text) = self.texts.get(page) {
-            return Ok(text);
+        match self.kept_text(page) {
+            Some(text) => Ok(text),
+            None => POOL.install(|| self.extract_text(page)),
         }
-        let (id, inner) = (self.id, self.inner.clone());
-        let text = pool().run_blocking(Lane::Interactive, move |ts| extract(ts, id, &inner, page))?;
-        self.texts.insert(page, text.clone());
-        Ok(text)
     }
 
     pub fn text_if_loaded(&self, page: u32) -> Option<Arc<PageText>> {
-        query(None, || self.texts.get(page))
+        query(None, || self.kept_text(page))
     }
 
     pub fn span_at(&self, page: u32, x: f64, y: f64, unit: TextUnit, nearest: bool, load: bool) -> Option<TextSpan> {
@@ -381,11 +321,11 @@ impl Document {
     }
 
     pub async fn span_text_loading(
-        &self,
+        self: Arc<Self>,
         span: TextSpan,
-        cancel: Option<Arc<CancelToken>>,
+        cancel: Arc<CancelToken>,
     ) -> Result<String, CoreError> {
-        selection::text_loading(self, span, cancel).await
+        cancel.guard(selection::text_loading(&self, span)).await
     }
 
     pub fn span_quads(&self, span: TextSpan, first: u32, last: u32) -> Vec<PageQuads> {
@@ -413,34 +353,28 @@ impl Document {
     }
 
     /// Searches the pages for `query` (whitespace collapsed) from `start` on, round to the page
-    /// before it, on the `Search` lane; pull the matches with `Search::next_update`.
-    pub fn search(&self, query: String, start: u32) -> Result<Arc<Search>, CoreError> {
-        guarded(|| {
-            let texts = self.search_texts.clone();
-            let run = search::Run::start(self.id, self.inner.clone(), texts, &query, start, search::MAX_RESULTS);
-            Ok(Arc::new(Search(run)))
-        })
+    /// before it; pull the matches with `Search::next_update`.
+    pub fn search(self: Arc<Self>, query: String, start: u32) -> Result<Arc<Search>, CoreError> {
+        guarded(|| Ok(Arc::new(Search(search::Run::start(self, &query, start, search::MAX_RESULTS)))))
     }
 
     /// The match at `range` of the page with some text on either side, for a results list, from
-    /// the page's text as searched (read again on the `Interactive` lane if search let go of it).
+    /// the page's text as searched (read again if search let go of it).
     pub async fn snippet(
-        &self,
+        self: Arc<Self>,
         page: u32,
         range: TextRange,
-        cancel: Option<Arc<CancelToken>>,
+        cancel: Arc<CancelToken>,
     ) -> Result<Snippet, CoreError> {
         self.check(page)?;
         if let Some(text) = self.search_texts.get(page) {
             return guarded(|| Ok(search::snippet(&text, range)));
         }
-        let (id, inner) = (self.id, self.inner.clone());
-        pool()
-            .run_async(Lane::Interactive, cancel, move |ts| {
-                let text = extract(ts, id, &inner, page)?;
-                Ok(search::snippet(&search::searchable(&text.inner.utf16), range))
-            })
-            .await
+        let read = pool::run(move || {
+            let text = pool::with_worker(&self, |worker| worker.text(page))?.ok_or(CoreError::PageRange)?;
+            Ok(search::snippet(&search::searchable(&text.utf16), range))
+        });
+        cancel.guard(read).await
     }
 
     /// Lets go of the page texts searches keep.
@@ -453,10 +387,15 @@ impl Document {
     /// of the page texts and links kept, searches' too.
     pub fn trim(&self) {
         query((), || self.inner.trim());
-        pool().trim(self.id);
+        let id = self.id;
+        pool::change_workers(move |workers| {
+            if let Some(worker) = workers.get_mut(&id) {
+                worker.trim();
+            }
+        });
         self.search_texts.clear();
-        self.texts.clear();
-        self.links.clear();
+        self.texts.lock().clear();
+        self.links.lock().clear();
     }
 }
 
@@ -464,11 +403,34 @@ impl Document {
     fn check(&self, page: u32) -> Result<(), CoreError> {
         if page < self.inner.page_count() { Ok(()) } else { Err(CoreError::PageRange) }
     }
+
+    pub(crate) fn kept_text(&self, page: u32) -> Option<Arc<PageText>> {
+        self.texts.lock().get(&page).cloned()
+    }
+
+    /// The page's text, extracted on the pool unless it is kept.
+    pub(crate) async fn load_text(self: &Arc<Self>, page: u32) -> Result<Arc<PageText>, CoreError> {
+        self.check(page)?;
+        if let Some(text) = self.kept_text(page) {
+            return Ok(text);
+        }
+        let document = self.clone();
+        pool::run(move || document.extract_text(page)).await
+    }
+
+    /// Reads the page's text, on a pool thread, and keeps it.
+    fn extract_text(&self, page: u32) -> Result<Arc<PageText>, CoreError> {
+        let inner = pool::with_worker(self, |worker| worker.text(page))?.ok_or(CoreError::PageRange)?;
+        let text = Arc::new(PageText { page, inner });
+        self.texts.lock().put(page, text.clone());
+        Ok(text)
+    }
 }
 
 impl Drop for Document {
     fn drop(&mut self) {
-        pool().release(self.id);
+        let id = self.id;
+        pool::change_workers(move |workers| drop(workers.remove(&id)));
     }
 }
 
@@ -479,7 +441,7 @@ pub struct Search(pub(crate) Arc<search::Run>);
 #[uniffi::export]
 impl Search {
     /// The matches found since the last update, once there are some (about ten times a second)
-    /// or the search is over; `Cancelled` once `cancel()` was called.
+    /// or the search is over; `Cancelled` after the last one, or once `cancel()` was called.
     pub async fn next_update(&self) -> Result<SearchUpdate, CoreError> {
         self.0.next_update().await
     }
@@ -496,8 +458,7 @@ impl Drop for Search {
 }
 
 /// Renders the tile into `pixels` as tightly packed RGBA rows (opaque), blocking until it is
-/// done, on the `Visible` lane; refused on a pool thread. `pixels` must be exactly
-/// `width * height * 4` bytes; on an error it holds the paper colour.
+/// done. `pixels` must be exactly `width * height * 4` bytes; on an error it holds the paper colour.
 ///
 /// A free function, not a `Document` method: UniFFI 0.33.0's Swift protocol template drops
 /// `inout` from `&mut [u8]` method arguments, so the generated class would not conform to its
@@ -534,30 +495,13 @@ pub fn render_tile(document: Arc<Document>, tile: Tile, pixels: &mut [u8]) -> Re
     if pixels.len() != len {
         return Err(CoreError::Failed { message: format!("tile buffer of {} bytes, {len} needed", pixels.len()) });
     }
-    let result = document.check(tile.page).and_then(|()| {
-        let (id, inner) = (document.id, document.inner.clone());
-        let out = SendPtr(pixels.as_mut_ptr());
-        pool().run_blocking(Lane::Visible, move |ts| {
-            let out = out;
-            // SAFETY: the caller blocks until this job has finished or was dropped unrun, and
-            // holds `pixels` (len bytes) borrowed for that long.
-            let pixels = unsafe { std::slice::from_raw_parts_mut(out.0, len) };
-            match render::render(ts.worker(id, &inner), &request, pixels) {
-                OK => Ok(()),
-                ERR_PAGE_RANGE => Err(CoreError::PageRange),
-                other => Err(CoreError::Failed { message: format!("render error {other}") }),
-            }
-        })
-    });
+    let render = |worker: &mut Worker| render::render(worker, &request, pixels);
+    let result = POOL.install(|| pool::with_worker(&document, render)).flatten();
     if result.is_err() {
         query((), || render::fill_paper(pixels, flags));
     }
     result
 }
-
-struct SendPtr(*mut u8);
-// SAFETY: see `render_tile`; the buffer is only written by the one job.
-unsafe impl Send for SendPtr {}
 
 /// One page's text: the string and where each character sits, queried in place. Offsets and
 /// ranges are UTF-16 units, as in `NSString`; points and quads are in user space. The queries
@@ -663,21 +607,8 @@ pub(crate) fn query<T>(empty: T, body: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(empty)
 }
 
-fn extract(ts: &mut ThreadState, id: u64, inner: &Arc<doc::Document>, page: u32) -> Result<Arc<PageText>, CoreError> {
-    let text = ts
-        .worker(id, inner)
-        .guarded(|worker| worker.text(page))
-        .map_err(|message| CoreError::Failed { message })?
-        .ok_or(CoreError::PageRange)?;
-    Ok(Arc::new(PageText { page, inner: text }))
-}
-
 fn range((start, end): (u32, u32)) -> TextRange {
     TextRange { start, end }
-}
-
-fn rect(r: RectF) -> Rect {
-    Rect { x0: r.x0 as f64, y0: r.y0 as f64, x1: r.x1 as f64, y1: r.y1 as f64 }
 }
 
 pub(crate) fn quad(q: QuadF) -> Quad {
@@ -715,53 +646,4 @@ pub(crate) fn quad_contains(q: &Quad, x: f64, y: f64) -> bool {
         negative |= cross < 0.0;
     }
     positive != negative
-}
-
-fn action(a: &RawAction, strings: &[u8]) -> Action {
-    match a.kind {
-        ACTION_GOTO if a.dest.page >= 0 => {
-            let flags = a.dest.flags as u32;
-            let coordinate = |has: bool, v: f32| (has && v.is_finite()).then_some(v as f64);
-            Action::GoTo {
-                destination: Destination {
-                    page: a.dest.page as u32,
-                    left: coordinate(flags & DEST_HAS_LEFT != 0, a.dest.left),
-                    top: coordinate(flags & DEST_HAS_TOP != 0, a.dest.top),
-                },
-            }
-        }
-        ACTION_URI => match strings.get(a.str_off as usize..a.str_off as usize + a.str_len as usize) {
-            Some(bytes) => Action::Uri { uri: String::from_utf8_lossy(bytes).into_owned() },
-            None => Action::Unsupported,
-        },
-        ACTION_NAMED => match a.named {
-            NAMED_NEXT => Action::Named { action: NamedAction::Next },
-            NAMED_PREV => Action::Named { action: NamedAction::Previous },
-            NAMED_FIRST => Action::Named { action: NamedAction::First },
-            NAMED_LAST => Action::Named { action: NamedAction::Last },
-            _ => Action::Unsupported,
-        },
-        _ => Action::Unsupported,
-    }
-}
-
-/// The entries at `depth` from `items[*next]` on, each with the deeper entries after it as
-/// its children (the outline comes as a pre-order list with depths).
-fn outline_level(items: &[RawOutlineItem], strings: &[u8], next: &mut usize, depth: u32) -> Vec<OutlineItem> {
-    let mut level = Vec::new();
-    while *next < items.len() && items[*next].depth == depth {
-        let item = &items[*next];
-        *next += 1;
-        let title = (item.has_title != 0).then(|| {
-            let bytes = strings.get(item.title_off as usize..item.title_off as usize + item.title_len as usize);
-            String::from_utf8_lossy(bytes.unwrap_or(&[])).into_owned()
-        });
-        let mut children = Vec::new();
-        while *next < items.len() && items[*next].depth > depth {
-            let child_depth = items[*next].depth;
-            children.extend(outline_level(items, strings, next, child_depth));
-        }
-        level.push(OutlineItem { title, action: action(&item.action, strings), children });
-    }
-    level
 }

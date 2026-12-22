@@ -4,10 +4,13 @@ mod support;
 use std::sync::{Arc, LazyLock};
 
 use api_support::{block_on, open};
-use nightpdf_core::api::{Document, Lane, TextPosition, TextRange, TextSpan, TextUnit};
+use nightpdf_core::api::{CancelToken, Document, TextPosition, TextRange, TextSpan, TextUnit};
 use nightpdf_core::testing;
 use proptest::prelude::*;
 use support::pdf::{PageSpec, simple, text_content};
+
+const TEXT_PAGES: usize = testing::TEXT_PAGES.get();
+const LINK_PAGES: usize = testing::LINK_PAGES.get();
 
 fn pages(pages: &[&[&str]]) -> Arc<Document> {
     let line = |(i, text): (usize, &&str)| text_content(72.0, 700.0 - 30.0 * i as f64, 24.0, text);
@@ -25,19 +28,17 @@ fn span((a, b): (u32, u32), (c, d): (u32, u32)) -> TextSpan {
 
 #[test]
 fn texts_and_links_are_kept_for_the_pages_used_last() {
-    let doc = pages(&vec![&["x"][..]; testing::LINK_PAGES + 2]);
+    let doc = pages(&vec![&["x"][..]; LINK_PAGES + 2]);
     for page in (0..doc.page_count()).chain([2, 0]) {
         doc.links(page).unwrap();
     }
     let links = testing::kept_pages(&doc).1;
-    assert_eq!((links.len(), links[0], &links[links.len() - 2..]), (testing::LINK_PAGES, 4, &[2, 0][..]));
-    for page in 0..=testing::TEXT_PAGES as u32 {
+    assert_eq!((links.len(), links[0], &links[links.len() - 2..]), (LINK_PAGES, 4, &[2, 0][..]));
+    for page in 0..=TEXT_PAGES as u32 {
         doc.text_blocking(page).unwrap();
     }
     assert!(doc.text_if_loaded(0).is_none(), "the least recently used page goes first");
-    assert!(Arc::ptr_eq(&doc.text_if_loaded(1).unwrap(), &block_on(doc.text(1, Lane::Interactive, None)).unwrap()));
-    block_on(doc.text(30, Lane::Search, None)).unwrap();
-    assert!(doc.text_if_loaded(30).is_none(), "search doesn't fill it");
+    assert!(Arc::ptr_eq(&doc.text_if_loaded(1).unwrap(), &block_on(doc.clone().text(1, CancelToken::new())).unwrap()));
     doc.trim();
     assert_eq!(testing::kept_pages(&doc), (vec![], vec![]));
 }
@@ -83,7 +84,7 @@ fn units_at_points_and_the_text_quads_and_carets_of_spans() {
 
     let (end0, across) = (doc.end_of_page(0), span((1, 4), (0, 6)));
     assert_eq!((doc.span_text(across, false), doc.span_is_loaded(across)), ("world\nSecond line\n".into(), false));
-    assert_eq!(block_on(doc.span_text_loading(across, None)).unwrap(), "world\nSecond line\nNext");
+    assert_eq!(block_on(doc.clone().span_text_loading(across, CancelToken::new())).unwrap(), "world\nSecond line\nNext");
     assert!(doc.span_is_loaded(across));
     assert_eq!(doc.range_on_page(across, 0), Some(TextRange { start: 6, end: end0.offset }));
     let quads: Vec<_> = doc.span_quads(across, 0, 5).iter().map(|p| (p.page, p.quads.len())).collect();

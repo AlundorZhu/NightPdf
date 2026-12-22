@@ -1,22 +1,23 @@
-//! Find in document. Each page's text is read on the pool's `Search` lane and scanned there, a
-//! few pages at a time in parallel. The search starts at the reader's page, goes on to the last
+//! Find in document. Each page's text is read and scanned on the pool, on every thread at
+//! once. The search starts at the reader's page, goes on to the last
 //! page, then from the first page back round to it; matches arrive in that order, in batches
 //! about ten times a second. Line breaks read as spaces, so a phrase that wraps onto the next
 //! line is found.
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll, Waker};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use futures_util::StreamExt;
+use futures_util::lock::Mutex as AsyncMutex;
+use parking_lot::Mutex;
+use rayon::Yield;
 use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
 
-use crate::api::{CancelToken, CoreError, PageMatches, SearchUpdate, Snippet, TextRange, query};
-use crate::doc;
-use crate::pool::{Lane, ThreadState, pool};
+use crate::api::{CoreError, Document, PageMatches, SearchUpdate, Snippet, TextRange, query};
+use crate::pool::{self, POOL};
 
 /// Every match is kept, so that every one can be reached; this only bounds a search for a single
 /// letter in a huge document, at 16 bytes a match.
@@ -34,16 +35,12 @@ const BATCH_INTERVAL: Duration = Duration::from_millis(100);
 pub struct Texts(Mutex<(HashMap<u32, Arc<[u16]>>, usize)>);
 
 impl Texts {
-    fn lock(&self) -> MutexGuard<'_, (HashMap<u32, Arc<[u16]>>, usize)> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     pub fn get(&self, page: u32) -> Option<Arc<[u16]>> {
-        self.lock().0.get(&page).cloned()
+        self.0.lock().0.get(&page).cloned()
     }
 
     pub fn insert(&self, page: u32, text: Arc<[u16]>) {
-        let mut texts = self.lock();
+        let mut texts = self.0.lock();
         let bytes = text.len() * 2;
         if texts.0.contains_key(&page) || texts.1 + bytes > TEXT_BUDGET {
             return;
@@ -53,12 +50,11 @@ impl Texts {
     }
 
     pub fn clear(&self) {
-        let dropped = std::mem::take(&mut *self.lock());
-        drop(dropped);
+        *self.0.lock() = Default::default();
     }
 
     pub fn size(&self) -> (usize, usize) {
-        let texts = self.lock();
+        let texts = self.0.lock();
         (texts.0.len(), texts.1)
     }
 }
@@ -188,256 +184,140 @@ pub fn snippet(text: &[u16], range: TextRange) -> Snippet {
     Snippet { head, matched: part(start, end), tail }
 }
 
-/// A search under way: the pages a few at a time, from `start` to the last page and then from
-/// the first page up to `start`, their matches handed out in that order, about ten times a
-/// second, so the UI updates in steps rather than once per page. Stops once `limit` are in; the
-/// last update says whether it did.
+/// A search under way. Every pool thread takes pages from it, from `start` to the last page and
+/// then from the first page up to `start`; their matches are handed out in that order, about ten
+/// times a second, so the UI updates in steps rather than once per page. Stops once `limit` are
+/// in; the last update says whether it did.
 pub struct Run {
-    id: u64,
-    doc: Arc<doc::Document>,
-    texts: Arc<Texts>,
+    document: Arc<Document>,
     query: Vec<char>,
     start: u32,
-    pages: u32,
     limit: usize,
-    cancelled: AtomicBool,
-    state: Mutex<State>,
+    /// The step to search next; step `n` is page `(start + n) % page_count`.
+    next_step: AtomicU32,
+    stopped: AtomicBool,
+    progress: Mutex<Progress>,
+    updates: AsyncMutex<UnboundedReceiver<SearchUpdate>>,
 }
 
-struct State {
-    /// Step `step` searches page `(start + step) % pages`.
-    submitted: u32,
-    /// The step to report next.
-    next: u32,
+struct Progress {
     /// Pages finish out of order; held until the ones before are in.
     done: HashMap<u32, Vec<TextRange>>,
+    /// The step to hand out next.
+    next: u32,
     total: usize,
-    capped: bool,
-    finished: bool,
     batch: Vec<PageMatches>,
     last_batch: Instant,
-    ready: Vec<PageMatches>,
-    in_flight: HashMap<u32, Arc<CancelToken>>,
-    waker: Option<Waker>,
+    updates: UnboundedSender<SearchUpdate>,
+}
+
+impl Progress {
+    /// Hands out the batch; with `done`, as the last one.
+    fn send(&mut self, capped: bool, done: bool) {
+        let _ = self.updates.unbounded_send(SearchUpdate { pages: std::mem::take(&mut self.batch), capped, done });
+        self.last_batch = Instant::now();
+        if done {
+            self.updates.close_channel();
+        }
+    }
 }
 
 impl Run {
-    pub fn start(
-        id: u64,
-        doc: Arc<doc::Document>,
-        texts: Arc<Texts>,
-        query: &str,
-        start: u32,
-        limit: usize,
-    ) -> Arc<Self> {
-        let pages = doc.page_count();
-        let query = fold_query(query);
+    pub fn start(document: Arc<Document>, query: &str, start: u32, limit: usize) -> Arc<Self> {
+        let (sender, receiver) = mpsc::unbounded();
         let run = Arc::new(Self {
-            id,
-            doc,
-            texts,
-            start: start.min(pages.saturating_sub(1)),
-            pages,
+            query: fold_query(query),
+            start: start.min(document.page_count().saturating_sub(1)),
+            document,
             limit,
-            cancelled: AtomicBool::new(false),
-            state: Mutex::new(State {
-                submitted: 0,
-                next: 0,
+            next_step: AtomicU32::new(0),
+            stopped: AtomicBool::new(false),
+            progress: Mutex::new(Progress {
                 done: HashMap::new(),
+                next: 0,
                 total: 0,
-                capped: false,
-                finished: query.is_empty() || pages == 0,
                 batch: Vec::new(),
                 last_batch: Instant::now(),
-                ready: Vec::new(),
-                in_flight: HashMap::new(),
-                waker: None,
+                updates: sender,
             }),
-            query,
+            updates: AsyncMutex::new(receiver),
         });
-        // Enough pages in flight to keep every search thread busy.
-        let width = (2 * pool().thread_count().saturating_sub(1)).max(1) as u32;
-        let steps: Vec<u32> = {
-            let mut state = run.lock();
-            if state.finished {
-                Vec::new()
-            } else {
-                state.submitted = width.min(pages);
-                (0..state.submitted).collect()
-            }
-        };
-        for step in steps {
-            run.submit(step);
+        if run.query.is_empty() {
+            run.progress.lock().send(false, true);
+        } else {
+            let run = run.clone();
+            POOL.spawn_broadcast(move |_| run.search_pages());
         }
         run
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub fn next_update(self: &Arc<Self>) -> Next {
-        Next(self.clone())
+    pub async fn next_update(&self) -> Result<SearchUpdate, CoreError> {
+        self.updates.lock().await.next().await.ok_or(CoreError::Cancelled)
     }
 
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Release);
-        let (tokens, waker) = {
-            let mut state = self.lock();
-            (std::mem::take(&mut state.in_flight), state.waker.take())
-        };
-        for token in tokens.into_values() {
-            token.cancel();
-        }
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+        self.stopped.store(true, Ordering::Release);
+        self.progress.lock().updates.close_channel();
     }
 
-    fn submit(self: &Arc<Self>, step: u32) {
-        let token = CancelToken::new();
-        {
-            let mut state = self.lock();
-            if state.finished || self.cancelled.load(Ordering::Acquire) {
+    /// Searches page after page on this pool thread until none is left.
+    fn search_pages(&self) {
+        loop {
+            // Whatever else waits for a thread, like the tiles on screen, goes before the next page.
+            while rayon::yield_now() == Some(Yield::Executed) {}
+            if self.stopped.load(Ordering::Acquire) {
                 return;
             }
-            state.in_flight.insert(step, token.clone());
-        }
-        let job = PageJob { run: self.clone(), step, reported: false };
-        drop(pool().run_async(Lane::Search, Some(token), move |ts| {
-            let mut job = job;
-            let found = query(Vec::new(), || job.run.scan(ts, job.step));
-            job.reported = true;
-            job.run.finish(job.step, found);
-            Ok(())
-        }));
-    }
-
-    /// The step's page's matches, one more than `limit` at most, to tell a full set from a
-    /// cut-off one.
-    fn scan(&self, ts: &mut ThreadState, step: u32) -> Vec<TextRange> {
-        let page = (self.start + step) % self.pages;
-        let text = match self.texts.get(page) {
-            Some(text) => text,
-            None => {
-                let Ok(Some(extracted)) = ts.worker(self.id, &self.doc).guarded(|worker| worker.text(page)) else {
-                    return Vec::new();
-                };
-                let text = searchable(&extracted.utf16);
-                self.texts.insert(page, text.clone());
-                text
+            let step = self.next_step.fetch_add(1, Ordering::Relaxed);
+            if step >= self.document.page_count() {
+                return;
             }
-        };
-        find(&text, &self.query, self.limit.saturating_add(1))
+            let found = query(Vec::new(), || self.search_page(self.page(step)));
+            self.report(step, found);
+        }
     }
 
-    fn finish(self: &Arc<Self>, step: u32, found: Vec<TextRange>) {
-        if self.cancelled.load(Ordering::Acquire) {
+    fn page(&self, step: u32) -> u32 {
+        (self.start + step) % self.document.page_count()
+    }
+
+    /// The page's matches, one more than `limit` at most, to tell a full set from a cut-off one.
+    fn search_page(&self, page: u32) -> Vec<TextRange> {
+        let texts = &self.document.search_texts;
+        let text = texts.get(page).or_else(|| {
+            let extracted = pool::with_worker(&self.document, |worker| worker.text(page)).ok()??;
+            let text = searchable(&extracted.utf16);
+            texts.insert(page, text.clone());
+            Some(text)
+        });
+        text.map_or_else(Vec::new, |text| find(&text, &self.query, self.limit.saturating_add(1)))
+    }
+
+    fn report(&self, step: u32, found: Vec<TextRange>) {
+        let mut progress = self.progress.lock();
+        if self.stopped.load(Ordering::Acquire) {
             return;
         }
-        let (next_step, stopped, waker) = {
-            let mut state = self.lock();
-            if state.finished {
-                return;
+        progress.done.insert(step, found);
+        let mut next = progress.next;
+        while let Some(mut ranges) = progress.done.remove(&next) {
+            let room = self.limit - progress.total;
+            let capped = ranges.len() > room;
+            ranges.truncate(room);
+            ranges.shrink_to_fit();
+            progress.total += ranges.len();
+            if !ranges.is_empty() {
+                progress.batch.push(PageMatches { page: self.page(next), ranges });
             }
-            state.in_flight.remove(&step);
-            state.done.insert(step, found);
-            while !state.capped {
-                let next = state.next;
-                let Some(mut ready) = state.done.remove(&next) else { break };
-                let room = self.limit - state.total;
-                let count = ready.len();
-                if !ready.is_empty() && room > 0 {
-                    if count > room {
-                        ready.truncate(room);
-                        ready.shrink_to_fit();
-                    }
-                    state.batch.push(PageMatches { page: (self.start + next) % self.pages, ranges: ready });
-                }
-                state.total += count.min(room);
-                state.capped = count > room;
-                state.next += 1;
+            next += 1;
+            if capped || next == self.document.page_count() {
+                self.stopped.store(true, Ordering::Release);
+                return progress.send(capped, true);
             }
-            let mut next_step = None;
-            let mut stopped = Vec::new();
-            if state.capped || state.next == self.pages {
-                state.finished = true;
-                stopped = state.in_flight.drain().map(|(_, token)| token).collect();
-                let batch = std::mem::take(&mut state.batch);
-                state.ready.extend(batch);
-            } else {
-                if !state.batch.is_empty() && state.last_batch.elapsed() > BATCH_INTERVAL {
-                    let batch = std::mem::take(&mut state.batch);
-                    state.ready.extend(batch);
-                    state.last_batch = Instant::now();
-                }
-                if state.submitted < self.pages {
-                    next_step = Some(state.submitted);
-                    state.submitted += 1;
-                }
-            }
-            let waker = if state.ready.is_empty() && !state.finished { None } else { state.waker.take() };
-            (next_step, stopped, waker)
-        };
-        for token in stopped {
-            token.cancel();
         }
-        if let Some(step) = next_step {
-            self.submit(step);
+        progress.next = next;
+        if !progress.batch.is_empty() && progress.last_batch.elapsed() > BATCH_INTERVAL {
+            progress.send(false, false);
         }
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-}
-
-/// A step on the pool. One dropped before it reported (no thread could run it) ends the search.
-struct PageJob {
-    run: Arc<Run>,
-    step: u32,
-    reported: bool,
-}
-
-impl Drop for PageJob {
-    fn drop(&mut self) {
-        if self.reported || self.run.cancelled.load(Ordering::Acquire) {
-            return;
-        }
-        let waker = {
-            let mut state = self.run.lock();
-            if state.finished {
-                return;
-            }
-            state.finished = true;
-            let batch = std::mem::take(&mut state.batch);
-            state.ready.extend(batch);
-            state.waker.take()
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-}
-
-pub struct Next(Arc<Run>);
-
-impl Future for Next {
-    type Output = Result<SearchUpdate, CoreError>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let run = &self.0;
-        let mut state = run.lock();
-        if run.cancelled.load(Ordering::Acquire) {
-            return Poll::Ready(Err(CoreError::Cancelled));
-        }
-        if state.ready.is_empty() && !state.finished {
-            state.waker = Some(cx.waker().clone());
-            return Poll::Pending;
-        }
-        Poll::Ready(Ok(SearchUpdate {
-            pages: std::mem::take(&mut state.ready),
-            capped: state.capped,
-            done: state.finished,
-        }))
     }
 }

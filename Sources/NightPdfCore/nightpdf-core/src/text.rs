@@ -16,6 +16,7 @@ use hayro::hayro_interpret::{
     InterpreterSettings, RenderContent, SoftMask, interpret_page,
 };
 use hayro::hayro_syntax::page::Page;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::api::{quad, quad_contains};
 use crate::types::{ITEM_INVISIBLE, ITEM_NEWLINE, ITEM_SYNTHETIC, QuadF, RectF, TextItem, TextLine};
@@ -156,19 +157,6 @@ pub fn extract_page<'a>(page: &Page<'a>, cache: &InterpreterCache<'a>) -> TextPa
     finish(items)
 }
 
-/// Latin presentation-form ligatures, expanded to their letters.
-fn expand_ligature(c: char) -> Option<&'static str> {
-    Some(match c {
-        '\u{FB00}' => "ff",
-        '\u{FB01}' => "fi",
-        '\u{FB02}' => "fl",
-        '\u{FB03}' => "ffi",
-        '\u{FB04}' => "ffl",
-        '\u{FB05}' | '\u{FB06}' => "st",
-        _ => return None,
-    })
-}
-
 /// Groups glyphs (content-stream order) into lines and inserts spaces and newlines.
 fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
     let n = glyphs.len();
@@ -225,9 +213,10 @@ fn build_items(glyphs: &[RawGlyph]) -> Vec<Item> {
             }
             let mut chars: Vec<char> = Vec::with_capacity(g.text.len());
             for c in g.text.chars() {
-                match expand_ligature(c) {
-                    Some(s) => chars.extend(s.chars()),
-                    None => chars.push(c),
+                match c {
+                    // Latin ligatures, expanded to their letters.
+                    '\u{FB00}'..='\u{FB06}' => chars.extend(c.nfkc()),
+                    _ => chars.push(c),
                 }
             }
             // Multi-character glyphs ("fi", "ffl") share the glyph box evenly.

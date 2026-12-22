@@ -7,10 +7,8 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{PixmapMut, RasterizerSettings, TargetInit};
 use hayro::{Embolden, RenderSettings, render_into};
 
-use crate::types::{
-    ERR_ARGUMENT, ERR_PAGE_RANGE, OK, RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS,
-    TileRequest,
-};
+use crate::api::CoreError;
+use crate::types::{RENDER_EMBOLDEN, RENDER_NIGHT, RENDER_NO_ANNOTATIONS, TileRequest};
 use crate::{annots, night};
 use crate::worker::Worker;
 
@@ -49,9 +47,9 @@ pub fn decoded_len(page: &hayro::hayro_syntax::page::Page<'_>) -> usize {
 }
 
 /// `out` is exactly the tile's `checked_len` bytes.
-pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
+pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> Result<(), CoreError> {
     if tile.page >= worker.doc.page_count() {
-        return ERR_PAGE_RANGE;
+        return Err(CoreError::PageRange);
     }
     let (w, h) = (tile.width as u16, tile.height as u16);
     let (cell, ctx, resources) = worker.prepare(Some(tile.scale));
@@ -86,9 +84,7 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
         );
         Some((decoded_len(page), cover))
     });
-    let Some((decoded, cover)) = drawn else {
-        return ERR_ARGUMENT;
-    };
+    let (decoded, cover) = drawn.ok_or(CoreError::PageRange)?;
     worker.note_decoded(tile.page, decoded);
     if tile.flags & RENDER_NIGHT != 0 {
         match cover {
@@ -96,5 +92,5 @@ pub fn render(worker: &mut Worker, tile: &TileRequest, out: &mut [u8]) -> i32 {
             None => night::apply_hybrid(out),
         }
     }
-    OK
+    Ok(())
 }
