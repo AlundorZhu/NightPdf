@@ -35,6 +35,7 @@ final class IOSState {
     var keyScrollTarget: CGPoint?
     let accessibility = PageAccessibility()
     let sidebarTouches = SidebarTouches()
+    let noKeyboard = UIView()
     /// The text selection, over the scroll view's zoomed content.
     var selectionView: TextSelectionView?
 }
@@ -55,6 +56,7 @@ extension DocumentView {
         scrollView.delegate = self
         scrollView.scrollsToTop = true
         scrollView.allowsKeyboardScrolling = true
+        scrollView.isDirectionalLockEnabled = true
         scrollView.topEdgeEffect.isHidden = true
         addSubview(scrollView)
 
@@ -420,6 +422,8 @@ extension DocumentView {
     /// keeps the keys from the scroll view's own keyboard scrolling, so the
     /// view scrolls for them itself.
     override var canBecomeFirstResponder: Bool { true }
+    /// Empty: the system would bring its keyboard up as a menu opens.
+    override var inputView: UIView? { ios.noKeyboard }
 
     override var keyCommands: [UIKeyCommand]? {
         let keys: [(String, UIKeyModifierFlags, Selector)] = [
