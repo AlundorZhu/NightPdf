@@ -15,7 +15,7 @@ if [[ "${1:-}" == mac ]]; then
     # Unsandboxed, so the test host can write MEMLOG and NIGHTPDF_MEMSHOTS where asked.
     SETTINGS=(ENABLE_TESTABILITY=YES ENABLE_APP_SANDBOX=NO)
     [[ -n "${NIGHTPDF_CARGO_TARGET_DIR:-}" ]] && SETTINGS+=(NIGHTPDF_CARGO_TARGET_DIR="$NIGHTPDF_CARGO_TARGET_DIR")
-    XCODE=(xcodebuild -project NightPdf.xcodeproj -scheme NightPdf -testPlan UnitTests -configuration Release
+    XCODE=(xcodebuild -project NightPdf.xcodeproj -scheme NightPdf -testPlan AllTests -configuration Release
            -destination "platform=macOS" -derivedDataPath "${DERIVED:-build/DerivedData}" "${SETTINGS[@]}")
     "${XCODE[@]}" build-for-testing -quiet
     # One test host per test: memory the allocator keeps from one test and hands back during the

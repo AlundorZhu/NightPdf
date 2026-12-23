@@ -63,7 +63,7 @@ its sources.
 - Test PDFs are not in git: `scripts/fetch-test-pdfs.sh` downloads them from mozilla/pdf.js's
   `test/pdfs` at the commit it pins (Apache License 2.0). `Tests/Assets/SHA256SUMS` lists them,
   and the script checks each against it on every run.
-- Unit tests: the `UnitTests` test plan, on iOS and macOS.
+- Unit tests: the `AllTests` test plan, on iOS and macOS.
 - Rust tests: `cd Sources/NightPdfCore && cargo test --profile xcode-debug`.
 - Memory budgets: `scripts/run-memory-tests.sh mac`, against a Release build.
   They read the whole process's footprint, so run them alone on a quiet machine.
