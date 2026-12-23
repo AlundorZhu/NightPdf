@@ -51,8 +51,21 @@ extension FocusedValues {
 struct ReaderCommands: Commands {
     @FocusedValue(\.readerActions) private var actions
 
+    #if os(macOS)
+    private static let findPlacement = CommandGroupPlacement.toolbar
+    #else
+    /// In place of the text Find submenu, which searches a text view, not the document.
+    private static let findPlacement = CommandGroupPlacement.textEditing
+    #endif
+
     var body: some Commands {
         #if os(macOS)
+        // In place of New, which a viewer can't do.
+        CommandGroup(replacing: .newItem) {
+            Button("Open…") { NSDocumentController.shared.openDocument(nil) }
+                .keyboardShortcut("o")
+        }
+
         // In place of Save, Duplicate, Rename, Move To and Revert, which share a
         // group with Close. A viewer has nothing to save, and a duplicate is an
         // unsaved document that asks to be saved on close.
@@ -64,10 +77,14 @@ struct ReaderCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: [.command, .option])
         }
+
+        // No Edit menu: a viewer has nothing to edit. Find is in the View menu.
+        CommandGroup(replacing: .undoRedo) {}
+        CommandGroup(replacing: .pasteboard) {}
+        CommandGroup(replacing: .textEditing) {}
         #endif
 
-        // In place of the text Find submenu, which searches a text view, not the document.
-        CommandGroup(replacing: .textEditing) {
+        CommandGroup(replacing: Self.findPlacement) {
             Button("Find…") { actions?.find() }
                 .menuShortcut("f")
                 .disabled(actions == nil)
@@ -91,7 +108,7 @@ struct ReaderCommands: Commands {
                     .keyboardShortcut("9")
             }
             .disabled(actions == nil)
-            DisplaySettingsPickers()
+            DisplaySettingsButtons()
         }
 
         CommandMenu("Go") {
@@ -117,25 +134,24 @@ private extension View {
     }
 }
 
-/// The layout and page color choices, for the reader's More menu and the
-/// View menu.
-struct DisplaySettingsPickers: View {
+/// Switches the layout and the page color, each named for what it changes to:
+/// for the Mac's toolbar, the View menu, and the More menu on iPhone and iPad.
+struct DisplaySettingsButtons: View {
     private var display = DisplaySettings()
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Group {
-            Picker(selection: display.$layout) {
-                PageLayout.options
-            } label: {
-                Label("Layout", systemImage: display.layout.systemImage)
-            }
-            Picker(selection: display.$appearance) {
-                PageAppearance.options
-            } label: {
-                Label("Page Color", systemImage: "circle.lefthalf.filled")
-            }
+        let layout = display.layout == .horizontal ? PageLayout.continuous : .horizontal
+        Button(layout.title, systemImage: layout.systemImage) { display.layout = layout }
+            .help(layout.title)
+            .accessibilityIdentifier("reader.layout")
+        let darkens = !display.appearance.invertsPages(in: colorScheme)
+        Button(darkens ? "Dark Pages" : "Light Pages", systemImage: darkens ? "moon" : "sun.max") {
+            // Back to following the system when it already has that color.
+            display.appearance = darkens == (colorScheme == .dark) ? .automatic : darkens ? .dark : .light
         }
-        .pickerStyle(.menu)
+        .help(darkens ? "Dark Pages" : "Light Pages")
+        .accessibilityIdentifier("reader.appearance")
     }
 }
 

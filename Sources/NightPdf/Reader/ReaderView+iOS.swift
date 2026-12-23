@@ -177,8 +177,8 @@ struct DocumentReader: View {
 
         if model.isCentreLocked || model.isOffCentre {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(model.isCentreLocked ? "Unlock Page Position" : "Center Page",
-                       systemImage: model.isCentreLocked ? "lock.fill" : "arrow.left.and.right") {
+                Button(model.isCentreLocked ? "Unlock Page Position" : "Center and Lock Page",
+                       systemImage: model.isCentreLocked ? "lock.fill" : "lock.open") {
                     withAnimation { model.isCentreLocked.toggle() }
                 }
                 .accessibilityIdentifier("reader.recentre")
@@ -197,19 +197,13 @@ struct DocumentReader: View {
                 }
 
                 Section {
-                    DisplaySettingsPickers()
+                    DisplaySettingsButtons()
 
                     Button {
                         showingKnockSettings = true
                     } label: {
                         Label("Knock to Scroll…", systemImage: "hand.tap")
                         Text(model.knocks.isEnabled ? "On" : "Off")
-                    }
-                }
-
-                Section {
-                    if let url = model.fileURL {
-                        ShareLink(item: url)
                     }
                 }
             }

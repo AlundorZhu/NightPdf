@@ -39,12 +39,14 @@ struct DocumentReader: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $sidebarVisibility) {
             SidebarView(model: model)
+                // Its glass can't be hidden; the toolbar has its own.
+                .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 420)
         } detail: {
             ReaderCanvas(model: model, layout: display.layout, invertsPages: display.appearance.invertsPages(in: colorScheme),
                          highlights: search.highlights)
-                .toolbar { toolbar }
-                // Where Preview shows it. In the toolbar it would sit in a glass bubble.
+                .toolbar { toolbar.sharedBackgroundVisibility(.hidden) }
+                // Where Preview shows it.
                 .navigationSubtitle("Page \(model.currentPageIndex + 1) of \(model.pageCount)")
         }
         .onChange(of: sidebarVisibility) { _, visibility in
@@ -88,9 +90,16 @@ struct DocumentReader: View {
     // MARK: - Toolbar
 
     /// Icons only, each for one thing, rather than a "More" menu: the Mac's
-    /// toolbar has the room, and Go to Page is in the menu bar.
+    /// toolbar has the room.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button("Sidebar", systemImage: "sidebar.leading") {
+                withAnimation { sidebarVisibility = sidebarVisibility == .detailOnly ? .all : .detailOnly }
+            }
+            .help("Show or Hide Sidebar (⌃⌘S)")
+        }
+
         if let destination = model.returnStack.last {
             ToolbarItem(placement: .navigation) {
                 ReturnButton(model: model, destination: destination)
@@ -99,14 +108,12 @@ struct DocumentReader: View {
         }
 
         if search.isActive {
-            // Plain text, not a control, so no bubble behind it.
             ToolbarItem(placement: .primaryAction) {
                 SearchStatus(search: search)
                     .controlSize(.small)
                     .foregroundStyle(.secondary)
                     .fixedSize()
             }
-            .sharedBackgroundVisibility(.hidden)
 
             ToolbarItem(placement: .primaryAction) {
                 ControlGroup {
@@ -134,35 +141,25 @@ struct DocumentReader: View {
             }
         }
 
-        ToolbarItem(placement: .primaryAction) {
-            Menu {
-                Picker("Layout", selection: display.$layout) {
-                    PageLayout.options
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label("Layout", systemImage: display.layout.systemImage)
-            }
-            .help("Layout")
-        }
-
-        ToolbarItem(placement: .primaryAction) {
-            Menu {
-                Picker("Page Color", selection: display.$appearance) {
-                    PageAppearance.options
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label("Page Color", systemImage: "circle.lefthalf.filled")
-            }
-            .help("Page Color")
-        }
-
-        if let url = model.fileURL {
+        if model.isCentreLocked || model.isOffCentre {
             ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: url)
-                    .help("Share")
+                Button(model.isCentreLocked ? "Unlock Page Position" : "Center and Lock Page",
+                       systemImage: model.isCentreLocked ? "lock.fill" : "lock.open") {
+                    withAnimation { model.isCentreLocked.toggle() }
+                }
+                .help(model.isCentreLocked ? "Unlock Page Position" : "Center and Lock Page")
+                .accessibilityIdentifier("reader.recentre")
             }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button("Go to Page…", systemImage: "number") { showingGoToPage = true }
+                .help("Go to Page (⌥⌘G)")
+                .accessibilityIdentifier("reader.goToPage")
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            DisplaySettingsButtons()
         }
     }
 }

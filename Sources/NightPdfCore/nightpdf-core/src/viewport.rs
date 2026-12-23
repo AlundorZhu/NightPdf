@@ -266,10 +266,10 @@ impl Viewport {
         self.clamped(self.layout.turned(point), false)
     }
 
-    /// Whether the pages were moved clearly away from the middle.
+    /// Whether the pages were moved more than a quarter of their width away from the middle.
     pub fn is_off_centre(&self) -> bool {
         let centred = self.layout.turned(self.clamped(self.origin, true)).x;
-        (centred - self.column().origin.x).abs() * self.zoom > 24.0
+        (centred - self.column().origin.x).abs() > self.layout.size.width / 4.0
     }
 
     /// Whether the whole width of the document (its height, in the horizontal layout) is in view.
