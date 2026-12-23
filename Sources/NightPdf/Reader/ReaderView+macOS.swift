@@ -43,7 +43,7 @@ struct DocumentReader: View {
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 260, max: 420)
         } detail: {
-            ReaderCanvas(model: model, layout: display.layout, invertsPages: display.appearance.invertsPages(in: colorScheme),
+            ReaderCanvas(model: model, layout: display.layout, invertsPages: colorScheme == .dark,
                          highlights: search.highlights)
                 .toolbar { toolbar.sharedBackgroundVisibility(.hidden) }
                 // Where Preview shows it.
@@ -158,8 +158,8 @@ struct DocumentReader: View {
                 .accessibilityIdentifier("reader.goToPage")
         }
 
-        ToolbarItemGroup(placement: .primaryAction) {
-            DisplaySettingsButtons()
+        ToolbarItem(placement: .primaryAction) {
+            LayoutButton()
         }
     }
 }

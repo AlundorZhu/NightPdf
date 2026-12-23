@@ -108,7 +108,7 @@ struct ReaderCommands: Commands {
                     .keyboardShortcut("9")
             }
             .disabled(actions == nil)
-            DisplaySettingsButtons()
+            LayoutButton()
         }
 
         CommandMenu("Go") {
@@ -134,24 +134,16 @@ private extension View {
     }
 }
 
-/// Switches the layout and the page color, each named for what it changes to:
-/// for the Mac's toolbar, the View menu, and the More menu on iPhone and iPad.
-struct DisplaySettingsButtons: View {
+/// Switches the layout, named for what it changes to: for the Mac's toolbar,
+/// the View menu, and the More menu on iPhone and iPad.
+struct LayoutButton: View {
     private var display = DisplaySettings()
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let layout = display.layout == .horizontal ? PageLayout.continuous : .horizontal
         Button(layout.title, systemImage: layout.systemImage) { display.layout = layout }
             .help(layout.title)
             .accessibilityIdentifier("reader.layout")
-        let darkens = !display.appearance.invertsPages(in: colorScheme)
-        Button(darkens ? "Dark Pages" : "Light Pages", systemImage: darkens ? "moon" : "sun.max") {
-            // Back to following the system when it already has that color.
-            display.appearance = darkens == (colorScheme == .dark) ? .automatic : darkens ? .dark : .light
-        }
-        .help(darkens ? "Dark Pages" : "Light Pages")
-        .accessibilityIdentifier("reader.appearance")
     }
 }
 

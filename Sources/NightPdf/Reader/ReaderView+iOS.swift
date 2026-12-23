@@ -100,7 +100,7 @@ struct DocumentReader: View {
 
     private var page: some View {
         ZStack(alignment: .bottom) {
-            ReaderCanvas(model: model, layout: display.layout, invertsPages: display.appearance.invertsPages(in: colorScheme),
+            ReaderCanvas(model: model, layout: display.layout, invertsPages: colorScheme == .dark,
                          highlights: search.highlights,
                          hidesBars: model.hidesBars || (showingSidebar && sidebarFillsScreen),
                          bottomObscuredHeight: model.hidesBars && !search.isActive ? 0 : barHeight,
@@ -197,7 +197,7 @@ struct DocumentReader: View {
                 }
 
                 Section {
-                    DisplaySettingsButtons()
+                    LayoutButton()
 
                     Button {
                         showingKnockSettings = true

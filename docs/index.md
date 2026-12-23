@@ -9,7 +9,7 @@ Questions, bug reports, or feature requests: email **[ziqzhu@ucdavis.edu](mailto
 ## Tips
 
 - **Contents:** swipe from the left edge on iPhone and iPad, and swipe left to close them. On the Mac, use the sidebar button.
-- **Dark pages:** tap ••• → Dark Pages, and Light Pages to switch back.
+- **Dark pages:** pages follow your device: turn on Dark Mode in Settings.
 - **Knock to Scroll:** tap ••• → Knock to Scroll…, turn it on, and lay your device flat on a table. Knock twice beside it to scroll forward, three times to scroll back. If it misses knocks or scrolls on its own, adjust Knock Strength.
 - **Open a PDF:** from the Files app, or with Share → NightPdf in another app.
 
