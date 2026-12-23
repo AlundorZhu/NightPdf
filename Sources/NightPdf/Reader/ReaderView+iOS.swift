@@ -100,7 +100,7 @@ struct DocumentReader: View {
 
     private var page: some View {
         ZStack(alignment: .bottom) {
-            ReaderCanvas(model: model, layout: display.layout, invertsPages: display.appearance.invertsPages(in: colorScheme),
+            ReaderCanvas(model: model, layout: display.layout, invertsPages: colorScheme == .dark,
                          highlights: search.highlights,
                          hidesBars: model.hidesBars || (showingSidebar && sidebarFillsScreen),
                          bottomObscuredHeight: model.hidesBars && !search.isActive ? 0 : barHeight,
@@ -177,8 +177,8 @@ struct DocumentReader: View {
 
         if model.isCentreLocked || model.isOffCentre {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(model.isCentreLocked ? "Unlock Page Position" : "Center Page",
-                       systemImage: model.isCentreLocked ? "lock.fill" : "arrow.left.and.right") {
+                Button(model.isCentreLocked ? "Unlock Page Position" : "Center and Lock Page",
+                       systemImage: model.isCentreLocked ? "lock.fill" : "lock.open") {
                     withAnimation { model.isCentreLocked.toggle() }
                 }
                 .accessibilityIdentifier("reader.recentre")
@@ -197,19 +197,13 @@ struct DocumentReader: View {
                 }
 
                 Section {
-                    DisplaySettingsPickers()
+                    LayoutButton()
 
                     Button {
                         showingKnockSettings = true
                     } label: {
                         Label("Knock to Scroll…", systemImage: "hand.tap")
                         Text(model.knocks.isEnabled ? "On" : "Off")
-                    }
-                }
-
-                Section {
-                    if let url = model.fileURL {
-                        ShareLink(item: url)
                     }
                 }
             }

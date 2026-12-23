@@ -169,11 +169,11 @@ fn the_shift_across_is_kept_and_told_off_centre() {
     let centred = Viewport { origin: view.clamped(view.origin, true), ..view.clone() };
     assert_near(centred.across(), 0.0);
     assert!(!centred.is_off_centre() && centred.fits_across());
-    let moved = Viewport { origin: centred.origin_across(0.2), ..view.clone() };
-    assert_near(moved.across(), 0.2);
+    let moved = Viewport { origin: centred.origin_across(0.4), ..view.clone() };
+    assert_near(moved.across(), 0.4);
     assert!(moved.is_off_centre());
-    let back = jump(&centred, Destination { across: Some(0.2), ..on(5) });
-    assert_near(back.across(), 0.2);
+    let back = jump(&centred, Destination { across: Some(0.4), ..on(5) });
+    assert_near(back.across(), 0.4);
     // Zoomed in with the page in view, a jump keeps x.
     let zoomed = Viewport { zoom: 2.5, origin: Point::new(300.0, 800.0), ..view };
     assert_eq!(jump(&zoomed, on(6)).origin.x, 300.0);

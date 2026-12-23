@@ -326,8 +326,9 @@ extension TextSelectionView: UITextInput {
     func replace(_ range: UITextRange, withText text: String) {}
 
     /// Read only: the system brings up no keyboard for it, so it needs no
-    /// input view of its own in the keyboard's place.
+    /// input view in the keyboard's place, and not the document view's.
     var isEditable: Bool { false }
+    override var inputView: UIView? { nil }
 
     var hasText: Bool { (document?.pageCount ?? 0) > 0 }
     func insertText(_ text: String) {}

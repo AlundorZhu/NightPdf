@@ -40,6 +40,10 @@ final class ReaderModel {
     #if os(iOS)
     /// Toggled by tapping the page. The Mac's toolbar and sidebar don't hide.
     var hidesBars = false
+    /// Whether the reader's window is in the foreground and active. Decides
+    /// whether to listen for knocks.
+    private(set) var isSceneActive = true
+    #endif
     /// See `DocumentView`.
     var isCentreLocked = false {
         didSet {
@@ -48,10 +52,6 @@ final class ReaderModel {
         }
     }
     private(set) var isOffCentre = false
-    /// Whether the reader's window is in the foreground and active. Decides
-    /// whether to listen for knocks.
-    private(set) var isSceneActive = true
-    #endif
 
     static let returnStackLimit = 50
 
@@ -95,8 +95,8 @@ final class ReaderModel {
         #if os(macOS)
         view.onClose = { [weak self] in self?.close() }
         #endif
-        #if os(iOS)
         view.isCentreLocked = isCentreLocked
+        #if os(iOS)
         view.onTouch = { [weak self] isDown in self?.knocks.touchChanged(isDown: isDown) }
         #endif
 
@@ -141,10 +141,8 @@ final class ReaderModel {
     /// that starts at or before the reading line (on or before the current
     /// page, before there is a view).
     private func didMove() {
-        #if os(iOS)
         let isOffCentre = view?.isOffCentre ?? false
         if isOffCentre != self.isOffCentre { self.isOffCentre = isOffCentre }
-        #endif
         let entry = document?.core.currentEntry(viewport: view?.platformViewport(), current: currentPageIndex)
         guard entry != entryOnReadingLine else { return }
         entryOnReadingLine = entry
@@ -173,8 +171,7 @@ final class ReaderModel {
         ReadingPositions.save(position, for: positionKey)
     }
 
-    /// The file was renamed or moved: share it from there, and keep
-    /// the position under its new path.
+    /// The file was renamed or moved: keep the position under its new path.
     func fileDidMove(to url: URL?) {
         guard url != fileURL else { return }
         fileURL = url

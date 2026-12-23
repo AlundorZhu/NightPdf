@@ -178,7 +178,7 @@ final class DocumentView: PlatformView {
     /// (either way, as a fraction of it) are rendered again at the screen's
     /// (`limitTiles`): one tile pixel to one screen pixel, anything else is
     /// resampled, and blurs.
-    static let tileDensityTolerance: CGFloat = 1e-6
+    nonisolated static let tileDensityTolerance: CGFloat = 1e-6
     /// While a pinch is in progress, tiles are rendered again only beyond
     /// this factor either way, not for every frame of it.
     static let pinchDensitySlack: CGFloat = 1.25
@@ -338,8 +338,8 @@ final class DocumentView: PlatformView {
 
     // MARK: - Zoom rules
 
-    /// Double-tap and smart magnify: from the fit to twice the fit around the
-    /// point, from anything else back to the fit.
+    /// Double-tap and smart magnify: from the fit to twice the fit with the
+    /// point in the middle, from anything else back to the fit.
     func toggleZoom(at viewPoint: CGPoint) {
         guard let viewport = platformViewport(), let fit = viewport.fit() else { return }
         setUserZoom(viewport.settledZoom(zoom: viewport.zoom) == fit ? 2 * fit : fit, centeredAt: viewPoint)
@@ -349,7 +349,13 @@ final class DocumentView: PlatformView {
         guard let viewport = platformViewport(), let zoom = viewport.settledZoom(zoom: zoom) else { return }
         anchor = nil
         autoScales = zoom == viewport.fit()
-        platformSetZoom(zoom, centeredAt: viewPoint, animated: true)
+        guard abs(zoom - viewport.zoom) > zoom * 0.0001 else {
+            if autoScales { platformScroll(to: viewport.originAcross(across: 0), animated: true) }
+            return
+        }
+        let area = viewport.contentArea()
+        let point = viewPoint ?? CGPoint(x: viewport.insets.left + area.width / 2, y: viewport.insets.top + area.height / 2)
+        platformSetZoom(zoom, centeredAt: viewport.zoomPoint(zoom: zoom, view: point), animated: true)
     }
 
     // MARK: - Called by the platform files
@@ -406,6 +412,9 @@ final class DocumentView: PlatformView {
         autoScales = zoom == viewport.fit()
         if autoScales, abs(viewport.zoom - zoom) > zoom * 0.0001 {
             platformSetZoom(zoom, centeredAt: nil, animated: false)
+        }
+        if let ended = platformViewport(), ended.fitsAcross() {
+            platformScroll(to: ended.originAcross(across: 0), animated: true)
         }
         didScroll()
     }
@@ -856,7 +865,7 @@ final class DocumentView: PlatformView {
             let matches = highlights.search?.ranges(page: layer.pageIndex) ?? []
             let text = matches.isEmpty ? nil : document.core.textIfLoaded(page: layer.pageIndex)
             let current = highlights.current.flatMap { $0.page == layer.pageIndex ? $0.range : nil }
-            layer.setHighlights(text.map { matches.flatMap($0.quads) } ?? [],
+            layer.setHighlights(text.map { text in matches.filter { $0 != current }.flatMap(text.quads) } ?? [],
                                 current: current.flatMap { text?.quads(range: $0) } ?? [])
         }
     }

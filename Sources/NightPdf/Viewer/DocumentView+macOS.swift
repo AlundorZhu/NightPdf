@@ -122,6 +122,7 @@ final class DocumentScrollView: NSScrollView {
 /// own edges.
 final class CenteringClipView: NSClipView {
     var isHorizontal = false
+    var centresAcross = false
 
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
@@ -134,9 +135,10 @@ final class CenteringClipView: NSClipView {
         let (length, before, after, content, proposed, current) = isHorizontal
             ? (rect.height, insets.top, insets.bottom, document.frame.height, proposedBounds.origin.y, bounds.minY)
             : (rect.width, insets.left, insets.right, document.frame.width, proposedBounds.origin.x, bounds.minX)
-        let strip = min(dragStrip(), content * zoom, length * zoom - before - after)
+        let area = length * zoom - before - after
+        let room = centresAcross ? max(area - content * zoom, 0) / 2 : area - min(dragStrip(), content * zoom, area)
         let across = proposed.isFinite
-            ? min(max(proposed, -(length - (after + strip) / zoom)), content - (before + strip) / zoom)
+            ? min(max(proposed, -(before + room) / zoom), content - (length - (after + room) / zoom))
             : current
         if isHorizontal { rect.origin.y = across } else { rect.origin.x = across }
         return rect
@@ -202,6 +204,13 @@ final class DocumentContentView: NSView {
         if event.type == .keyDown, event.charactersIgnoringModifiers == "=",
            event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
             owner?.zoomIn()
+            return true
+        }
+        // There is no Edit menu to have these; they go to the pages or the search field.
+        if event.type == .keyDown, event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+           let action = ["x": #selector(NSText.cut(_:)), "c": #selector(NSText.copy(_:)), "v": #selector(NSText.paste(_:)),
+                         "a": #selector(NSText.selectAll(_:))][event.charactersIgnoringModifiers?.lowercased()],
+           NSApp.sendAction(action, to: nil, from: self) {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -331,6 +340,21 @@ extension DocumentView {
         } else {
             scrollView.setMagnification(zoom, centeredAt: point)
         }
+    }
+
+    /// Keeps the pages in the middle across, where scrolling moves them otherwise.
+    var isCentreLocked: Bool {
+        get { mac.clipView.centresAcross }
+        set {
+            guard newValue != mac.clipView.centresAcross else { return }
+            mac.clipView.centresAcross = newValue
+            if newValue { platformScroll(to: mac.clipView.bounds.origin, animated: true) }
+        }
+    }
+
+    /// Whether the pages were dragged clearly away from the middle.
+    var isOffCentre: Bool {
+        !isCentreLocked && platformViewport()?.isOffCentre() == true
     }
 
     /// `layout` (or `layoutMode`) changed: the next layout pass resizes the

@@ -51,8 +51,21 @@ extension FocusedValues {
 struct ReaderCommands: Commands {
     @FocusedValue(\.readerActions) private var actions
 
+    #if os(macOS)
+    private static let findPlacement = CommandGroupPlacement.toolbar
+    #else
+    /// In place of the text Find submenu, which searches a text view, not the document.
+    private static let findPlacement = CommandGroupPlacement.textEditing
+    #endif
+
     var body: some Commands {
         #if os(macOS)
+        // In place of New, which a viewer can't do.
+        CommandGroup(replacing: .newItem) {
+            Button("Open…") { NSDocumentController.shared.openDocument(nil) }
+                .keyboardShortcut("o")
+        }
+
         // In place of Save, Duplicate, Rename, Move To and Revert, which share a
         // group with Close. A viewer has nothing to save, and a duplicate is an
         // unsaved document that asks to be saved on close.
@@ -64,10 +77,14 @@ struct ReaderCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: [.command, .option])
         }
+
+        // No Edit menu: a viewer has nothing to edit. Find is in the View menu.
+        CommandGroup(replacing: .undoRedo) {}
+        CommandGroup(replacing: .pasteboard) {}
+        CommandGroup(replacing: .textEditing) {}
         #endif
 
-        // In place of the text Find submenu, which searches a text view, not the document.
-        CommandGroup(replacing: .textEditing) {
+        CommandGroup(replacing: Self.findPlacement) {
             Button("Find…") { actions?.find() }
                 .menuShortcut("f")
                 .disabled(actions == nil)
@@ -91,7 +108,7 @@ struct ReaderCommands: Commands {
                     .keyboardShortcut("9")
             }
             .disabled(actions == nil)
-            DisplaySettingsPickers()
+            LayoutButton()
         }
 
         CommandMenu("Go") {
@@ -117,25 +134,16 @@ private extension View {
     }
 }
 
-/// The layout and page color choices, for the reader's More menu and the
-/// View menu.
-struct DisplaySettingsPickers: View {
+/// Switches the layout, named for what it changes to: for the Mac's toolbar,
+/// the View menu, and the More menu on iPhone and iPad.
+struct LayoutButton: View {
     private var display = DisplaySettings()
 
     var body: some View {
-        Group {
-            Picker(selection: display.$layout) {
-                PageLayout.options
-            } label: {
-                Label("Layout", systemImage: display.layout.systemImage)
-            }
-            Picker(selection: display.$appearance) {
-                PageAppearance.options
-            } label: {
-                Label("Page Color", systemImage: "circle.lefthalf.filled")
-            }
-        }
-        .pickerStyle(.menu)
+        let layout = display.layout == .horizontal ? PageLayout.continuous : .horizontal
+        Button(layout.title, systemImage: layout.systemImage) { display.layout = layout }
+            .help(layout.title)
+            .accessibilityIdentifier("reader.layout")
     }
 }
 
@@ -187,28 +195,30 @@ private struct GoToPageSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            HStack(spacing: 12) {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .accessibilityIdentifier("goToPage.cancel")
-                Spacer()
+                Text("Go to Page")
+                    .font(.headline)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityAddTraits(.isHeader)
                 Button("Go", action: goToEnteredPage)
                     .buttonStyle(.borderedProminent)
                     .disabled(model.pageIndex(entered: pageText) == nil)
                     .accessibilityIdentifier("goToPage.go")
             }
-            .overlay {
-                Text("Go to Page")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            .lineLimit(1)
             VStack(alignment: .leading, spacing: 6) {
                 TextField("Page", text: $pageText)
                     .keyboardType(onPad ? .numbersAndPunctuation : .numberPad)
-                    .textFieldStyle(.roundedBorder)
                     .focused($isFocused)
                     .submitLabel(.go)
                     .onSubmit(goToEnteredPage)
                     .accessibilityIdentifier("goToPage.field")
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(.quaternary, in: .rect(cornerRadius: 10))
                 Text("Enter a page number between 1 and \(model.pageCount).")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
