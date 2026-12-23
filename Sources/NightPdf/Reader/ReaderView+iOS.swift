@@ -37,11 +37,10 @@ struct DocumentReader: View {
     var body: some View {
         page
             .overlay(alignment: .top) {
-                if !model.hidesBars {
-                    Divider()
-                        .background(Color(.systemBackground), ignoresSafeAreaEdges: sidebarFillsScreen ? [.top, .horizontal] : .top)
-                        .allowsHitTesting(false)
-                }
+                // Also with the bars hidden: the clock and battery stay.
+                Divider()
+                    .background(Color(.systemBackground), ignoresSafeAreaEdges: sidebarFillsScreen ? [.top, .horizontal] : .top)
+                    .allowsHitTesting(false)
             }
             .overlay(alignment: .leading) {
                 if showingSidebar {
