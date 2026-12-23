@@ -45,7 +45,12 @@ struct ReaderCanvas {
 
     func updateView(_ view: DocumentView) {
         view.layoutMode = layout
-        view.invertsPages = invertsPages
+        // Once the keyboard and the rest have their new colors: a tile drawn
+        // meanwhile has Core Animation lay them out on its own thread, and
+        // UIKit stops the app there.
+        if view.invertsPages != invertsPages {
+            DispatchQueue.main.async { view.invertsPages = invertsPages }
+        }
         view.highlights = highlights
         #if os(iOS)
         view.bottomObscuredHeight = bottomObscuredHeight
@@ -64,6 +69,9 @@ struct ReaderCanvas {
         // No renaming from the title, and no back button beside the reader's own.
         navigation.topViewController?.navigationItem.renameDelegate = nil
         navigation.topViewController?.navigationItem.backAction = nil
+        // No Handoff: closing, UIKit takes the reader and its document off the
+        // activity on two threads at once, which can crash.
+        navigation.topViewController?.userActivity = nil
         // A swipe from the left opens the sidebar instead of going back.
         navigation.interactivePopGestureRecognizer?.isEnabled = false
         navigation.interactiveContentPopGestureRecognizer?.isEnabled = false
