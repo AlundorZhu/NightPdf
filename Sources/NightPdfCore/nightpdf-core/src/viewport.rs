@@ -426,6 +426,23 @@ impl Viewport {
         self.fit().map(|fit| ZoomLimits { lowest: fit * ZOOM_RANGE.start, highest: fit * ZOOM_RANGE.end })
     }
 
+    /// The view point to hold still while zooming to `zoom` from around `view`: across the pages,
+    /// one that ends with them in the middle while they fit, or else with `view`'s spot in the
+    /// middle, as far as the pages' edges allow.
+    pub fn zoom_point(&self, zoom: f64, view: Point) -> Point {
+        let step = 1.0 / self.zoom - 1.0 / zoom;
+        let Column { origin, size, insets } = self.column();
+        let (area, width) = (size.width - insets.left - insets.right, self.layout.size.width);
+        let spot = self.layout.turned(self.document_point(view)).x;
+        let half = area / 2.0 / zoom;
+        let middle = if width * zoom <= area + 0.5 { width / 2.0 } else { spot.clamp(half, width - half) };
+        let mut point = self.layout.turned(view);
+        if step != 0.0 {
+            point.x = (middle - (insets.left + area / 2.0) / zoom - origin.x) / step;
+        }
+        self.layout.turned(point)
+    }
+
     /// `zoom` within the limits, and the fit itself when it is within 1 % of it.
     pub fn settled_zoom(&self, zoom: f64) -> Option<f64> {
         let (fit, limits) = (self.fit()?, self.zoom_limits()?);
