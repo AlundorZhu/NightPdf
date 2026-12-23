@@ -35,6 +35,21 @@ struct KnockSettingsView: View {
                     }
                 }
 
+                // Titles in the primary color: the tint is short of the text
+                // contrast on the dark rows; the arrows keep it.
+                Section {
+                    Button { knocks.simulate(.double) } label: {
+                        Label { Text("Double Knock").foregroundStyle(Color.primary) } icon: { Image(systemName: "arrow.down") }
+                    }
+                    .accessibilityIdentifier("knock.double")
+                    Button { knocks.simulate(.triple) } label: {
+                        Label { Text("Triple Knock").foregroundStyle(Color.primary) } icon: { Image(systemName: "arrow.up") }
+                    }
+                    .accessibilityIdentifier("knock.triple")
+                } header: {
+                    footnote("Try It")
+                }
+
                 Section {
                     KnockMeter(level: knocks.level, threshold: knocks.threshold)
                     // Runs the same way as the meter: right needs a firmer knock.
@@ -57,21 +72,6 @@ struct KnockSettingsView: View {
                     Toggle("Triple Knock Scrolls Back", isOn: $knocks.tripleKnockGoesBack)
                 } footer: {
                     footnote("Listening for a third knock makes double knocks wait a moment.")
-                }
-
-                // Titles in the primary color: the tint is short of the text
-                // contrast on the dark rows; the arrows keep it.
-                Section {
-                    Button { knocks.simulate(.double) } label: {
-                        Label { Text("Double Knock").foregroundStyle(Color.primary) } icon: { Image(systemName: "arrow.down") }
-                    }
-                    .accessibilityIdentifier("knock.double")
-                    Button { knocks.simulate(.triple) } label: {
-                        Label { Text("Triple Knock").foregroundStyle(Color.primary) } icon: { Image(systemName: "arrow.up") }
-                    }
-                    .accessibilityIdentifier("knock.triple")
-                } header: {
-                    footnote("Try It")
                 }
             }
         }

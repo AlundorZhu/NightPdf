@@ -195,28 +195,30 @@ private struct GoToPageSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            HStack(spacing: 12) {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .accessibilityIdentifier("goToPage.cancel")
-                Spacer()
+                Text("Go to Page")
+                    .font(.headline)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityAddTraits(.isHeader)
                 Button("Go", action: goToEnteredPage)
                     .buttonStyle(.borderedProminent)
                     .disabled(model.pageIndex(entered: pageText) == nil)
                     .accessibilityIdentifier("goToPage.go")
             }
-            .overlay {
-                Text("Go to Page")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-            }
+            .lineLimit(1)
             VStack(alignment: .leading, spacing: 6) {
                 TextField("Page", text: $pageText)
                     .keyboardType(onPad ? .numbersAndPunctuation : .numberPad)
-                    .textFieldStyle(.roundedBorder)
                     .focused($isFocused)
                     .submitLabel(.go)
                     .onSubmit(goToEnteredPage)
                     .accessibilityIdentifier("goToPage.field")
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(.quaternary, in: .rect(cornerRadius: 10))
                 Text("Enter a page number between 1 and \(model.pageCount).")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

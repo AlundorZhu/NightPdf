@@ -14,6 +14,7 @@ struct SidebarView: View {
     var didChoose: () -> Void = {}
 
     @State private var expanded: Set<OutlineEntry.ID> = []
+    @ScaledMetric(relativeTo: .subheadline) private var textScale = 1.0
 
     #if os(macOS)
     private static let font = Font.body
@@ -38,7 +39,7 @@ struct SidebarView: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                                    .frame(width: 20, height: Self.rowHeight)
+                                    .frame(width: 20 * max(textScale, 1), height: Self.rowHeight * max(textScale, 1))
                                     .contentShape(.rect)
                             }
                             .opacity(entry.hasChildren ? 1 : 0)
@@ -60,6 +61,9 @@ struct SidebarView: View {
                             .disabled(entry.destination == nil)
                             .accessibilityAddTraits(isCurrent ? .isSelected : [])
                             .accessibilityIdentifier("outline.\(entry.id)")
+                            #if os(macOS)
+                            .help(entry.title)
+                            #endif
                         }
                         .buttonStyle(.plain)
                         .padding(.leading, 2 + CGFloat(entry.parents.count) * 14)
@@ -89,6 +93,8 @@ struct SidebarView: View {
                     systemImage: "list.bullet",
                     description: Text("This document doesn’t have a table of contents.")
                 )
+                .contentShape(.rect)
+                .onTapGesture(perform: didChoose)
             }
         }
     }

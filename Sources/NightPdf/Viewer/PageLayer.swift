@@ -237,6 +237,9 @@ final class PageLayer: CALayer {
         // Dark pages sit on a black canvas; a shadow there only adds a halo.
         shadowOpacity = isNight ? 0 : 0.25
         shadowPath = isNight ? nil : CGPath(rect: bounds, transform: nil)
+        // Fainter over dark pages, whose light text they would wash out.
+        matches.opacity = isNight ? 0.75 : 1
+        current.opacity = matches.opacity
         #if os(iOS)
         selection.fillColor = isNight ? Self.nightSelectionColor : nil
         #endif
@@ -246,7 +249,7 @@ final class PageLayer: CALayer {
     /// The tint's dark-mode blue: on dark paper the system's highlight (the
     /// tint at about 20 %) is a dim navy; this band makes it a clear blue.
     static let nightSelectionColor = UIColor.tintColor
-        .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).withAlphaComponent(0.4).cgColor
+        .resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).withAlphaComponent(0.2).cgColor
     #endif
 
     private func replaceTiles() {
